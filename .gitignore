@@ -35,3 +35,7 @@ release-post-draft.md
 
 # 本地代理协作约定（个人工作流，不随仓库发布）
 AGENTS.md
+bench/out/
+
+# ZCode 工作台状态（会话计划等，个人工作流，不随仓库发布）
+.zcode/

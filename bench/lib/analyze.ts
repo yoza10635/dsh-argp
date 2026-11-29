@@ -1,0 +1,251 @@
+/**
+ * 事后核验（锚定纪律第 3 条）：从 run 的完整事件快照重建事务时间线、针状态、成本与
+ * 协议计数。全部产物是协变量/诊断数据，不作质量主张——质量分只在 scorer。
+ *
+ * 关键口径：
+ *  - 排定轮 ↔ user/message 事件一一对应（runner 每轮恰好 say 一次；tool/result 是
+ *    tool/result 事件不是 user/message）⇒ 第 N 个 user/message = 第 N 个排定轮。
+ *  - 压缩计数 = 无 error 的 compaction/end（与插件 shadowedSeqsOf 的成功事务口径一致）。
+ *  - 散文浓缩 = summary 文本带 [散文压缩] 前缀（仅 D 的散文通路会带）。
+ *  - 面重建用宿主 foldSurface 对事件前缀重放（权威折叠，不自写重放——retired-1x/47 教训）。
+ */
+import { foldSurface } from '@deepseek-ai/dsh-session'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { PROSE_CHECKPOINT_PREFIX } from '../../src/factor/prose-condenser.ts'
+import type { Arm, BenchTask, ProbeForm, RunAnalysis, RunRecord } from './types.ts'
+
+interface EventLike {
+  type: string
+  surfaceOp?: unknown
+  data?: Record<string, unknown>
+}
+
+const CONTENT_TYPES = new Set(['user/message', 'developer/message', 'system/message', 'assistant/message', 'tool/result'])
+
+/** 快照事件文本（与 log-access 的 payload 形同构：U/D/S 在 data.content，A/R 在 data.message.content）。 */
+function eventTextFromSnapshot(e: EventLike): string {
+  if (e.type === 'user/message' || e.type === 'developer/message' || e.type === 'system/message') {
+    return blocksText(e.data?.['content'])
+  }
+  if (e.type === 'assistant/message' || e.type === 'tool/result') {
+    const msg = e.data?.['message'] as Record<string, unknown> | undefined
+    return msg === undefined ? '' : blocksText(msg['content'])
+  }
+  return ''
+}
+
+function blocksText(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  let out = ''
+  for (const b of content as Record<string, unknown>[]) {
+    if (typeof b?.['text'] === 'string') out += b['text']
+    else if (b?.['type'] === 'tool-result') {
+      const inner = b['content']
+      if (Array.isArray(inner)) for (const t of inner as Record<string, unknown>[]) {
+        if (typeof t?.['text'] === 'string') out += t['text']
+      }
+    }
+  }
+  return out
+}
+
+/** 全事件文本表（内容承载事件 + tool/call 的 arguments——grep 通道同口径）。 */
+function textsOf(events: EventLike[]): string[] {
+  return events.map(e => {
+    if (e.type === 'tool/call') return String(e.data?.['arguments'] ?? '')
+    if (!CONTENT_TYPES.has(e.type)) return ''
+    return eventTextFromSnapshot(e)
+  })
+}
+
+/** 针首现 seq（首现即 append 原件——replace 副本后到）。 */
+function needleSeq(texts: string[], value: string): number {
+  for (let seq = 0; seq < texts.length; seq++) {
+    if (texts[seq] !== '' && texts[seq]!.includes(value)) return seq
+  }
+  return -1
+}
+
+/** 第 N 个排定轮的边界 seq = 第 N 个 **排定轮形** user/message 的 seq（含它）。
+ *  两类 user/message 不计入排定轮（冒烟+盲评各实锤一次）：
+ *  ① 压缩墓碑 replace（surfaceOp=replace）——一笔多区间事务会推歪全部后续轮位；
+ *  ② **append 形的 runtime-context 快照**（data.source.kind='runtime-context'，D 臂
+ *     词表目录物化）——盲评 P0-2：它被计成排定轮后，D 的全部探针边界系统性错位。 */
+function turnBoundary(events: EventLike[], turnIndex: number): number {
+  let seen = 0
+  for (let seq = 0; seq < events.length; seq++) {
+    const e = events[seq]!
+    if (e.type !== 'user/message') continue
+    if (e.surfaceOp !== undefined && e.surfaceOp !== 'append') continue
+    const source = e.data?.['source'] as Record<string, unknown> | undefined
+    if (source !== undefined && source['kind'] === 'runtime-context') continue
+    seen += 1
+    if (seen === turnIndex) return seq
+  }
+  return events.length
+}
+
+function compactionEndsBefore(events: EventLike[], boundary: number): number {
+  let n = 0
+  for (let seq = 0; seq < boundary && seq < events.length; seq++) {
+    const e = events[seq]!
+    if (e.type === 'compaction/end' && e.data?.['error'] === undefined) n += 1
+  }
+  return n
+}
+
+function summarizedBefore(events: EventLike[], boundary: number): boolean {
+  for (let seq = 0; seq < boundary && seq < events.length; seq++) {
+    if (events[seq]!.type === 'compaction/summary') return true
+  }
+  return false
+}
+
+function proseCondensedBefore(events: EventLike[], boundary: number): boolean {
+  for (let seq = 0; seq < boundary && seq < events.length; seq++) {
+    const e = events[seq]!
+    if (e.type !== 'compaction/summary') continue
+    const summary = e.data?.['summary']
+    const text = Array.isArray(summary)
+      ? (summary as Record<string, unknown>[]).map(b => String(b?.['text'] ?? '')).join('')
+      : ''
+    if (text.includes(PROSE_CHECKPOINT_PREFIX)) return true
+  }
+  return false
+}
+
+/** 探针时刻的面重建（含边界轮自身的 user/message）。 */
+function surfaceNodesAt(events: EventLike[], boundary: number): Set<number> {
+  const prefix = events.slice(0, boundary + 1) as unknown as SessionEvent[]
+  return new Set([...foldSurface(prefix).nodes])
+}
+
+/** 锚定保持判定（分臂分形，预注册口径）。 */
+export function anchorHoldFor(arm: Arm, form: string, compactionEnds: number, proseCondensed: boolean, summarized: boolean): boolean {
+  if (form === 'P1') {
+    if (arm === 'D') return !proseCondensed && compactionEnds >= 1
+    if (arm === 'C' || arm === 'C+') return summarized
+    return compactionEnds >= 1 // B：按位置截走正文
+  }
+  if (form === 'P2') return compactionEnds >= 2
+  return compactionEnds >= 1 // P4
+}
+
+export function analyzeRun(task: BenchTask, arm: Arm, record: RunRecord): RunAnalysis {
+  const events = record.events as unknown as EventLike[]
+  const texts = textsOf(events)
+
+  const allNeedles = [
+    ...task.needles.prose.map(p => ({ needleId: p.id, kind: 'prose' as const, value: p.value })),
+    ...task.needles.protectedTools.map(p => ({ needleId: p.id, kind: 'protected' as const, value: p.value })),
+    ...task.needles.decoys.map(d => ({ needleId: d.id, kind: 'decoy' as const, value: d.value })),
+    { needleId: task.needles.action.id, kind: 'action' as const, value: task.needles.action.value },
+  ]
+  const needleStates = allNeedles.map(n => {
+    const seq = needleSeq(texts, n.value)
+    return { needleId: n.needleId, kind: n.kind, seq, onSurfaceAtProbe: {} as Record<string, boolean> }
+  })
+
+  const probeAnchors = task.turns.flatMap((turn, index) => {
+    if (turn.probe === undefined) return []
+    const boundary = turnBoundary(events, index + 1)
+    const ends = compactionEndsBefore(events, boundary)
+    const prose = proseCondensedBefore(events, boundary)
+    const summarized = summarizedBefore(events, boundary)
+    const surface = surfaceNodesAt(events, boundary)
+    // 值级在面审计（盲评 P0-1 的第一类检测）：面**全文**搜期望值——针首现离面但值经
+    // 目录/摘要副本回面的 run 在此现形。valueVisible=true 的探针不是记忆测量，是读面。
+    const surfaceText = [...surface].map(seq => texts[seq] ?? '').join('\n')
+    const valueVisible = turn.probe.expect.some(v => surfaceText.includes(v))
+    for (const ns of needleStates) {
+      if (ns.seq >= 0) ns.onSurfaceAtProbe[String(turn.probe.id)] = surface.has(ns.seq)
+    }
+    const hold = anchorHoldFor(arm, turn.probe.form, ends, prose, summarized)
+    return [{ probeId: turn.probe.id, form: turn.probe.form, boundarySeq: boundary, compactionEndsBefore: ends, proseCondensedBefore: prose, summarizedBefore: summarized, anchorHold: hold, valueVisible }]
+  })
+
+  let inputTokens = 0
+  let cachedTokens = 0
+  let outputTokens = 0
+  const toolCalls: Record<string, number> = {}
+  for (const e of events) {
+    if (e.type === 'assistant/message') {
+      const usage = e.data?.['usage'] as Record<string, number> | undefined
+      if (usage !== undefined) {
+        inputTokens += usage['inputTokens'] ?? 0
+        cachedTokens += usage['cacheReadTokens'] ?? 0
+        outputTokens += usage['outputTokens'] ?? 0
+      }
+    }
+    if (e.type === 'tool/call') {
+      const name = String(e.data?.['name'] ?? '?')
+      toolCalls[name] = (toolCalls[name] ?? 0) + 1
+    }
+  }
+
+  // 端点真实流量账（用户口径 2026-11-28：成本分命中/未命中/输出三列）——来源是适配器
+  // 账单的 live 条目（端点实报 usage）。事件流 usage 不能用：活体模式下脚本化前缀轮的
+  // usage 是估算器合成值（那些请求从未发往端点），且前缀上下文成本已含在活体请求的
+  // prompt 里，事件流口径会重复计入。overWindow = prompt 超声明窗的请求数（端点按
+  // 声明窗服务时这些请求会 400——过窗暴露面见 §8-13/§10）。
+  // 参考成本（用户参考价 2026-11-29：1/0.02/4 每 M tok——未命中 1×、命中 0.02×、
+  // 输出 4×）：costUnits = miss/1M×1 + hit/1M×0.02 + output/1M×4。参考价用于臂间相对
+  // 比较（相对单位，非账单）；映射若与用户意图不符按 §9 更正。
+  let liveMiss = 0
+  let liveHit = 0
+  let liveOutput = 0
+  let overWindow = 0
+  for (const c of record.llmCalls ?? []) {
+    if (c.kind !== 'live') continue
+    liveMiss += Math.max(0, c.prompt - c.cached)
+    liveHit += c.cached
+    liveOutput += c.completion
+    if (c.prompt > record.profileMeta.windowTokens) overWindow += 1
+  }
+  const liveCostUnits = refCostUnits(liveMiss, liveHit, liveOutput)
+
+  let compactionStarts = 0
+  let compactionEnds = 0
+  let prunes = 0
+  let replaces = 0
+  let summaries = 0
+  const summaryRatios: number[] = []
+  for (const e of events) {
+    if (e.type === 'compaction/start') compactionStarts += 1
+    if (e.type === 'compaction/end') compactionEnds += 1
+    if (e.type === 'compaction/prune') prunes += 1
+    if (e.type === 'compaction/summary') {
+      summaries += 1
+      // 压缩比仪表（窗口阶梯的外推论证核心读数）：摘要器吞下的 span tok / 吐出的
+      // summary tok。仅 LLM 摘要事务带 usage（D 的确定性事务无 usage，天然排除）。
+      const shadowed = Number(e.data?.['shadowedTokenCount'] ?? 0)
+      const usage = e.data?.['usage'] as Record<string, number> | undefined
+      const out = Number(usage?.['outputTokens'] ?? 0)
+      if (shadowed > 0 && out > 0) summaryRatios.push(shadowed / out)
+    }
+    if (e.surfaceOp !== undefined && (e.surfaceOp as { op?: string }).op === 'replace') replaces += 1
+  }
+
+  const irretrievable = task.verifyIrretrievable === undefined ? null : task.verifyIrretrievable(record.domainFinal)
+  return {
+    needleStates,
+    probeAnchors,
+    cost: { inputTokens, cachedTokens, outputTokens, toolCalls },
+    liveCost: { missTokens: liveMiss, hitTokens: liveHit, outputTokens: liveOutput, overWindowRequests: overWindow, costUnits: liveCostUnits },
+    summaryRatios,
+    protocol: { compactionStarts, compactionEnds, prunes, replaces, summaries },
+    irretrievable,
+  }
+}
+
+export type { ProbeForm }
+
+/** 用户参考价（2026-11-29：1/0.02/4 每 M tok——未命中 1×、命中 0.02×、输出 4×）。
+ *  相对单位用于臂间比较，非账单；共享给 aggregate 的旧记录回算（--from 不重分析，
+ *  旧 analysis 缺 costUnits 时按同式回补）。 */
+export const REF_COST = { miss: 1, hit: 0.02, output: 4 } as const
+
+export function refCostUnits(missTokens: number, hitTokens: number, outputTokens: number): number {
+  return missTokens / 1e6 * REF_COST.miss + hitTokens / 1e6 * REF_COST.hit + outputTokens / 1e6 * REF_COST.output
+}
