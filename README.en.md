@@ -91,6 +91,17 @@ Controlled four-arm benchmark (2026-11-29, [bench/](bench/)): 16 synthetic evide
 | C+ host summary + bare grep | 99.2 | 98% | 30.31 | 2.03h |
 | **D this plugin (reversible masking)** | **99.6** | 100% | **17.11** | **1.37h** |
 
+Reference cost decomposition (three token classes at 1 / 0.02 / 4 per M tok; totals):
+
+| Arm | Miss tok (cost · share) | Hit tok (cost · share) | Output tok (cost · share) | Total |
+|---|---|---|---|---:|
+| B | 6.41M (6.41 · 68%) | 21.33M (0.43 · 5%) | 0.64M (2.55 · 27%) | 9.39 |
+| C | 24.86M (24.86 · 82%) | 59.20M (1.18 · 4%) | 1.02M (4.10 · 14%) | 30.14 |
+| C+ | 24.82M (24.82 · 82%) | 63.27M (1.27 · 4%) | 1.05M (4.22 · 14%) | 30.31 |
+| D | 12.25M (12.25 · 72%) | 76.14M (1.52 · 9%) | 0.83M (3.34 · 19%) | 17.11 |
+
+Reading: C/C+ carry ~82% of their cost in cache-miss input (the direct bill of summary re-fill semantics); D's 44% advantage comes mainly from halved misses; hit volume differs 3.6× across arms but costs ≤9% everywhere — **hit-rate differences land in the wall-time column, not the cost column**; summarizer arms have the highest output cost (summary generations priced at 4× too), while B's low total comes from seeing less (truncation), not efficiency.
+
 Three verdicts: **① the retrieval channel alone is worth a P4** — with the same summarizer, adding bare grep (C+−C) lifts the read-then-delete self-generated-evidence probes by **+0.729 [0.521, 0.917]** (C's 25% is summarizer luck — the value-visibility audit shows the same 25% on-surface); **② D and C+ tie on the three evidence-probe forms in small-scale retrieval scenarios** (composite quality scores 99.6 vs 99.2, the gap coming from constraint compliance 100% vs 98%; D−C+ P4 = +0.021 [0.000, 0.063] — the suite can't tell them apart, which is not mechanism equivalence; the suite's retrieval demand is small — 1-2 calls per probe suffice; the advanced retrieval mechanisms' value needs a scale gradient to manifest, untested), with **reference cost ~44% lower and wall time ~33% lower** — mechanism: deterministic pruning issues zero LLM summary transactions (C/C+ median summary ratio ~17.8:1) plus roughly half the cache-miss input (12.3M vs ~24.8M tok); **③ naive truncation is unusable** (0% on all four probe forms; its 85% constraint compliance is a scale artifact of lighter payloads keeping the initial instruction on-surface — the first batch measured 35%).
 
 ¹ Quality score = equal-weight mean of five pre-registered primary indicators × 100 (indicator definitions: bench/README.md, "Metrics and statistics"); efficiency is excluded and shown as separate columns. Arm-differentiating signal comes from the probes and constraint compliance — the quality reading is an evidence-accessibility comparison. In this batch the task term is a near-constant floor across arms (B/C/C+ 1.00, D 0.98) — empirical evidence that the task objective is decoupled from the arm comparison.
