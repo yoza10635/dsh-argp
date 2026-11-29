@@ -82,18 +82,18 @@ Same 46-turn workload, 2026-11-14/15, local Qwen3.8-Flash-Next, declared window 
 
 ## Quality benchmark (bench · 128K · 192 runs)
 
-Controlled four-arm benchmark (2026-11-29, [bench/](bench/)): 16 synthetic evidence-chain tasks × 4 arms × 3 replicas, declared window 131,072, temperature=0, local Qwen3.8-Flash-Next; 192 runs with zero errors, task-level pairing + bootstrap 95% CI:
+Controlled four-arm benchmark (2026-11-29, [bench/](bench/)): 16 synthetic evidence-chain tasks × 4 arms × 3 replicas, declared window 131,072, output budget maxTokens 16,384 (task-design v3 caliber), temperature=0, local Qwen3.8-Flash-Next; 192 runs with zero errors, task-level pairing + bootstrap 95% CI:
 
 | Arm | Quality score¹ | P4 self-generated evidence | Reference cost² | Total wall |
 |---|---:|---:|---:|---:|
-| B naive truncation | 18.3 | 0% | 11.80 | 1.30h |
-| C host-native summary | 74.2 | 15% | 38.17 | 2.78h |
-| C+ host summary + bare grep | 90.8 | 100% | 38.29 | 2.77h |
-| **D this plugin (reversible masking)** | **91.3** | 100% | **19.94** | **1.65h** |
+| B naive truncation | 37.1 | 0% | 9.39 | 0.90h |
+| C host-native summary | 83.3 | 25% | 30.14 | 2.01h |
+| C+ host summary + bare grep | 99.2 | 98% | 30.31 | 2.03h |
+| **D this plugin (reversible masking)** | **99.6** | 100% | **17.11** | **1.37h** |
 
-Three verdicts: **① the retrieval channel alone is worth a P4** — with the same summarizer, adding bare grep (C+−C) lifts the read-then-delete self-generated-evidence probes by **+0.854 [0.667, 1.000]** (C's 15% is summarizer luck — the value-visibility audit shows the same 15% on-surface); **② at this suite difficulty D ties C+ in quality** (D−C+ = 0.000 [0, 0], n=16 full power; scope = this suite × this model) at **half the reference cost and 60% of the wall time** — mechanism: deterministic pruning issues zero LLM summary transactions (C/C+ median summary ratio ~19:1) plus half the cache-miss input (14.6M vs ~30.7M tok); **③ naive truncation is unusable** (0% on all four probe forms + 35% constraint compliance).
+Three verdicts: **① the retrieval channel alone is worth a P4** — with the same summarizer, adding bare grep (C+−C) lifts the read-then-delete self-generated-evidence probes by **+0.729 [0.521, 0.917]** (C's 25% is summarizer luck — the value-visibility audit shows the same 25% on-surface); **② D and C+ tie on the three evidence-probe forms in small-scale retrieval scenarios** (composite quality scores 99.6 vs 99.2, the gap coming from constraint compliance 100% vs 98%; D−C+ P4 = +0.021 [0.000, 0.063] — the suite can't tell them apart, which is not mechanism equivalence; the suite's retrieval demand is small — 1-2 calls per probe suffice; the advanced retrieval mechanisms' value needs a scale gradient to manifest, untested), with **reference cost ~44% lower and wall time ~33% lower** — mechanism: deterministic pruning issues zero LLM summary transactions (C/C+ median summary ratio ~17.8:1) plus roughly half the cache-miss input (12.3M vs ~24.8M tok); **③ naive truncation is unusable** (0% on all four probe forms; its 85% constraint compliance is a scale artifact of lighter payloads keeping the initial instruction on-surface — the first batch measured 35%).
 
-¹ Quality score = equal-weight mean of five pre-registered primary indicators (P1/P2/P4 probe accuracy, constraint compliance, task partial score) × 100; efficiency is excluded and shown as separate columns.
+¹ Quality score = equal-weight mean of five pre-registered primary indicators × 100 (indicator definitions: bench/README.md, "Metrics and statistics"); efficiency is excluded and shown as separate columns. Arm-differentiating signal comes from the probes and constraint compliance — the quality reading is an evidence-accessibility comparison. In this batch the task term is a near-constant floor across arms (B/C/C+ 1.00, D 0.98) — empirical evidence that the task objective is decoupled from the arm comparison.
 ² Reference price 1 / 0.02 / 4 per M tok (miss / hit / output), relative units, not a bill; comparisons use totals.
 
 Method, full results and reproduction: [bench/README.md](bench/README.md). Relation to the "Measured comparison" table above: that one is a single-workload full ledger (n=1), this one is a controlled multi-arm multi-replica comparison — different calibers, the two books never substitute for each other.
