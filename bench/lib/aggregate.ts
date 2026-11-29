@@ -7,7 +7,7 @@
  *  - 哨兵判据：D − C+ 在 P2/P4 的合并探针正确率差，bootstrap 95% CI 下界 > 0 ⇒ 有区分度。
  */
 import { mulberry32 } from './stats.ts'
-import { refCostUnits } from './analyze.ts'
+import { refCostUnits, retrievalStatsOf } from './analyze.ts'
 import type { Arm, ProbeForm, RunRecord } from './types.ts'
 import type { RunScores } from './scorer.ts'
 
@@ -60,6 +60,26 @@ export interface ArmSummary {
    *  「16K 与 256K 的摘要信息损失不可直接对等」的具体化 = 该比值随窗增长的趋势。 */
   medianSummaryRatio: number
   summaryRatioN: number
+  /** 全工具调用计数（事件面求和）——模型行为协变量：域工具分布给「任务通过地板」的
+   *  分解视角（write_config 次数 vs 拒写），检索工具行进通道质量表。 */
+  toolCalls: Record<string, number>
+  /** 探针分形计数（判对/总数）——臂摘要表只给率，这里补分母（n 的可见性）。 */
+  probeCounts: Record<string, { correct: number; total: number }>
+  /** 协议计数跨 run 求和（prune=确定性剪枝事务 / summary=LLM 摘要事务）。 */
+  prunes: number
+  summaries: number
+  /** 总前缀缓存命中率 = totalHit/(hit+miss)——「D 缓存友好」机制的直接读数。 */
+  cacheHitRate: number
+  /** 压缩后重灌形态的请求占比与 prompt 体量占比（cached/prompt < 0.1 = 重灌口径）——
+   *  缓存命中率的机制分解：C/C+ 每 LLM 摘要事务替换点在 prompt 前部（保留头之后）⇒
+   *  事务≈重灌；D 首笔深位清扫后，后续事务剪枝点在 prompt 中后部 ⇒ 保留前缀命中。 */
+  refillRequestRate: number
+  refillPromptShare: number
+  /** 检索通道质量（D 三工具 + C+ log_grep）：跨 run 合并原始体量数组后推导中位/均值与
+   *  截断数。旧记录缺 analysis.retrievalStats 时逐 run 由 retrievalStatsOf(events) 按同
+   *  口径回补。均值与中位并列——体量分布右偏（D item 模式 max ~22K chars），只看中位会
+   *  把「单次交付体量」的故事看平。 */
+  retrievalStats: Record<string, { calls: number; medianChars: number; meanChars: number; truncated: number }>
 }
 
 export interface DeltaRow {
@@ -151,6 +171,58 @@ export function aggregate(scored: ScoredRun[]): AggReport {
     }
     const constraints = ok.flatMap(r => r.scores.constraint)
     const retrievalNames = arm === 'D' ? ['recall_history', 'search_history', 'list_labels'] : arm === 'C+' ? ['log_grep'] : []
+    // 全工具计数 + 检索通道质量合并（旧记录缺 retrievalStats 时由 events 按同口径回补）
+    const toolCalls: Record<string, number> = {}
+    const charsByTool: Record<string, number[]> = {}
+    const truncatedByTool: Record<string, number> = {}
+    for (const r of ok) {
+      for (const [name, n] of Object.entries(r.record.analysis?.cost.toolCalls ?? {})) {
+        toolCalls[name] = (toolCalls[name] ?? 0) + n
+      }
+      const rs = r.record.analysis?.retrievalStats ?? retrievalStatsOf(r.record.events as never)
+      for (const [name, s] of Object.entries(rs)) {
+        if (retrievalNames.length > 0 && !retrievalNames.includes(name)) continue
+        charsByTool[name] = (charsByTool[name] ?? []).concat(s.chars)
+        truncatedByTool[name] = (truncatedByTool[name] ?? 0) + s.truncated
+      }
+    }
+    const retrievalStats: Record<string, { calls: number; medianChars: number; meanChars: number; truncated: number }> = {}
+    for (const [name, chars] of Object.entries(charsByTool)) {
+      retrievalStats[name] = {
+        calls: chars.length,
+        medianChars: median(chars),
+        meanChars: sum(chars) / chars.length,
+        truncated: truncatedByTool[name] ?? 0,
+      }
+    }
+    // 探针分形计数（判对/总数）
+    const probeCounts: Record<string, { correct: number; total: number }> = {}
+    for (const form of FORMS) {
+      const probes = ok.flatMap(r => r.scores.probes.filter(p => p.form === form))
+      probeCounts[form] = { correct: probes.filter(p => p.correct).length, total: probes.length }
+    }
+    // 总前缀缓存命中率（「D 缓存友好」机制的直接读数）+ 重灌形态占比（账本直接算，
+    // 新旧记录同源——llmCalls 恒在）
+    let reqs = 0
+    let refillReqs = 0
+    let refillPrompt = 0
+    let totalPrompt = 0
+    for (const r of ok) {
+      for (const c of r.record.llmCalls ?? []) {
+        if (c.kind !== 'live' || c.prompt <= 0) continue
+        reqs += 1
+        totalPrompt += c.prompt
+        if (c.cached / c.prompt < 0.1) {
+          refillReqs += 1
+          refillPrompt += c.prompt
+        }
+      }
+    }
+    const totalHit = ok.reduce((s, r) => s + (r.record.analysis?.liveCost?.hitTokens ?? 0), 0)
+    const totalMiss = ok.reduce((s, r) => s + (r.record.analysis?.liveCost?.missTokens ?? 0), 0)
+    const cacheHitRate = totalHit + totalMiss === 0 ? 0 : totalHit / (totalHit + totalMiss)
+    const refillRequestRate = reqs === 0 ? 0 : refillReqs / reqs
+    const refillPromptShare = totalPrompt === 0 ? 0 : refillPrompt / totalPrompt
     const retrievalCalls = ok.reduce((sum, r) => {
       const calls = r.record.analysis?.cost.toolCalls ?? {}
       return sum + retrievalNames.reduce((s, n) => s + (calls[n] ?? 0), 0)
@@ -195,6 +267,14 @@ export function aggregate(scored: ScoredRun[]): AggReport {
       overWindowRequests: ok.reduce((s, r) => s + (r.record.analysis?.liveCost?.overWindowRequests ?? 0), 0),
       medianSummaryRatio: median(ok.flatMap(r => r.record.analysis?.summaryRatios ?? [])),
       summaryRatioN: ok.reduce((s, r) => s + (r.record.analysis?.summaryRatios.length ?? 0), 0),
+      toolCalls,
+      probeCounts,
+      prunes: ok.reduce((s, r) => s + (r.record.analysis?.protocol.prunes ?? 0), 0),
+      summaries: ok.reduce((s, r) => s + (r.record.analysis?.protocol.summaries ?? 0), 0),
+      cacheHitRate,
+      refillRequestRate,
+      refillPromptShare,
+      retrievalStats,
     }
   })
 

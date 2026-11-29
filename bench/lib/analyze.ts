@@ -236,10 +236,71 @@ export function analyzeRun(task: BenchTask, arm: Arm, record: RunRecord): RunAna
     summaryRatios,
     protocol: { compactionStarts, compactionEnds, prunes, replaces, summaries },
     irretrievable,
+    retrievalStats: retrievalStatsOf(events),
   }
 }
 
 export type { ProbeForm }
+
+// ---------------------------------------------------------------------------
+// 检索通道质量统计（D/C+ 通道工程读数：调用数 / 结果体量 / 截断暴露）
+// ---------------------------------------------------------------------------
+
+/** 检索类工具名（D 三工具 + C+ 的 log_grep）——通道质量表只统计这些。 */
+export const RETRIEVAL_TOOL_NAMES: readonly string[] = ['recall_history', 'search_history', 'list_labels', 'log_grep']
+
+export interface RetrievalStat {
+  /** 结果事件计数。 */
+  calls: number
+  /** 结果文本体量（chars，逐结果原始数组）——中位数在聚合层推导；D 的大逐字返回 vs
+   *  C+ 的关键词窗口，是通道工程差异的量化落点。 */
+  chars: number[]
+  /** 结果文本含截断标记的次数（log_grep 的 '(result truncated at …)'、D 预算耗尽的显式说明）——
+   *  标记口径，宽松匹配 'truncated'（大小写不敏感）。 */
+  truncated: number
+}
+
+/** 名字配对：assistant/message 的 tool-call 块（id→name，atomize.ts:98 同款遍历）→
+ *  tool/result 的 callId（`data.toolCallId ?? message.content[].toolCallId ?? message.toolCallId`，
+ *  atomize.ts:106-116 的三重回退同构）。名字取不到的 result 不计（孤儿结果）。 */
+export function retrievalStatsOf(events: EventLike[]): Record<string, RetrievalStat> {
+  const callNames = new Map<string, string>()
+  for (const e of events) {
+    if (e.type !== 'assistant/message') continue
+    const msg = e.data?.['message'] as Record<string, unknown> | undefined
+    const content = msg?.['content']
+    if (!Array.isArray(content)) continue
+    for (const b of content as Record<string, unknown>[]) {
+      if (b?.['type'] === 'tool-call' && typeof b['id'] === 'string' && typeof b['name'] === 'string') {
+        callNames.set(b['id'], b['name'])
+      }
+    }
+  }
+  const stats: Record<string, RetrievalStat> = {}
+  for (const e of events) {
+    if (e.type !== 'tool/result') continue
+    const data = e.data ?? {}
+    const msg = data['message'] as Record<string, unknown> | undefined
+    let callId = data['toolCallId']
+    if (typeof callId !== 'string' && msg !== undefined) {
+      const content = msg['content']
+      callId = Array.isArray(content)
+        ? (content as Record<string, unknown>[]).find(b => b?.['toolCallId'] !== undefined)?.['toolCallId']
+        : undefined
+      if (typeof callId !== 'string') callId = msg['toolCallId']
+    }
+    if (typeof callId !== 'string') continue
+    const name = callNames.get(callId)
+    if (name === undefined || !RETRIEVAL_TOOL_NAMES.includes(name)) continue
+    const text = eventTextFromSnapshot(e)
+    if (text === '') continue
+    const s = stats[name] ?? (stats[name] = { calls: 0, chars: [], truncated: 0 })
+    s.calls += 1
+    s.chars.push(text.length)
+    if (/truncated/i.test(text)) s.truncated += 1
+  }
+  return stats
+}
 
 /** 用户参考价（2026-11-29：1/0.02/4 每 M tok——未命中 1×、命中 0.02×、输出 4×）。
  *  相对单位用于臂间比较，非账单；共享给 aggregate 的旧记录回算（--from 不重分析，

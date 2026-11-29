@@ -22,8 +22,13 @@ import { buildEvidenceChainTasks } from './suites/evidence-chain/tasks.ts'
 
 function argOf(name: string): string | undefined {
   const argv = process.argv
-  const i = argv.indexOf('--' + name)
-  return i >= 0 ? argv[i + 1] : undefined
+  // 容忍重复旗标（bench:report 脚本内嵌 --from 时，用户再传 `-- --from <path>` 不误读）：
+  // 值位置是另一个旗标（-- 开头）就继续找下一个同名旗标。
+  let i = argv.indexOf('--' + name)
+  while (i >= 0 && (i + 1 >= argv.length || argv[i + 1]!.startsWith('--'))) {
+    i = argv.indexOf('--' + name, i + 1)
+  }
+  return i >= 0 && i + 1 < argv.length ? argv[i + 1] : undefined
 }
 
 async function resolveLive(): Promise<{ base: string; model: string; temperature: number; reasoningEffort: string; thinkingKwargs?: Record<string, unknown>; enforceWindow?: boolean } | null> {

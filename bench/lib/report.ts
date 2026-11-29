@@ -100,6 +100,70 @@ export function renderReport(agg: AggReport): string {
   lines.push('> 判读：诱饵离面率 ≥ 受保护针离面率 =「该保的比该忘的留得久」成立；两率都 100% = 套件压力下没有可检验的保序差异（如实记录，不叙事）。')
   lines.push('')
 
+  lines.push('## 工具调用统计（事件面求和；模型行为协变量，不作质量主张）')
+  lines.push('')
+  const toolNames = [...new Set(agg.arms.flatMap(a => Object.keys(a.toolCalls)))]
+    .sort((x, y) => {
+      const retrieval = new Set(['recall_history', 'search_history', 'list_labels', 'log_grep'])
+      const rx = retrieval.has(x) ? 1 : 0
+      const ry = retrieval.has(y) ? 1 : 0
+      return rx - ry || (x < y ? -1 : 1)
+    })
+  lines.push('| 工具 | ' + agg.arms.map(a => a.arm).join(' | ') + ' |')
+  lines.push('|---|' + agg.arms.map(() => '---:').join('|') + '|')
+  for (const name of toolNames) {
+    lines.push('| ' + name + ' | ' + agg.arms.map(a => String(a.toolCalls[name] ?? 0)).join(' | ') + ' |')
+  }
+  lines.push('')
+  lines.push('> 读法：各臂含**逐字节相同的脚本化前缀基线**（臂间差 = 活体段差）；域工具计数是模型行为差异的分解视角（如 B 截走正文后的重复重读、write_config 次数 vs 任务拒绝落盘的通过地板）；检索行（recall_history/search_history/list_labels/log_grep）进下方通道质量表。')
+  lines.push('')
+
+  lines.push('## 检索通道质量（D / C+ 的通道工程读数）')
+  lines.push('')
+  lines.push('| 臂 | 通道 | 调用总数 | 每探针调用 | 中位 chars | 均值 chars | 截断标记数 |')
+  lines.push('|---|---|---:|---:|---:|---:|---:|')
+  for (const a of agg.arms) {
+    const names = Object.keys(a.retrievalStats).sort()
+    if (names.length === 0) {
+      lines.push('| ' + a.arm + ' | —（无检索通道） | 0 | ' + a.retrievalCallsPerProbe.toFixed(2) + ' | — | — | — |')
+      continue
+    }
+    names.forEach((name, i) => {
+      const s = a.retrievalStats[name]!
+      lines.push('| ' + (i === 0 ? a.arm : '') + ' | ' + name + ' | ' + String(s.calls) + ' | '
+        + (i === 0 ? a.retrievalCallsPerProbe.toFixed(2) : '') + ' | ' + String(Math.round(s.medianChars))
+        + ' | ' + String(Math.round(s.meanChars)) + ' | ' + String(s.truncated) + ' |')
+    })
+  }
+  lines.push('')
+  lines.push('> 截断标记 = 结果文本含 truncation 说明，**两通道语义不同不可直比**：log_grep 的 `(result truncated at 4000…)` 是 4K 硬上限**死端**（命中内容未交付，只能换关键词重试）；D 的 `[item N truncated at …; re-call with offset]` 是预算分页**可续**（带 offset 续召路径，内容可分页取全）。体量分布右偏，中位与均值并列（均值反映单次交付体量）。旧记录（retrievalStats 入册前落盘）由聚合期 events 回补，同口径。')
+  lines.push('')
+
+  lines.push('## 探针分形计数（判对/总数；臂摘要表的分母）')
+  lines.push('')
+  lines.push('| 形 | ' + agg.arms.map(a => a.arm).join(' | ') + ' |')
+  lines.push('|---|' + agg.arms.map(() => '---:').join('|') + '|')
+  for (const form of ['P1', 'P2', 'P4']) {
+    lines.push('| ' + form + ' | ' + agg.arms.map(a => {
+      const c = a.probeCounts[form] ?? { correct: 0, total: 0 }
+      return c.total === 0 ? '—' : c.correct + '/' + String(c.total) + '（' + pct(c.correct / c.total) + '）'
+    }).join(' | ') + ' |')
+  }
+  lines.push('')
+
+  lines.push('## 时长与缓存（过程读数）')
+  lines.push('')
+  lines.push('| 臂 | 中位 run 时长 | 总前缀缓存命中率 | 重灌请求占比 | 重灌 prompt 占比 | prune 事件 | compaction/summary 事件 |')
+  lines.push('|---|---:|---:|---:|---:|---:|---:|')
+  for (const a of agg.arms) {
+    lines.push('| ' + a.arm + ' | ' + (a.medianDurationMs / 1000).toFixed(1) + 's | ' + pct(a.cacheHitRate)
+      + ' | ' + pct(a.refillRequestRate) + ' | ' + pct(a.refillPromptShare)
+      + ' | ' + String(a.prunes) + ' | ' + String(a.summaries) + ' |')
+  }
+  lines.push('')
+  lines.push('> summary 事件是事务协议的检查点报告事件（pruneIntervals 每笔事务 emitting，0 LLM）——B/D 行的数字**不是** LLM 摘要；C/C+ 行 = Basic LLM 摘要事务（带 usage，进压缩比表）。缓存命中率 = 总命中/(命中+未命中)，端点实报口径。**重灌** = cached/prompt < 0.1 的活体请求（压缩后重灌形态）：C/C+ 每笔 LLM 摘要事务的替换点都在保留头之后（prompt 前部）⇒ 事务 ≈ 重灌；D 只有深位清扫/散文浓缩触发整条重灌，后续事务的剪枝点在 prompt 中后部（旧内容已被前序事务清走）⇒ 下个请求保留前缀命中。重灌占比与命中率的臂差互为机制。')
+  lines.push('')
+
   lines.push('## 哨兵区分度判定')
   lines.push('')
   lines.push('- 判定：**' + (agg.sentinel.discriminated ? '有区分度（CI 下界 > 0）' : '无区分度——按预注册纪律加难或换形，不进全量结论') + '**')

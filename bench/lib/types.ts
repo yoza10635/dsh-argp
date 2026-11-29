@@ -174,4 +174,9 @@ export interface RunAnalysis {
   /** 协议计数（D/B：prune=replace 配对；C/C+：summary 事务数）。 */
   protocol: { compactionStarts: number; compactionEnds: number; prunes: number; replaces: number; summaries: number }
   irretrievable: boolean | null
+  /** 检索通道质量（D 三工具 + C+ log_grep：调用数/结果体量原始数组/截断标记数；中位在
+   *  聚合层推导）——通道工程读数，过程协变量不作质量主张。可选：旧记录（该字段入册前
+   *  落盘）无此值，聚合期由 retrievalStatsOf(events) 按同口径回补（与 refCostUnits
+   *  旧记录回算同先例）。 */
+  retrievalStats?: Record<string, { calls: number; chars: number[]; truncated: number }>
 }
