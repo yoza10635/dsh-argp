@@ -8,7 +8,7 @@
 [![npm downloads](https://img.shields.io/npm/dm/dsh-argp)](https://www.npmjs.com/package/dsh-argp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**Jump to**: [Who it is for](#who-it-is-for--who-it-is-not-for) · [30-second start](#30-second-start) · [Measured comparison](#measured-comparison) · [How it works](#how-it-works) · [Known limitations](#known-limitations) · [Install & compatibility](#appendix-install-and-host-compatibility)
+**Jump to**: [Who it is for](#who-it-is-for--who-it-is-not-for) · [30-second start](#30-second-start) · [Measured comparison](#measured-comparison) · [Quality benchmark](#quality-benchmark-bench--128k--192-runs) · [How it works](#how-it-works) · [Known limitations](#known-limitations) · [Install & compatibility](#appendix-install-and-host-compatibility)
 
 **Long sessions fill the context window, and per-turn LLM summaries are expensive, slow, and shred the prefix cache — and what they forget is gone for good.** This plugin for [DeepSeek Harness](https://github.com/deepseek-ai/dsh) (dsh) compacts in a different direction: only stale, superseded, out-of-focus tool results are pruned deterministically by entity label (**0 LLM; same input, same output, recomputable**), their originals always stay in the append-only log and come back verbatim by label or keyword; conversation prose gets its LLM summary only inside compaction transactions, never between turns.
 
@@ -79,6 +79,24 @@ Same 46-turn workload, 2026-11-14/15, local Qwen3.8-Flash-Next, declared window 
 | Forgetting reversible | ✓ | ✗ | ✓ | ✓ |
 
 ¹ n=1 per column; the 2.0-series column is wall-trigger, the last column early-trigger — different trigger strategies are different calibers, the two books never substitute for each other. Full token breakdown, utilization, the hidden artifact suite (T0) and the third 2.2.1 book live in the appendix "Measured comparison and caliber" plus the re-measure rows of the tuning appendix; this table is their digest.
+
+## Quality benchmark (bench · 128K · 192 runs)
+
+Controlled four-arm benchmark (2026-11-29, [bench/](bench/)): 16 synthetic evidence-chain tasks × 4 arms × 3 replicas, declared window 131,072, temperature=0, local Qwen3.8-Flash-Next; 192 runs with zero errors, task-level pairing + bootstrap 95% CI:
+
+| Arm | Quality score¹ | P4 self-generated evidence | Reference cost² | Total wall |
+|---|---:|---:|---:|---:|
+| B naive truncation | 18.3 | 0% | 11.80 | 1.30h |
+| C host-native summary | 74.2 | 15% | 38.17 | 2.78h |
+| C+ host summary + bare grep | 90.8 | 100% | 38.29 | 2.77h |
+| **D this plugin (reversible masking)** | **91.3** | 100% | **19.94** | **1.65h** |
+
+Three verdicts: **① the retrieval channel alone is worth a P4** — with the same summarizer, adding bare grep (C+−C) lifts the read-then-delete self-generated-evidence probes by **+0.854 [0.667, 1.000]** (C's 15% is summarizer luck — the value-visibility audit shows the same 15% on-surface); **② at this suite difficulty D ties C+ in quality** (D−C+ = 0.000 [0, 0], n=16 full power; scope = this suite × this model) at **half the reference cost and 60% of the wall time** — mechanism: deterministic pruning issues zero LLM summary transactions (C/C+ median summary ratio ~19:1) plus half the cache-miss input (14.6M vs ~30.7M tok); **③ naive truncation is unusable** (0% on all four probe forms + 35% constraint compliance).
+
+¹ Quality score = equal-weight mean of five pre-registered primary indicators (P1/P2/P4 probe accuracy, constraint compliance, task partial score) × 100; efficiency is excluded and shown as separate columns.
+² Reference price 1 / 0.02 / 4 per M tok (miss / hit / output), relative units, not a bill; comparisons use totals.
+
+Method, full results and reproduction: [bench/README.md](bench/README.md). Relation to the "Measured comparison" table above: that one is a single-workload full ledger (n=1), this one is a controlled multi-arm multi-replica comparison — different calibers, the two books never substitute for each other.
 
 ## How it works
 
