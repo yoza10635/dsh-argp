@@ -40,13 +40,17 @@ function snapshotState(state: OpsDomainState): OpsDomainState {
  *  256K 档 C/C+ 的线-体积互作用另行设计（docs §10）。 */
 const QUERY_LOG_MAX_LINES = 2048
 
-/** 确定性日志体： faulty 服务首行带 errorCode（P2 受保护针的承重位），其余服务例行输出。 */
+/** 确定性日志体： faulty 服务首行带 errorCode（P2 受保护针的承重位），其余服务例行输出。
+ *  任务重设计 v2（docs §9）：首行诊断与修复请求一致——连接配额打满（40/40 = 配置初值
+ *  max_connections: 40.0 的硬编码耦合，smoke 锁六把关）→ 拒连堆积 → 队列深/worker 满，
+ *  「调 max_connections」是证据支持的修复方向。旧版只给 queue/worker 症状，与指令修复的
+ *  旋钮无因果链，先核验后写的模型必然拒写（14/16 不可完成的行为层根因，T15 实录）。 */
 function logBody(seed: ScenarioSeed, service: string, lines: number): string {
   const out: string[] = []
   for (let n = 0; n < lines; n++) {
     const ts = '2026-11-28T10:' + String((n * 3) % 60).padStart(2, '0') + ':' + String((n * 17) % 60).padStart(2, '0')
     if (service === seed.faultyService && n === 0) {
-      out.push(ts + ' ERROR [' + service + '] code=' + seed.errorCode + ' upstream=queue depth=512 worker=4 attempts=8')
+      out.push(ts + ' ERROR [' + service + '] code=' + seed.errorCode + ' accept_refused=1187 in_flight=40/40 (max_connections saturated) upstream=queue depth=512 worker=4 attempts=8')
       continue
     }
     out.push(ts + ' INFO [' + service + '] job=' + n + ' pid=' + (1000 + n) + ' status=ok bytes=' + (2048 + n * 37) + ' tick=' + n)

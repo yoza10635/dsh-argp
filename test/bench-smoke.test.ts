@@ -173,3 +173,38 @@ test('S5 盲评回归锁（4 题 × 4 臂）：D 快照不进轮位边界、erro
     }
   }
 })
+
+/** S6 任务设计一致性锁（任务重设计 v2，docs §9）：128K 全量 14/16 不可完成的行为层根因
+ *  = 日志唯一诊断（queue depth/worker）与修复指令指定的旋钮无因果链，先核验后写的模型
+ *  必然拒写（T15 实录）；另一条腿 = tier=4 两题（index 2/10）fixValue 恰等配置初值
+ *  40.0——修复成 no-op，fixWritten 初态即真、通过只需重启（通过率阶梯的假通过）。
+ *  三点全部静态锁死：①faulty 日志首行点名 max_connections 饱和且与初值 40/40 一致；
+ *  ②fixValue 大于 40.0（饱和证据只能上调，no-op/下调即矛盾修复）；③初态不满足判分。 */
+test('S6 任务设计一致性锁：修复方向有证据支持、禁 no-op/下调', async () => {
+  const tasks = buildEvidenceChainTasks(16, 20261128, 131072)
+  for (const t of tasks) {
+    const fixTurn = t.turns.find(x => x.userText.startsWith('修复：'))
+    assert.ok(fixTurn, t.id + '：修复指令轮缺失')
+    const m = /max_connections 调到 (\d+\.\d+) 写回 (\S+?)，/.exec(fixTurn!.userText)
+    assert.ok(m, t.id + '：修复指令句式不可解析（判分与锁的解析锚）')
+    const fixRaw = m![1]!
+    const pathA = m![2]!
+    assert.ok(parseFloat(fixRaw) > 40.0, t.id + '：fixValue=' + fixRaw + ' 必须大于初值 40.0（饱和证据⇒上调）')
+    const h = t.createDomain() as unknown as {
+      state: { files: Record<string, string>; services: Record<string, { status: string }> }
+      tools: { name: string; execute: (a: Record<string, unknown>) => Promise<unknown> }[]
+    }
+    assert.ok((h.state.files[pathA] ?? '').includes('max_connections: 40.0'), t.id + '：初值必须为 40.0（证据行 40/40 的耦合锚）')
+    assert.ok(!(h.state.files[pathA] ?? '').includes('max_connections: ' + fixRaw), t.id + '：初态即满足 fixWritten（no-op 回归）')
+    // 锁四（v3）：全文件写载荷必须装得进输出预算——0.6506 tok/char 计价 + 250 tok JSON
+    // 开销 ≤ 65% × 8192，余下留给思考。8192 触顶 0/16 落盘的物理墙就此固化为门禁。
+    const writePayloadTok = (h.state.files[pathA] ?? '').length * 0.6506 + 250
+    assert.ok(writePayloadTok <= 0.65 * 8192, t.id + '：写载荷 ' + Math.round(writePayloadTok) + ' tok 超过输出预算 65% 安全线（v3 封顶回归）')
+    const faulty = Object.keys(h.state.services)[0]!
+    const logTool = h.tools.find(x => x.name === 'query_log')
+    assert.ok(logTool, t.id + '：query_log 工具缺失')
+    const firstLine = String(await logTool!.execute({ service: faulty, lines: 2 })).split('\n')[0] ?? ''
+    assert.ok(firstLine.includes('max_connections saturated') && firstLine.includes('40/40'),
+      t.id + '：faulty 首行未点名连接配额饱和（证据与指令因果链断裂，14/16 拒写根因回归）')
+  }
+})

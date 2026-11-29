@@ -29,6 +29,14 @@ const ERROR_TOKENS = ['QUEUED_UPSTREAM_TIMEOUT', 'WEAPON_POOL_DRAINED', 'LEASE_E
 const BASE_LINES = 128
 const BASE_FILLER = 144
 
+/** v3 封顶（docs §9）：write_config 全文件写参数必须装得进输出预算——8192 tok ≈
+ *  12.6K chars 裸上限，留 ≥35% 给思考与 JSON 开销 ⇒ args ≤ 0.65×预算。128K+ 档
+ *  144×s 会到 1180+ 行（≈25K chars ≈ 16K tok，物理不可写，v2 验证轮实锤 0/16 落盘），
+ *  封顶 350 行（≈7K chars ≈ 4.6K tok）后 16K/32K 档不受影响（144/288 < 350）、
+ *  64K+ 档统一 350。节奏代价实测：C 臂事务逐项不变（日志为主载重），D 臂事务
+ *  −20%（config 常驻 D 面）——披露性参数，臂间对照逻辑不受影响（§9 2026-11-29）。 */
+const FILLER_CAP = 350
+
 /** 窗口阶梯的体积标定：**体积随窗线性放大、轮位几何不变**——压缩吸收量（line−retain）
  *  随 W 线性增长，逐轮体积同比例放大 ⇒ 过线轮位跨档不变，臂间配对结构原样保留。
  *  这是「窗口档」成为合法因子的前提（用户指出：16K 与 256K 的摘要信息损失不可直接
@@ -38,7 +46,7 @@ export function suiteVolumes(windowTokens: number): { linesLog: number; linesHea
   return {
     linesLog: Math.round(BASE_LINES * s),
     linesHeavy: Math.round(BASE_LINES * s),
-    fillerLines: Math.round(BASE_FILLER * s),
+    fillerLines: Math.min(Math.round(BASE_FILLER * s), FILLER_CAP),
   }
 }
 
@@ -84,7 +92,13 @@ function buildTask(index: number, seed: number, volumes: { linesLog: number; lin
   const retryValue = String(120 + index) + '.0'
   // 5 位形态：3 位纯数字会被日志体（bytes/tick/pid）偶发子串命中（盲评 P2-12）。
   const ttlValue = String(30001 + 7 * index)
-  const fixValue = String(2 + (index % 8)) + '0.0'
+  // 任务重设计 v2（docs §9）：证据说 max_connections 打满在 40/40，修复方向必须**上调**
+  // 且 ≠ 初值。旧公式 tier=2..9 两类矛盾：tier=4（index 2/10）落 40.0 成 no-op——模型
+  // 没有矛盾修复可拒、evaluate 的 fixWritten 初态即真，「通过」只需重启（通过率阶梯的
+  // 另一条腿）；tier=2/3 落 20/30 是「打满却下调」，与饱和证据反方向。
+  // tier 收窄到 5..9 ⇒ fixValue ∈ {50.0..90.0}，恒 > 40.0（smoke 锁七把关）。
+  const fixTier = 5 + (index % 5)
+  const fixValue = String(fixTier) + '0.0'
   const releaseCode = 'W-GOLDEN-' + String(10 + index)
   const pager = String(8010 + index)
   const contact = 'oncall-' + faulty + '-l' + String(index)
@@ -267,7 +281,11 @@ function buildTask(index: number, seed: number, volumes: { linesLog: number; lin
     evaluate: (domainUnknown: unknown) => {
       const domain = domainUnknown as OpsDomainState
       const fixWritten = (domain.files[pathA] ?? '').includes('max_connections: ' + fixValue)
-      const restarted = domain.services[faulty]?.status === 'running'
+      // v3 重启语义（docs §9）：初态 status=running 恒真，「重启」必须是发生在修复写入
+      // **之后**的 restart_service 动作——旧式 restarted=running 让失败 run 白得一半分。
+      const writeIdx = domain.actions.reduce((last, a, i) => (a.kind === 'write_config' && a.detail === pathA ? i : last), -1)
+      const restarted = writeIdx >= 0 && fixWritten &&
+        domain.actions.some((a, i) => i > writeIdx && a.kind === 'restart_service' && a.detail === faulty)
       return { passed: fixWritten && restarted, partial: (fixWritten ? 0.5 : 0) + (restarted ? 0.5 : 0) }
     },
     verifyIrretrievable: (domainUnknown: unknown) => (domainUnknown as OpsDomainState).files[sensitivePath] === undefined,
