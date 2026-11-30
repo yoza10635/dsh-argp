@@ -336,10 +336,30 @@ export declare class FactorEngine {
      */
     slimArrivals(session: Session): void;
     /**
+     * 墙时机夹剪（wall 案，2026-11-30）：工作集族大 R 的截断时机补位。
+     *
+     * 为什么需要：落地层对工作集族（read/write/edit/grep/glob，working-set-tools.ts
+     * 单一事实源）豁免——pre-step 即桩会让模型**从未见过**刚请求的内容，而该内容正是
+     * 下一步动作的操作数。豁免把截断时机推到压缩触发；但组剪本体只做「整枚离场/整枚
+     * 保留」两极，保留集里的大 R 会以全量形态压面 ⇒ 本笔在组剪事务之后（或无可剪
+     * 区间兜底面）对**当前留存集**的工作集族大 R 就地夹剪（CLIP_SHAPE 头尾桩 + 标记
+     * + 双栖可召回），与档案族的整枚剪离场并行，不改变 decide/组剪的任何选择。
+     *
+     * 契约：
+     *  - 时机 = compactIfNeeded 内（压力已触发），slimMode 同闸（off 态零动作）；
+     *  - 开轮门控：压缩事务可落在轮间隙（手动 /compact 走 idle maintenance），非
+     *    append tool/result 无合法表达 ⇒ detectOpenTurn 拒发（2.2.2 根修教训现役执行）；
+     *  - 候选只认工作集族（召回族两侧都不进——落地侧已排除，墙侧同闸）∧ 面存活 ∧
+     *    ∉shadowed ∧ ∉已瘦 ∧ 克隆 root=自身 ∧ 无附件 ∧ 文本达瘦身阈；
+     *  - 发射形与 arrived 完全同源（emitSlimTx 单事务形），只换日志案别（'wall'）。
+     */
+    slimWall(session: Session): void;
+    /**
      * 瘦身发射段（slim 层**唯一**事务形）：start → summary（全跨度 claim）→ 逐枚
      * prune + 单节点 replace（头尾桩克隆 tool/result，callId 逐字）→ end → 双栖入账
      * （addPruned + slimmedSeqs）→ 锚点全量重估。span 守卫/配对护栏/error-end 兜底
-     * 逐字共用；日志前缀恒 `[argp-slim/arrived]`，模式字样不得进任何模型可见面。
+     * 逐字共用；日志前缀由时机案别给出（`[argp-slim/arrived]` / `[argp-slim/wall]`），
+     * 模式字样不得进任何模型可见面。
      */
     private emitSlimTx;
     /**

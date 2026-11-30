@@ -33,6 +33,7 @@ import { pruneIntervals, type PruneTxHost } from '../prune-tx.ts'
 import type { Atom } from '../argp-types.ts'
 import { focalLabels, hasAttachmentBlocks, sessionCwdFromEvents, supersededMarks, tagRsFromLog, type AtomLike, type EventLike, type RTagInput } from './factor-atoms.ts'
 import { isRecallTool } from './recall-tools.ts'
+import { isWorkingSetTool } from './working-set-tools.ts'
 import { resolveDispatchMode, resolveDispatchShadowLogPath } from './dispatch.ts'
 import { HOST_REINJECTED_FORMS, HOST_REINJECTED_KINDS } from './ua-input.ts'
 import { selectSlimCandidates, slimResultText, type SlimCandidateInput } from './in-place-slim.ts'
@@ -1066,6 +1067,8 @@ export class FactorEngine {
           + ' chars（plan shortfall=' + plan.shortfallChars + '，半拆/附件保留=' + heldChars
           + '；硬保护成员未入区，少剪并上报，不放宽判据）')
       }
+      // 无可剪区间也到墙了：留存集的工作集族大 R 仍可夹剪释放（wall 案兜底面）。
+      this.slimWall(session)
       return null
     }
     const result = pruneIntervals(this.host, session, intervals, intervals.length, false, tombstones, 'factor-prune')
@@ -1102,9 +1105,10 @@ export class FactorEngine {
       // 桩游程随剪回收（2026-11-26 session-43df801e 审计，见 reclaimStubRuns）：放在
       // 主事务**之后**——本笔新落盘的桩与表面既有同文桩邻接成的新游程也能当笔收编。
       this.reclaimStubRuns(session)
-      // 原位瘦身的时机面在 arrived 态 = pre-step 落地钩子（slimArrivals，与组剪
-      // 解耦）；随剪时机态（slimRetention）已退役——组剪路径自此不再追加瘦身事务，
-      // 保留集大原子由组剪本体负责离场。
+      // 墙时机夹剪（wall 案，2026-11-30）：工作集族在落地层豁免后，截断时机归压缩
+      // 触发——组剪事务之后对留存集的工作集族大 R 就地夹剪（与组剪选择解耦，
+      // 只补「保留集大 R 全量压面」这一极）。
+      this.slimWall(session)
     }
     return result
   }
@@ -1171,7 +1175,9 @@ export class FactorEngine {
     for (const c of raw) {
       const input = tagsBySeq.get(c.seq)
       if (input === undefined) continue
-      if (isRecallTool(input.tool) || input.hasAttachment === true) continue
+      // 落地层豁免：召回族（反递归）+ 工作集族（操作数保真——pre-step 即桩会让模型
+      // 从未见过刚读到的内容；其截断时机归墙，slimWall 补位）+ 附件。
+      if (isRecallTool(input.tool) || isWorkingSetTool(input.tool) || input.hasAttachment === true) continue
       cands.push({ seq: c.seq, turn: c.turn, tool: input.tool, text: c.text })
     }
     const selection = selectSlimCandidates(cands)
@@ -1180,16 +1186,75 @@ export class FactorEngine {
   }
 
   /**
+   * 墙时机夹剪（wall 案，2026-11-30）：工作集族大 R 的截断时机补位。
+   *
+   * 为什么需要：落地层对工作集族（read/write/edit/grep/glob，working-set-tools.ts
+   * 单一事实源）豁免——pre-step 即桩会让模型**从未见过**刚请求的内容，而该内容正是
+   * 下一步动作的操作数。豁免把截断时机推到压缩触发；但组剪本体只做「整枚离场/整枚
+   * 保留」两极，保留集里的大 R 会以全量形态压面 ⇒ 本笔在组剪事务之后（或无可剪
+   * 区间兜底面）对**当前留存集**的工作集族大 R 就地夹剪（CLIP_SHAPE 头尾桩 + 标记
+   * + 双栖可召回），与档案族的整枚剪离场并行，不改变 decide/组剪的任何选择。
+   *
+   * 契约：
+   *  - 时机 = compactIfNeeded 内（压力已触发），slimMode 同闸（off 态零动作）；
+   *  - 开轮门控：压缩事务可落在轮间隙（手动 /compact 走 idle maintenance），非
+   *    append tool/result 无合法表达 ⇒ detectOpenTurn 拒发（2.2.2 根修教训现役执行）；
+   *  - 候选只认工作集族（召回族两侧都不进——落地侧已排除，墙侧同闸）∧ 面存活 ∧
+   *    ∉shadowed ∧ ∉已瘦 ∧ 克隆 root=自身 ∧ 无附件 ∧ 文本达瘦身阈；
+   *  - 发射形与 arrived 完全同源（emitSlimTx 单事务形），只换日志案别（'wall'）。
+   */
+  slimWall(session: Session): void {
+    if (this.cfg.slimMode !== 'arrived') return
+    const openTurn = detectOpenTurn(session)
+    if (openTurn === null || openTurn < 0) {
+      this.host.log.info('[argp-slim/wall] 轮间隙/畸形轮 ⇒ 非 append tool/result 无合法表达，本笔墙夹剪跳过')
+      return
+    }
+    const st = this.stateOf(session)
+    const eventLog = sessionEvents(session) as unknown as EventLike[]
+    const shadowed = this.shadowedSeqs(session)
+    const surfaceNodes = session.surface.nodes as unknown as number[]
+    const raw: Array<{ seq: number; turn: number; text: string }> = []
+    for (const seq of surfaceNodes) {
+      const ev = eventLog[seq]
+      if (ev === undefined || ev.type !== 'tool/result' || ev.data === undefined) continue
+      if (st.slimmedSeqs.has(seq) || shadowed.has(seq)) continue
+      if (!resolveRootSeqs(eventLog, seq as never).includes(seq as never)) continue
+      if (hasAttachmentBlocks(ev.data)) continue
+      const textRaw = rawEventText(session, seq as never)
+      if (textRaw === null) continue
+      const turnRaw = (ev.data as Record<string, unknown>)['turn']
+      raw.push({ seq, turn: typeof turnRaw === 'number' ? turnRaw : openTurn, text: textRaw.text })
+    }
+    if (raw.length === 0) return
+    const cwd = (session as unknown as { header?: { cwd?: string } }).header?.cwd
+      ?? sessionCwdFromEvents(eventLog as never)
+    const tagsBySeq = tagRsFromLog(eventLog as never, cwd, seq => resolveRootSeqs(eventLog as never, seq))
+    const cands: SlimCandidateInput[] = []
+    for (const c of raw) {
+      const input = tagsBySeq.get(c.seq)
+      if (input === undefined) continue
+      if (!isWorkingSetTool(input.tool)) continue
+      cands.push({ seq: c.seq, turn: c.turn, tool: input.tool, text: c.text })
+    }
+    const selection = selectSlimCandidates(cands)
+    if (selection.length === 0) return
+    this.emitSlimTx(session, selection, tagsBySeq, openTurn, 'wall')
+  }
+
+  /**
    * 瘦身发射段（slim 层**唯一**事务形）：start → summary（全跨度 claim）→ 逐枚
    * prune + 单节点 replace（头尾桩克隆 tool/result，callId 逐字）→ end → 双栖入账
    * （addPruned + slimmedSeqs）→ 锚点全量重估。span 守卫/配对护栏/error-end 兜底
-   * 逐字共用；日志前缀恒 `[argp-slim/arrived]`，模式字样不得进任何模型可见面。
+   * 逐字共用；日志前缀由时机案别给出（`[argp-slim/arrived]` / `[argp-slim/wall]`），
+   * 模式字样不得进任何模型可见面。
    */
   private emitSlimTx(
     session: Session,
     selection: SlimCandidateInput[],
     tagsBySeq: ReadonlyMap<number, RTagInput>,
     openTurn: number,
+    caseLabel: 'arrived' | 'wall' = 'arrived',
   ): void {
     const st = this.stateOf(session)
     const eventLog = sessionEvents(session) as unknown as EventLike[]
@@ -1293,7 +1358,7 @@ export class FactorEngine {
       const anchorStats = visibleCharStats(session)
       rst.lastRealPromptTokens = Math.ceil(estTokensFromStats(anchorStats.chars, anchorStats.cjk))
       rst.lastRealAnchorSeq = session.seq
-      this.host.log.info('[argp-slim/arrived] 原位瘦身 ' + plans.length + ' 枚 / 释放 '
+      this.host.log.info('[argp-slim/' + caseLabel + '] 原位瘦身 ' + plans.length + ' 枚 / 释放 '
         + freedTotal + ' chars（openTurn=' + openTurn + '，候选 ' + selection.length + '）')
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error)
@@ -1302,7 +1367,7 @@ export class FactorEngine {
           session.append('compaction/end', { ...lifecycle, ...sourceCommandIdField, error: message } as never)
         } catch { /* 未配对 start 可被 inspectCompactionEntryState 检出 */ }
       }
-      this.host.log.warn('[argp-slim/arrived] 原位瘦身事务失败（主流程不受影响）：' + message)
+      this.host.log.warn('[argp-slim/' + caseLabel + '] 原位瘦身事务失败（主流程不受影响）：' + message)
     }
   }
 

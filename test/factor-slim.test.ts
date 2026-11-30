@@ -57,6 +57,7 @@ import {
   SLIM_MAX_PER_TX, SLIM_MARKER_LINE, selectSlimCandidates, slimReserveChars, slimResultText,
 } from '../src/factor/in-place-slim.ts'
 import { STUB_PREFIX } from '../src/factor/factor-atoms.ts'
+import { isWorkingSetTool } from '../src/factor/working-set-tools.ts'
 import { detectOpenTurn, rawEventText, sessionEvents } from '../src/log-access.ts'
 
 async function makeSlimEngine(slimMode: SlimMode): Promise<{ host: FactorEngineHost; factor: FactorEngine }> {
@@ -275,7 +276,7 @@ test('SA1 即落即桩锁：游标后新落大 R 在开轮内照桩；冷启动�
   assert.equal(toolReplaceCount(session), 0, '冷启动基线游标：历史原子不追改（组剪/retention 决策面）')
   const dumpBefore = surfaceTexts(session).join('\n')
   assert.ok(dumpBefore.includes('y'.repeat(4000)), '历史大 R 原文完整在场')
-  appendOpenStep(session, 3, 1, { callId: 'cn', tool: 'read', args: '{"file_path":"C:/Proj/d.ts"}', text: BIG_READ3 })
+  appendOpenStep(session, 3, 1, { callId: 'cn', tool: 'pwsh', args: '{"command":"npm run probe"}', text: BIG_READ3 })
   factor.slimArrivals(session)
   assert.equal(toolReplaceCount(session), 1, '新落大 R 即落即桩——开轮在途也照瘦（arrived 无开轮豁免=行为命题本体）')
   const dump = surfaceTexts(session).join('\n')
@@ -289,10 +290,10 @@ test('SA1 即落即桩锁：游标后新落大 R 在开轮内照桩；冷启动�
   assert.ok(ledger.hasEntry(rN), '落地瘦身原子即时入被剪账本（list_labels 活表立即可用）')
   const raw = rawEventText(session, rN)
   assert.ok(raw !== null && raw.text === BIG_READ3, '原文逐字仍可取回（append-only 不破）')
-  assert.ok(ledger.vocabularyRows('document', 20).rows.some(r => r.key.includes('d.ts')),
+  assert.ok(ledger.vocabularyRows('command', 20).rows.some(r => r.key.includes('npm')),
     '主动目录（活表）即时收录；被动快照 cadence 锁压缩不归本路径管')
   // 双栖查询内核半（原 SL4 迁移）：queryPruned = recall_history 的交集通路
-  const docKey = ledger.vocabularyRows('document', 20).rows.map(r => r.key).find(k => k.includes('d.ts'))!
+  const docKey = ledger.vocabularyRows('command', 20).rows.map(r => r.key).find(k => k.includes('npm'))!
   const q = ledger.queryPruned({ labels: [docKey], limit: 5, order: 'relevant' })
   assert.ok(q.rows.some(r => r.rootSeq === rN), 'queryPruned（recall_history 查询内核）命中落地瘦身原子')
   // 桩面卫生半（原 SL1 迁移，D-clip rel: 泄漏根因的回归锁）+ callId 逐字（原 SL3 迁移）
@@ -325,7 +326,7 @@ test('SA2 召回副本豁免锁：tool=recall_history 的大结果不瘦（反�
   factor.slimArrivals(session)
   assert.equal(toolReplaceCount(session), 0, '召回结果再被落地精简 = recall 自噬（与 decide 事实层 :745 同族闸）')
   assert.ok(surfaceTexts(session).join('\n').includes('w'.repeat(4000)), '召回副本原文在场')
-  appendOpenStep(session, 3, 2, { callId: 'cn', tool: 'read', args: '{"file_path":"C:/Proj/e.ts"}', text: BIG_READ1 })
+  appendOpenStep(session, 3, 2, { callId: 'cn', tool: 'pwsh', args: '{"command":"npm run e"}', text: BIG_READ1 })
   factor.slimArrivals(session)
   assert.equal(toolReplaceCount(session), 1, '同批正控：普通大 R 照瘦（豁免只点名召回族）')
 })
@@ -336,7 +337,7 @@ test('SA3 附件豁免锁：含 image 块的大 R 不瘦（图片不可文本召
   host.bindSession(session)
   buildStandard(session, true)
   factor.slimArrivals(session)
-  appendOpenStep(session, 3, 1, { callId: 'ci', tool: 'read', args: '{"file_path":"C:/Proj/x.png"}', text: BIG_READ3 },
+  appendOpenStep(session, 3, 1, { callId: 'ci', tool: 'pwsh', args: '{"command":"npm run img"}', text: BIG_READ3 },
     [{ type: 'image', data: 'AAAA', mimeType: 'image/png' }])
   factor.slimArrivals(session)
   assert.equal(toolReplaceCount(session), 0, '附件 R 双向硬保护沿组剪纪律')
@@ -373,7 +374,7 @@ test('SA5 arrived 开轮门控：轮间隙新落大 R 拒瘦（豁免取消 ≠ 
 })
 
 function appendOpenStepGuarded(session: Session): void {
-  buildFullTurn(session, 3, '新需求', [{ callId: 'cn', tool: 'read', args: '{"file_path":"C:/Proj/d.ts"}', text: BIG_READ3 }])
+  buildFullTurn(session, 3, '新需求', [{ callId: 'cn', tool: 'pwsh', args: '{"command":"npm run d"}', text: BIG_READ3 }])
 }
 
 test('SA6 arrived 指南锁：会话开局静态文案（诞生与压缩解耦）、目录未出无指空、快照语义披露、末句恒定；router 三锚点', () => {
@@ -403,8 +404,74 @@ test('SA8 加载链正控（原 SL8 迁移）：arrived 发射产物过宿主 st
   host.bindSession(session)
   buildStandard(session, true)
   factor.slimArrivals(session)
-  appendOpenStep(session, 3, 1, { callId: 'cn', tool: 'read', args: '{"file_path":"C:/Proj/d.ts"}', text: BIG_READ3 })
+  appendOpenStep(session, 3, 1, { callId: 'cn', tool: 'pwsh', args: '{"command":"npm run d2"}', text: BIG_READ3 })
   factor.slimArrivals(session)
   assert.equal(toolReplaceCount(session), 1, '前置：确有一笔原位 replace')
   reloadThroughHostLoadChain(session)
+})
+
+test('SA9 工作集豁免锁：read/write/edit/grep/glob 落地不瘦（操作数保真），同批档案族正控照瘦；名册纯函数', async () => {
+  // 名册谓词直锁（生产名册，测试域工具不入册）
+  for (const t of ['read', 'write', 'edit', 'grep', 'glob']) assert.ok(isWorkingSetTool(t), t + ' 入工作集族')
+  for (const t of ['pwsh', 'bash', 'web_fetch', 'job_output', 'query_log', 'read_config', 'recall_history']) {
+    assert.ok(!isWorkingSetTool(t), t + ' 不入工作集族（档案族/召回族/测试域工具）')
+  }
+  const { host, factor } = await makeSlimEngine('arrived')
+  const session = makeSession('slim-sa9')
+  host.bindSession(session)
+  buildStandard(session, true)
+  factor.slimArrivals(session) // 基线游标
+  appendOpenStep(session, 3, 1, { callId: 'cws', tool: 'read', args: '{"file_path":"C:/Proj/ws.ts"}', text: BIG_READ3 })
+  appendOpenStep(session, 3, 2, { callId: 'cwx', tool: 'pwsh', args: '{"command":"npm run ws"}', text: 'PWSHHEAD 1\n' + 'q'.repeat(4000) + '\nPWSHTAIL last' })
+  factor.slimArrivals(session)
+  assert.equal(toolReplaceCount(session), 1, '同批正控：档案族（pwsh）照瘦；read 豁免（恰一笔）')
+  const dump = surfaceTexts(session).join('\n')
+  assert.ok(dump.includes('w'.repeat(4000)), 'read 大 R 原文完整在场（pre-step 即桩=模型从未见过刚读内容）')
+  assert.ok(!dump.includes('q'.repeat(4000)) && dump.includes('PWSHHEAD') && dump.includes('PWSHTAIL'),
+    'pwsh 中段离场、头尾留真')
+  // read 的替换必须缺席：被替换的 callId 只有 pwsh
+  const replacedCallIds = (sessionEvents(session) as unknown as Array<{ type: string; surfaceOp?: unknown; data?: { message?: { toolCallId?: string } } }>)
+    .filter(e => e.type === 'tool/result' && e.surfaceOp !== undefined && e.surfaceOp !== 'append')
+    .map(e => e.data?.message?.toolCallId)
+  assert.deepEqual(replacedCallIds, ['cwx'], 'read 未被写入任何 replace（豁免在候选层，非事后）')
+})
+
+test('SA10 墙时机夹剪锁：压缩触发时留存集的工作集大 R 就地夹剪（豁免的截断时机补位）；档案族整枚离场；二遍幂等；加载链正控', async () => {
+  const { host, factor } = await makeSlimEngine('arrived')
+  const session = makeSession('slim-sa10')
+  host.bindSession(session)
+  buildStandard(session, true) // turn1 bash 大 R + turn2 两枚 read 大 R + 开轮
+  factor.slimArrivals(session) // 基线游标：历史不动（豁免下 read 本也不会被落地瘦）
+  assert.equal(toolReplaceCount(session), 0)
+  const res = factor.compactIfNeeded(session, 600)
+  assert.ok(res !== null, '压力事件已达墙（组剪事务发射）')
+  const dump = surfaceTexts(session).join('\n')
+  assert.ok(!dump.includes('x'.repeat(4000)), '档案族（bash 旧组）整枚剪离场')
+  assert.ok(dump.includes(SLIM_MARKER_LINE), 'wall 夹剪落地（工作集 read 大 R 头尾桩）')
+  assert.ok(dump.includes('FILEHEAD1') && dump.includes('FILETAIL1'), 'read 头尾在面')
+  assert.ok(!dump.includes('y'.repeat(4000)), 'read 中段离场（截断时机从落地推到墙）')
+  const r1 = findRSeq(session, 'cr')
+  const ledger = factor.ledgerForRecall(session)
+  assert.ok(ledger.hasEntry(r1), '墙夹剪同样双栖入账（recall_history 可取回）')
+  const raw1 = rawEventText(session, r1)
+  assert.ok(raw1 !== null && raw1.text === BIG_READ1, '原文逐字可取回（append-only 不破）')
+  // 二遍幂等：已瘦/克隆/shadowed 防线，不产生新替换
+  const before = toolReplaceCount(session)
+  factor.compactIfNeeded(session, 1)
+  assert.equal(toolReplaceCount(session), before, '二遍零新桩')
+  const b = brackets(session)
+  assert.equal(b.errorEnds, 0, '无 error-end')
+  reloadThroughHostLoadChain(session) // 宿主 strict/transformed 完整加载链
+})
+
+test('SA11 wall 开轮门控：轮间隙时墙夹剪拒发（非 append tool/result 无合法表达），且不破坏既有面', async () => {
+  const { host, factor } = await makeSlimEngine('arrived')
+  const session = makeSession('slim-sa11')
+  host.bindSession(session)
+  buildStandard(session, false) // 全程无开放轮
+  factor.slimArrivals(session)
+  factor.slimWall(session)
+  assert.equal(detectOpenTurn(session), null, '前置：轮间隙')
+  assert.equal(toolReplaceCount(session), 0, '墙侧同守 session-43df801e 纪律')
+  assert.ok(surfaceTexts(session).join('\n').includes('y'.repeat(4000)))
 })

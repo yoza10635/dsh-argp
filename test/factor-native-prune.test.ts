@@ -26,6 +26,11 @@ import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import { sessionEvents } from '../src/log-access.ts'
 
+// 本文件主语 = 宿主 pruner × 组剪两层（引擎 slim 两层见 factor-slim.test.ts）：
+// 夹具大 R 全是 read（工作集族）⇒ 显式关 slim 逃生口，防 wall 夹剪在本文件叠加
+// 第三层改变基线（2026-11-30 wall 案落地后必须的本文件态度声明）。
+process.env.ARGP_FACTOR_SLIM = 'off'
+
 const MARKER = '[... tool result middle pruned ...]'
 
 interface PrunerInternals {
