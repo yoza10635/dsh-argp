@@ -84,7 +84,7 @@ post-compaction: 1 refill(s) · 0 repeat miss(es) [this process]
 - **2.3.1 列**——未发布构建（`[Unreleased]` 线），与竞品W 同面同参（模型参数 header 逐字段核平）、出口闸线 ≈191K 生效（峰值 prompt 192,210 实锤）；16 笔事务 0 失败 0 死轮；原位瘦身缺省开（工作集豁免 + 墙时机夹剪，实测 3 枚走落地层、4 枚走墙层）。
 - **长程记忆**——10 题、允许召回轮口径。8/10 为 2.0.0 实测；2.2.1 复测在「逐字找回材料原文」轴有结构性出带（诚实轴如实拒答），两笔账见附录长程记忆条、一起读。竞品W 2/10 = 同题集 2 题逐字引档 + 8 题未召回（≥2 题材料实存未召回）；2.3.1 7.5/10 = 7 题逐字 + 2 题判对 + 1 题半对。
 - **定价与 n**——价格 = DeepSeek 闲时参考价 1 / 0.02 / 4 每百万 token 同式换算（本地端点非账单），各列均含摘要调用；每列 n=1；缺省形态列数字出自 2.2.0 构建（2.2.1 同口径复测 4.41 元 / 44.6 min / 96.14%，n=1 离散带，附录有账）。与原生这对价差有配置敏感性：输出预算较小的桌面配置下触发线回到 0.8×窗附近，差价收窄。
-- **1.x 线不作对比对象**——逐轮 LLM 摘要（v1.11.2：11.58 元 / 114.7 min / 83.3% 命中）为已废弃形态，本版从对比位撤下；其 token 全分解等历史账目保留在附录《实测对照与口径》。
+- **1.x 线不作对比对象**——逐轮 LLM 摘要（v1.11.2：11.58 元 / 114.7 min / 83.3% 命中）为已废弃形态，本版从对比位撤下；其 token 全分解等历史账目保留在附录《首批三臂全账》。
 
 ## 质量基准（bench · 128K · 336 run）
 
@@ -167,9 +167,9 @@ post-compaction: 1 refill(s) · 0 repeat miss(es) [this process]
 - **极简（minimal）preset 下默认不生效**（`skipPresets: ['minimal']`）。需要时在 profile 层 modify 加 `config: { skipPresets: [] }`。
 - **preset 覆盖块（整段替换快照）**：包尾 GENERATED 段对 `standard / cordis / ptc` 三枚默认 preset 做整段 modify——摘除其组内 `compaction-basic` / `tool-result-pruner` 行与 `isolate` 块（宿主 patch 层对 preset 没有局部手术语义，整段替换是缺省 preset 下关掉原生压缩的唯一机制）。层次序：profile 层的 patch 在所有 bundle 层之后应用——**你的自定义赢过本包**，不是反过来；这三枚之外的自定义 preset id 本包完全不碰。若你自己的 preset 的 compaction 组是从宿主模板复制的，需做同款手术（摘上述两行 + 整个 `isolate:` 块，三者缺一不可：摘 provider 留 isolate 会让 `/compact` 永久等待；留 stock 行则正文压缩静默回退原生）。宿主更新 shipped preset 后需重跑 `scripts/generate-preset-overrides.ts` 重生成快照对齐，期间快照会遮蔽宿主改动。
 
-## 附录：实测对照与口径
+## 附录：首批三臂全账（2026-11-14/15，token 全分解）
 
-同提示词、同材料、全串行单臂、同端点/模型/窗 262,144；token 按 provider 回报 usage 全分解列示，最后一行按 DeepSeek 闲时价折算：
+**与文首《实测对照》摘要表的分工**：本表是首批三臂的**完整 token 账**——miss/hit/output 全分解只有这批有逐臂回报，废弃 1.x 列与 T0 套件也仅存于此表；缺省形态、竞品W、2.3.1 的账在文首摘要表与其下分条账（另一附录《调参与实测口径》）。同提示词、同材料、全串行单臂、同端点/模型/窗 262,144；token 按 provider 回报 usage 全分解列示，最后一行按 DeepSeek 闲时价折算：
 
 | 维度 | v1.11.2 | 原生（宿主 compaction-basic） | v2.0.0 |
 |---|---|---|---|
