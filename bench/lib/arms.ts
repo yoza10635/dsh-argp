@@ -26,6 +26,7 @@ import type { SessionRuntimeState } from '../../src/session-state.ts'
 import { atomize } from '../../src/atomize.ts'
 import { eventText, sessionEvents, turnOf } from '../../src/log-access.ts'
 import { FACTOR_COMPACTED_MARKER } from '../../src/constants.ts'
+import { describeWorld } from '../../src/env-world.ts'
 import { ESTIMATED_TOKEN_CHAR_DIVISOR, METER_TO_REAL, estimateTokens, summaryOutputReserve } from './token-estimate.ts'
 import WeaveEngineEntry from 'dsh-compaction-weave/engine'
 import LiveCompactEntry from 'dsh-live-compact'
@@ -257,6 +258,25 @@ export async function mountCompactionArm(ctx: Context, arm: Arm, profile: Pressu
     // compactionThreshold = 1.0（用户裁定 2026-11-28 的撞墙线）：确定性剪枝零 LLM 输出，
     // 贴着声明窗触发 = 被测的利用率优势本身；B/C 线 = W−摘要预留（见 B/C 分支注释）。
     // 线的 asymmetry 是被测设计组成，不做任何补偿（token-estimate.ts D_EGRESS_THRESHOLD）。
+    // 瘦身两态旗（2026-11-30；随剪态 retention 已退役——D 两面成对批裁定基座
+    // arrived/off，docs §9。**缺省开翻转批**：旗子缺省随引擎缺省=arrived，
+    // `BENCH_ARGP_SLIM=off|0` ⇒ off 面）——**恒置位**是臂纯度纪律（同 LC 的
+    // SPINE_STOCK_FAIL）：resolveSlimMode 是构造期快照，外层 shell 若残留
+    // ARGP_FACTOR_SLIM 会无声污染对照臂的 off 面；须在 ctx.plugin 前落定
+    // （boot 快照时机）。缺省语义翻转的跨批口径：历史 off 面批次 `argpSlim=off`
+    // （当时缺省=off），新批缺省记 arrived——跨批合并读 argpSlim 列+批次归属
+    // （types.ts / docs §9）。开关对跑须同批（天气配平，成本灰区）。
+    const SLIM_ENV = 'ARGP_FACTOR_SLIM'
+    const slimFace: 'off' | 'arrived' =
+      process.env.BENCH_ARGP_SLIM === 'off' || process.env.BENCH_ARGP_SLIM === '0' ? 'off' : 'arrived'
+    process.env[SLIM_ENV] = slimFace === 'off' ? '0' : 'arrived'
+    // 名实锁（试水批实锤 2026-11-30）：左值名曾误写 ARP_FACTOR_SLIM（缺 RG）——
+    // 引擎读 ARGP_FACTOR_SLIM 构造快照，错名 ⇒ bench 两态恒缺省档且零报错（env 名
+    // 不进 typecheck，域内锁直传 slimMode 构造参数也触不到这条线）。现左值走
+    // SLIM_ENV 常量，装配后再用世界指纹核对「旗 ⇒ 实际生效档」，错名/漏接线当场抛。
+    const slimWorld = describeWorld(process.env).facts.find(f => f.name === 'slim')?.value ?? 'off'
+    const want = slimFace
+    if (slimWorld !== want) throw new Error('arms: D-slim env 名实不符（world=' + slimWorld + ' 期望=' + want + '）')
     await ctx.plugin(ArgpEngine, {
       engine: 'factor',
       windowTokens: profile.windowTokens,

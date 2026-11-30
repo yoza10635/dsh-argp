@@ -48,7 +48,7 @@ export { looksAskText, classifyUserMessage } from './atomize.js'
 import { resolveScaledBudgets, measureTokens, liveBlendCharsPerToken, type BudgetHost, type TokenMeter } from './budget.js'
 import { countCjkChars, estTokensFromStats } from './cjk.js'
 export { scaleBudgets } from './budget.js'
-import { FactorEngine, resolveClipEnabled, resolveEgress, resolveFocalTiered, resolvePressureTriggerEnabled, resolveQScoreEnabled, type FactorEngineHost } from './factor/engine.ts'
+import { arrivedGuideText, FactorEngine, resolveEgress, resolveFocalTiered, resolvePressureTriggerEnabled, resolveSlimMode, type FactorEngineHost, type SlimMode } from './factor/engine.ts'
 import { registerRecallLabels, type RecallLabelsHost } from './factor/recall-labels.ts'
 import { registerSearchHistory } from './factor/search-history.ts'
 import { ProseCondenser, summarySendTokens, summaryMaxTokensOut } from './factor/prose-condenser.ts'
@@ -200,6 +200,12 @@ export class ArgpEngine extends CompactionEngine {
   private vocabContextRegistered = false
   /** P6-④ 触发收敛逃生口（构造期快照，ARGP_FACTOR_TIER 同款纪律）：env 置 1 恢复旧估算驱动压力剪。 */
   private readonly pressureTriggerEnabled: boolean = false
+  /** 瘦身两态（boot 快照，env ARGP_FACTOR_SLIM 唯一通道；随剪态已退役；**缺省开**
+   *  =arrived，`off|0` 关侧逃生口，见 resolveSlimMode）。声明初值 'off' 仅是构造期
+   *  快照前的保守占位（本字段在 ctor 内即被 resolveSlimMode 实值覆盖）。arrived 态
+   *  需要本字段参与两处决策：pre-step 钩子门控 + 指南诞生时机（context provider
+   *  开局即在位，与压缩事件解耦）；FactorEngine 的 cfg 用同一 resolver（两次读、同源确定值）。 */
+  private readonly slimMode: SlimMode = 'off'
   /** 原始构造 config（压缩阈值 volatile 读实时值的取数面）。 */
   private readonly rawConfig: ArgpConfig
 
@@ -333,9 +339,11 @@ export class ArgpEngine extends CompactionEngine {
       // 策略档 env 逃生口（T-3 两臂实跑）：缺省 flat=现行为字节不变，
       // 禁入 static Config ⇒ env 是生产触达 tiered 的唯一通道（resolveFocalTiered 注释）。
       focalTiered: resolveFocalTiered(),
-      // C10 夹剪层（三态保留）：构造期快照 env，缺省关=shadow 二态字节不变（R2 A/B 通道）。
-      clipEnabled: resolveClipEnabled(),
-      qScoreEnabled: resolveQScoreEnabled(),
+      // （C10 夹剪层已随臂退役 2026-11-30：原位瘦身缺省开覆盖同一收益面。）
+      // （qScore §D 量化臂已随臂退役 2026-11-30：三域 A/B 判负，缺省维持字典序。）
+      // 大原子原位瘦身层（clip-hygiene 落地案）：同款 env 裸项；2026-11-30 翻缺省开
+      // （D 两面批定谳），off|0 = 关侧逃生口字节不变。
+      slimMode: resolveSlimMode(),
       // 散文扫描带 cap 裸项透传（缺省 undefined=窗相对现算；0=关闭散文带）。
       proseScanCapChars: config.proseScanCapChars,
     })
@@ -351,6 +359,7 @@ export class ArgpEngine extends CompactionEngine {
     this.registerVocabularyContext(ctx)
     // 触发收敛逃生口：构造期快照 env（档位语义同 resolveFocalTiered——策略切换须重挂引擎）。
     this.pressureTriggerEnabled = resolvePressureTriggerEnabled()
+    this.slimMode = resolveSlimMode()
     // §9.37 出口闸：缺省面随 dispatch 世界——接管=开（死亡带唯一防线），off/shadow=关
     // （旧世界行为不变，见 resolveEgress）。2026-11-25 翻转；2026-11-15 的"缺省关"已作废。
     // 另外两枚覆盖：设置「压缩阈值」(compactionThreshold>0，volatile 实时读) 或 env 显式档。
@@ -517,6 +526,17 @@ export class ArgpEngine extends CompactionEngine {
       // 钩子内直调事务，若只在 compactIfNeeded/compactNow 里判，minimal preset 会被
       // 浓缩链改写（"ARGP 不生效"承诺破裂）。命中即整钩子退场（含后续 next()）。
       if (this.skipIfPreset(agent.session)) return next()
+      // 落地精简（arrived 态；模式门控在此，off 连调用都不发）：新落盘
+      // 大 R 即落即桩。钩位在破坏性路径侧（preset 跳过即不改写）、压力通道之前——
+      // 落地与压力无关（不看 usage，看的是「刚落了什么」）。异常在此兜底：瘦身是
+      // 表示层增益，任何失败不阻断本步（事务自身 error-end 自闭环于引擎内）。
+      if (this.slimMode === 'arrived') {
+        try {
+          this.factor.slimArrivals(agent.session)
+        } catch (e) {
+          this.log.warn('[argp-slim] 落地瘦身钩子失败（不阻断本步）：' + (e instanceof Error ? e.message : String(e)))
+        }
+      }
       // factor 分发（P6-④ 触发收敛）：pre-step 估算驱动退役——破坏性改写只认
       // 手动 compact + context 报错两信号，外加 §9.37 出口闸（anchored 确定性容量算术，
       // 非估算驱动）。词表目录同步迁出 pre-step（变化时机 = 压缩时机，事务收尾冻结
@@ -1438,6 +1458,10 @@ export class ArgpEngine extends CompactionEngine {
       snapshot = this.factor.vocabularySnapshot(session)
       this.vocabSnapshots.set(session, snapshot)
     }
+    // arrived 态：指南诞生与压缩事件解耦——会话开局即在位（落地瘦身可能先于任何
+    // 压缩发生）。文案在目录快照刷新点之间逐字恒定 ⇒ 前缀缓存零波动；被动目录
+    // cadence 仍锁压缩，活表走 list_labels（快照语义由 arrivedGuideText 就地披露）。
+    if (this.slimMode === 'arrived') return arrivedGuideText(snapshot.text)
     return snapshot.text
   }
 

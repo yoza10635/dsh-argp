@@ -12,6 +12,14 @@ function pct(v: number): string {
   return Math.round(v * 100) + '%'
 }
 
+/** 对外臂名（对外口径裁定 2026-11-30）：竞品臂在一切对外表述（生成的报告、README、
+ *  回复文本）中一律以 竞品W/竞品L/竞品B 指代，包名与内部代号（W/LC/ACP）不得出现在
+ *  展示面。内部标识符（arm 联合类型、JSONL 列、代码注释事实）不改——数据层是溯源
+ *  面，展示层是唯一对外面。LC/ACP 代号也一并遮蔽：代号本身可反推包名。 */
+export function armLabel(arm: string): string {
+  return arm === 'W' ? '竞品W' : arm === 'LC' ? '竞品L' : arm === 'ACP' ? '竞品B' : arm
+}
+
 function fmtDelta(d: AggReport['deltas'][number]): string {
   const sign = d.meanDelta >= 0 ? '+' : ''
   return '`' + sign + d.meanDelta.toFixed(3) + ' [' + d.ciLow.toFixed(3) + ', ' + d.ciHigh.toFixed(3) + ']`'
@@ -42,7 +50,7 @@ export function renderReport(agg: AggReport): string {
   lines.push('| 臂 | runs | 错误 | **质量分** | P1 | P2 | P4 | 约束遵从 | 任务通过 | 部分得分 | 每探针检索调用 | 总命中 tok | 总未命中 tok | 总输出 tok | 总参考成本 | 过窗请求 | 总时长 |')
   lines.push('|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|')
   for (const a of agg.arms) {
-    lines.push('| ' + a.arm + ' | ' + String(a.runs) + ' | ' + String(a.errored)
+    lines.push('| ' + armLabel(a.arm) + ' | ' + String(a.runs) + ' | ' + String(a.errored)
       + ' | **' + a.qualityScore.toFixed(1) + '**'
       + ' | ' + pct(a.probeRate['P1'] ?? 0) + ' | ' + pct(a.probeRate['P2'] ?? 0) + ' | ' + pct(a.probeRate['P4'] ?? 0)
       + ' | ' + pct(a.constraintPass) + ' | ' + pct(a.taskPass) + ' | ' + a.taskPartial.toFixed(2)
@@ -62,7 +70,7 @@ export function renderReport(agg: AggReport): string {
   lines.push('| 臂 | 中位压缩比 | 事务样本数 |')
   lines.push('|---|---:|---:|')
   for (const a of agg.arms) {
-    lines.push('| ' + a.arm + ' | ' + (a.summaryRatioN === 0 ? 'n/a（无 LLM 摘要事务）' : a.medianSummaryRatio.toFixed(1) + ':1') + ' | ' + String(a.summaryRatioN) + ' |')
+    lines.push('| ' + armLabel(a.arm) + ' | ' + (a.summaryRatioN === 0 ? 'n/a（无 LLM 摘要事务）' : a.medianSummaryRatio.toFixed(1) + ':1') + ' | ' + String(a.summaryRatioN) + ' |')
   }
   lines.push('')
 
@@ -84,7 +92,7 @@ export function renderReport(agg: AggReport): string {
   lines.push('| 臂 | P1 前提 | P2 前提 | P4 前提 | P1 值可见 | P2 值可见 | P4 值可见 |')
   lines.push('|---|---:|---:|---:|---:|---:|---:|')
   for (const a of agg.arms) {
-    lines.push('| ' + a.arm + ' | ' + pct(a.anchorHold['P1'] ?? 0) + ' | ' + pct(a.anchorHold['P2'] ?? 0) + ' | ' + pct(a.anchorHold['P4'] ?? 0)
+    lines.push('| ' + armLabel(a.arm) + ' | ' + pct(a.anchorHold['P1'] ?? 0) + ' | ' + pct(a.anchorHold['P2'] ?? 0) + ' | ' + pct(a.anchorHold['P4'] ?? 0)
       + ' | ' + pct(a.valueVisible['P1'] ?? 0) + ' | ' + pct(a.valueVisible['P2'] ?? 0) + ' | ' + pct(a.valueVisible['P4'] ?? 0) + ' |')
   }
   lines.push('')
@@ -94,7 +102,7 @@ export function renderReport(agg: AggReport): string {
   lines.push('| 臂 | 受保护针离面率 | 诱饵针离面率 |')
   lines.push('|---|---:|---:|')
   for (const a of agg.arms) {
-    lines.push('| ' + a.arm + ' | ' + pct(a.protectedEvictedP2) + ' | ' + pct(a.decoyEvictedP2) + ' |')
+    lines.push('| ' + armLabel(a.arm) + ' | ' + pct(a.protectedEvictedP2) + ' | ' + pct(a.decoyEvictedP2) + ' |')
   }
   lines.push('')
   lines.push('> 判读：诱饵离面率 ≥ 受保护针离面率 =「该保的比该忘的留得久」成立；两率都 100% = 套件压力下没有可检验的保序差异（如实记录，不叙事）。')
@@ -109,7 +117,7 @@ export function renderReport(agg: AggReport): string {
       const ry = retrieval.has(y) ? 1 : 0
       return rx - ry || (x < y ? -1 : 1)
     })
-  lines.push('| 工具 | ' + agg.arms.map(a => a.arm).join(' | ') + ' |')
+  lines.push('| 工具 | ' + agg.arms.map(a => armLabel(a.arm)).join(' | ') + ' |')
   lines.push('|---|' + agg.arms.map(() => '---:').join('|') + '|')
   for (const name of toolNames) {
     lines.push('| ' + name + ' | ' + agg.arms.map(a => String(a.toolCalls[name] ?? 0)).join(' | ') + ' |')
@@ -125,12 +133,12 @@ export function renderReport(agg: AggReport): string {
   for (const a of agg.arms) {
     const names = Object.keys(a.retrievalStats).sort()
     if (names.length === 0) {
-      lines.push('| ' + a.arm + ' | —（无检索通道） | 0 | ' + a.retrievalCallsPerProbe.toFixed(2) + ' | — | — | — |')
+      lines.push('| ' + armLabel(a.arm) + ' | —（无检索通道） | 0 | ' + a.retrievalCallsPerProbe.toFixed(2) + ' | — | — | — |')
       continue
     }
     names.forEach((name, i) => {
       const s = a.retrievalStats[name]!
-      lines.push('| ' + (i === 0 ? a.arm : '') + ' | ' + name + ' | ' + String(s.calls) + ' | '
+      lines.push('| ' + (i === 0 ? armLabel(a.arm) : '') + ' | ' + name + ' | ' + String(s.calls) + ' | '
         + (i === 0 ? a.retrievalCallsPerProbe.toFixed(2) : '') + ' | ' + String(Math.round(s.medianChars))
         + ' | ' + String(Math.round(s.meanChars)) + ' | ' + String(s.truncated) + ' |')
     })
@@ -141,7 +149,7 @@ export function renderReport(agg: AggReport): string {
 
   lines.push('## 探针分形计数（判对/总数；臂摘要表的分母）')
   lines.push('')
-  lines.push('| 形 | ' + agg.arms.map(a => a.arm).join(' | ') + ' |')
+  lines.push('| 形 | ' + agg.arms.map(a => armLabel(a.arm)).join(' | ') + ' |')
   lines.push('|---|' + agg.arms.map(() => '---:').join('|') + '|')
   for (const form of ['P1', 'P2', 'P4']) {
     lines.push('| ' + form + ' | ' + agg.arms.map(a => {
@@ -156,7 +164,7 @@ export function renderReport(agg: AggReport): string {
   lines.push('| 臂 | 中位 run 时长 | 总前缀缓存命中率 | 重灌请求占比 | 重灌 prompt 占比 | prune 事件 | compaction/summary 事件 |')
   lines.push('|---|---:|---:|---:|---:|---:|---:|')
   for (const a of agg.arms) {
-    lines.push('| ' + a.arm + ' | ' + (a.medianDurationMs / 1000).toFixed(1) + 's | ' + pct(a.cacheHitRate)
+    lines.push('| ' + armLabel(a.arm) + ' | ' + (a.medianDurationMs / 1000).toFixed(1) + 's | ' + pct(a.cacheHitRate)
       + ' | ' + pct(a.refillRequestRate) + ' | ' + pct(a.refillPromptShare)
       + ' | ' + String(a.prunes) + ' | ' + String(a.summaries) + ' |')
   }

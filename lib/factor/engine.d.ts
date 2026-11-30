@@ -25,15 +25,18 @@ export interface FactorEngineConfig {
      */
     focalTiered?: 'flat' | 'tiered';
     /**
-     * C10 夹剪层开关（三态保留）。同 focalTiered 纪律：**内部裸项，严禁进
-     * static Config schema**，env ARGP_FACTOR_CLIP 唯一触达通道（resolveClipEnabled）。
+     * 大原子原位瘦身层（clip-hygiene 落地案，in-place-slim.ts）。同 clip 纪律：
+     * **内部裸项，严禁进 static Config schema**，env ARGP_FACTOR_SLIM 唯一触达通道
+     * （resolveSlimMode）。两态（**缺省开**，2026-11-30 D 两面成对批定谳后翻档）：
+     *  - 'arrived'（缺省）= 落地精简（pre-step 钩子对**新落盘**大 R 即落即桩：只碰 R、
+     *    豁免召回副本/附件/克隆，冷 resume 不追改历史；时机归落地，双栖入账）；
+     *  - 'off' = 关侧逃生口（`ARGP_FACTOR_SLIM=off|0`，EGRESS=0 同形态）——现世界
+     *    字节不变，对照臂/应急回退通路。
+     * 第三态 'retention'（随剪时机，=1）已退役（D 两面成对批裁定基座 arrived/off，
+     * 该态从未进判据也未跑过批）；未识别值走缺省面 arrived（缺省安全随缺省侧翻转，
+     * 见 resolveSlimMode 注）。
      */
-    clipEnabled?: boolean;
-    /**
-     * §D 量化排序臂（软集净代价标量序）。同 clip 纪律：内部裸项，严禁进 static
-     * Config schema，env ARGP_FACTOR_QSCORE 唯一触达通道（resolveQScoreEnabled）。
-     */
-    qScoreEnabled?: boolean;
+    slimMode?: SlimMode;
     /**
      * 散文扫描带上限（design-prose-keyword-recall §1.1）。内部裸项，严禁进 static
      * Config（ZK1）：undefined=窗相对现算 defaultProseCapChars；测试/bench 直给小值
@@ -58,12 +61,29 @@ export declare function resolveFocalTiered(env?: NodeJS.ProcessEnv): 'flat' | 't
  */
 export declare function resolvePressureTriggerEnabled(env?: NodeJS.ProcessEnv): boolean;
 /**
- * C10 夹剪层评测逃生口（focalTiered 同款纪律：禁入 static Config，
- * ZK1/preset 键锁不变，env 是唯一通道）：缺省关=shadow 二态（R1 行为字节
- * 不变）；env 置 1 开启三态（归位见 planPrune.clipOrder，剪形见 clip-shape.ts）。
- * 生效=构造快照（层切换=策略文档换版，须重挂引擎）。非法值 ⇒ 关（缺省安全）。
+ * （C10 夹剪层 `ARGP_FACTOR_CLIP` + `resolveClipEnabled` 已于 2026-11-30 随臂退役：
+ * 原位瘦身（slim，缺省开）在落地时机覆盖同一收益面；clipOrder/clipText 同批删净，
+ * clip-shape.ts 只余 slim 复用的几何本体。git 历史可考。）
  */
-export declare function resolveClipEnabled(env?: NodeJS.ProcessEnv): boolean;
+/**
+ * 瘦身层两态（2026-11-30 退役随剪态；同日 D 两面批定谳后**缺省开**）：
+ *  - 'arrived'（缺省）：时机归落地——pre-step 对新落盘大 R 即落即桩（slimArrivals），
+ *    发射形与双栖契约见 in-place-slim.ts。
+ *  - 'off'：关侧逃生口（显式 `off`/`0`），字节不变。
+ * 退役注记：原第三态 'retention'（组剪收尾追加瘦身事务）随 D 两面成对批后的
+ * 面收敛退役——它从未进配对判据（§9 两面批 = arrived/off）也从未跑过批；
+ * 判据基座只留「开/关」单变量。git 历史可考。
+ */
+export type SlimMode = 'off' | 'arrived';
+/**
+ * 大原子原位瘦身档（ZK1 纪律不变：禁入 static Config、env 唯一通道；2026-11-30
+ * 翻缺省开批：评测逃生口 ⇒ 关侧逃生口）：`ARGP_FACTOR_SLIM=off|0` ⇒ off（对照臂
+ * 与应急回退，字节不变），其余（含缺省/非法值/**已退役的 '1'**）⇒ arrived。
+ * 「非法 ⇒ 缺省面」的方向随缺省侧翻转：缺省侧现在是 96 run 成对批验过的面
+ * （质量双满、−64% 成本），误设值跟缺省走即跟已验面走。
+ * 生效=构造快照（层切换=策略文档换版，须重挂引擎）。
+ */
+export declare function resolveSlimMode(env?: NodeJS.ProcessEnv): SlimMode;
 /**
  * §D 影子反事实逃生口（同 clip 纪律：env 唯一通道，缺省关=字节不变）：
  * `ARGP_FACTOR_SHADOW=1` 打开；日志落到 `ARGP_FACTOR_SHADOW_LOG`（未设则只读不写）。
@@ -71,12 +91,6 @@ export declare function resolveClipEnabled(env?: NodeJS.ProcessEnv): boolean;
  * 发射用的 plan 不受任何影响。
  */
 export declare function resolveShadowEnabled(env?: NodeJS.ProcessEnv): boolean;
-/**
- * §D 量化排序臂（同 clip/shadow 纪律：env 唯一通道，缺省关=字典序字节不变）：
- * `ARGP_FACTOR_QSCORE=1` ⇒ 软集按净保留代价标量排序（retention-score.qPriority）。
- * 硬保护位不解锁（§D 影子实锤）；A/B 达标才谈翻缺省。
- */
-export declare function resolveQScoreEnabled(env?: NodeJS.ProcessEnv): boolean;
 /**
  * §9.37 出口闸解析（每次 pre-step 调用，读实时设置——设置页改动免重挂生效）：
  *  - env ARGP_FACTOR_EGRESS=0 = 硬关（对照臂覆盖一切，压缩阈值设置也不开）；
@@ -114,10 +128,6 @@ export interface FactorDecision {
     shortfallChars: number;
     /** 本次决策所用策略档（遥测：评测/日志要能区分臂）。 */
     focalTiered: 'flat' | 'tiered';
-    /** C10 夹剪层档（遥测：夹剪臂/shadow 臂区分；归位集在 plan.clipOrder）。 */
-    clipEnabled: boolean;
-    /** §D 量化排序臂档（遥测：quant/lex 区分）。 */
-    qScoreEnabled: boolean;
     /** tiered：焦点文档 hard 的字节量（flat 恒 0）。 */
     focalDocHardChars: number;
     /** tiered：宽度熔断是否触发（触发 ⇒ 每文档只保最新一枚）。 */
@@ -158,6 +168,24 @@ export interface FactorDecision {
 }
 /** 词表 note 的行首标记（单一事实源在 constants.ts；此处保留 re-export 供既有测试/调用方）。 */
 export { VOCAB_NOTE_MARKER };
+/**
+ * arrived 态的会话指引文案（落地精简专属，调用方 = argp-engine 的 context provider）。
+ *
+ * 存在理由：落地瘦身让原子可能在**首次压缩发生之前**就被 stub——「指南随首次压缩
+ * 事务诞生」的时机在 arrived 态失控（组剪可能很晚、甚至整场不发生）⇒ 指南诞生必须
+ * 与压缩事件解耦，会话开局即在位。文案在目录快照刷新点之间**逐字恒定** ⇒ 前缀缓存
+ * 零波动（被动目录 cadence 仍锁压缩事务，不随落地动——见 slimArrivals 注记）。
+ *
+ * 措辞三件各有所本：
+ *  - 「the labels below」改写为目录无关形——快照未出时下方无目录，不能指空；
+ *  - 快照语义披露：被动目录只随压缩刷新（router 底座已含活表出口与 search 范围
+ *    诚实，本尾句只补 arrived 专属的**落地时机**，与底座零重复；§9 预注册）。插入点
+ *    = ' Rules:' 约束块**之前**——约束块钉末位高权槽是裁定纪律，说明性尾句不得
+ *    后挂稀释（快照文本无 ' Rules:' 引导时退回直贴尾部）；
+ *  - 样式零新增：不引入引导文体之外的 `ns:value` 演示、不带逐桩值绑定
+ *    （rel: 泄漏定罪红线——样式裸讲无罪，值绑定才是强度来源）。
+ */
+export declare function arrivedGuideText(snapshotText: string): string;
 export interface ProtocolGroup {
     aSeq: number;
     rSeqs: number[];
@@ -306,14 +334,43 @@ export declare class FactorEngine {
      * inner text 保 callId 配对」发射，宿主 v4 fold 对该形态执行 requireTurn()，而压缩
      * 事务可落在轮间隙（手动 /compact 走宿主 idle maintenance，实证
      * compaction/start.data.turn === null）⇒ 无合法表达、写入侧不拦、下次加载整档
-     * corrupt 拒载。根修把夹剪从「改写 R 节点」改为「组剪检查点的文本变体」：
-     * 同一整组区间照常以 user/message 检查点离场（user replace 不受轮约束），
-     * 检查点文本携带该组 R 的头尾预览（clip-shape 模板）而不是中性标记。
-     * 因此 C10 的信息轴（信息悬崖 vs 头尾留真）保留，且发射形态与压缩时点无关。
+     * corrupt 拒载。根修当年把夹剪从「改写 R 节点」挪到「组剪检查点文本变体」；
+     * C10 臂本体已于 2026-11-30 退役（原位瘦身缺省开覆盖同一信息轴），本引擎组剪
+     * 检查点自此只有 交互/中性 两态文本；本段保留作教训锚——requireTurn 纪律由
+     * slim 的开轮门控（detectOpenTurn 拒发）现役执行。
      */
     compactIfNeeded(session: Session, targetReleaseChars: number, opts?: {
         windowEffTokens?: number;
     }): CompactionResult | null;
+    /**
+     * 落地精简（arrived 态；调用方 = argp-engine pre-step，钩位 = bindSession/
+     * skipPresets 之后的破坏性路径侧）。契约全文见 in-place-slim.ts 文件头，
+     * 时机语义单态（随剪对照案已退役）：
+     *  - 候选 = 游标之后**新 append** 的 tool/result ∧ 事件自身在面（replace 克隆
+     *    root≠自身排除）∧ ∉shadowed ∧ ∉已瘦 ∧ 无附件 ∧ 非召回工具副本（isRecallTool
+     *    = 与 decide 事实收集层同族的反递归闸）∧ 文本达瘦身阈；每批 ≤8 枚旧者先；
+     *  - 冷 resume 不追改历史：首见把游标定到日志尾即返——历史大原子属组剪
+     *    决策面，落地语义只覆盖引擎活体期间新落的原子（确定性 + 臂纯度）；
+     *  - 开轮豁免**不存在**（设计语义恒然）：落地即现场，
+     *    「刚要大结果」也照桩——双栖与指南承担找回；但开轮门控保留（轮间隙/畸形轮
+     *    无合法表达，session-43df801e 纪律）；
+     *  - 改写发生在**面尾** ⇒ 前缀缓存零撕裂（该处尚无缓存）、delta 记账连续；锚点
+     *    仍走共享发射段全量重估（重保守冗余）；
+     *  - **绝不刷新 systemPrompt.context 目录快照**：目录 cadence 锁压缩事务——目录
+     *    churn = 系统头部全前缀未命中价重灌，比落地省的账贵一两个量级。双栖入账
+     *    （addPruned）即时生效 ⇒ list_labels 活表 / search_history 字面带 /
+     *    recall_history(自派生标签) 三级阶梯立即可用；
+     *  - 异常自闭环：emitSlimTx 内 try/catch + 事务 error-end，外层 pre-step 再兜
+     *    一层，不阻断本步。
+     */
+    slimArrivals(session: Session): void;
+    /**
+     * 瘦身发射段（slim 层**唯一**事务形）：start → summary（全跨度 claim）→ 逐枚
+     * prune + 单节点 replace（头尾桩克隆 tool/result，callId 逐字）→ end → 双栖入账
+     * （addPruned + slimmedSeqs）→ 锚点全量重估。span 守卫/配对护栏/error-end 兜底
+     * 逐字共用；日志前缀恒 `[argp-slim/arrived]`，模式字样不得进任何模型可见面。
+     */
+    private emitSlimTx;
     /**
      * 表面桩游程随剪回收（2026-11-26 审计：桩 kind=compact-checkpoint ⇒ atomize 判 X，
      * 永不进 A+R 剪枝面；prose 三桶带按 own-kind 排除 ⇒ 双盲不可回收；§11.8 归并通道
@@ -342,22 +399,12 @@ export declare class FactorEngine {
     /**
      * 组剪检查点文本（2.2.2 根修后 C10 夹剪层的唯一合法落点）：把一个整组区间压缩成
      * **单条 user/message 检查点**（user replace 不受轮/步约束，压缩事务可安全落在轮间隙），
-     * 文本三态由组内成员决定：
-     *  - 夹剪（clip 开 ∧ 组内有 clipOrder 成员 ∧ 原始 R 文本可读）⇒ 头尾预览文本；
+     * 文本两态由组内成员决定（C10 夹剪文本态随臂退役 2026-11-30，其教训由原位瘦身的
+     * 开轮门控继承——见本类头注与 clip-shape.ts 头注）：
      *  - 交互组 ⇒ 专段带 tool: 即时指针（P7 带 + ZT7/ZT10）；
      *  - 其余 ⇒ 零指针中性标记。
-     *
-     * 旧夹剪臂直接 replace 原 R 节点本体（tool/result replace）——宿主 v4 fold 的
-     * `requireTurn()` 让它在轮间隙无合法表达（session-43df801e 存档加载失败案）；
-     * 根修把「信息保留」从节点形态挪到检查点文本，且组剪决策面与 clip 关闭时相同，
-     * A/B 变量只剩「检查点是否携带头尾预览」。多 R 组取最大一枚的预览（预算有界）。
      */
     private groupCheckpointText;
-    /** 实体标签选择序：document → command → errorcode → scope → **tool**（夹剪检查点
-     *  首行共用）。scope 也是词表键（factor-ledger.indexKeys）；漏掉会让只有目录的 grep R
-     *  被标 "无实体标签"，而模型其实可以 recall_history(scope:…)。
-     *  tool 尾位（2026-11-16 design-tool-facet §1）：非空门槛同 indexKeys。 */
-    private stubKey;
     /** 词表段（渲染出口；注入通路见 refreshVocabularyNote）。 */
     vocabulary(session: Session): RenderVocabularyResult;
     /**

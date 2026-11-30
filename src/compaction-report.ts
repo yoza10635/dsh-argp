@@ -15,8 +15,10 @@ import type { Session } from '@deepseek-ai/dsh-session'
 import { rawEventFaces } from './log-access.js'
 import { countCjkChars, estTokensFromStats } from './cjk.js'
 
-/** 压缩回执的事务类型（与 prune-tx 的 summaryKind 对齐；graph-prune 为历史兼容保留）。 */
-export type ReportKind = 'tombstone-merge' | 'factor-prune' | 'factor-prose' | 'injection-dedupe' | 'graph-prune'
+/** 压缩回执的事务类型（与 prune-tx 的 summaryKind 对齐；graph-prune 为历史兼容保留；
+ *  in-place-slim = 大原子原位瘦身独立事务，不删节点只剪中段；原 kind 名
+ *  'retention-slim' 随随剪案退役更名，用户文案逐字未动）。 */
+export type ReportKind = 'tombstone-merge' | 'factor-prune' | 'factor-prose' | 'injection-dedupe' | 'graph-prune' | 'in-place-slim'
 
 /** token 数的用户可读格式：>=1 万用「万」，>=1 千用「千」，否则原数。 */
 export function formatTokenCount(n: number): string {
@@ -90,6 +92,10 @@ export function compactionSummaryText(kind: ReportKind, stats: ReportStats): str
       return `已压缩 ${stats.count} 处历史（约释放 ${amount}）。原文仍在日志里，需要时可逐字找回。`
     case 'factor-prune':
       return `已压缩 ${stats.toolCalls ?? stats.count} 次工具调用及其返回内容（约释放 ${amount}）。原文仍在日志里，需要时可逐字找回。`
+    case 'in-place-slim':
+      // 原位瘦身=保留内容只剪中段：用户读到的必须与「离场压缩」区分开——内容还在原位，
+      // 少的是中段。
+      return `已精简 ${stats.toolCalls ?? stats.count} 条较长工具输出的中段（约释放 ${amount}，头尾保留在原位）。完整内容仍在日志里，需要时可逐字找回。`
     default:
       // 未知 kind 不套用任何现成句式：宁可当场暴露，也不要给出计数口径错误的用户文案。
       throw new Error('compaction-report: unknown report kind ' + JSON.stringify(kind))

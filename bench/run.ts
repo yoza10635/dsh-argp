@@ -76,6 +76,9 @@ async function main(): Promise<void> {
   // 窗口阶梯：--window 旗标 > BENCH_WINDOW env > 默认 16000。套件体积随窗线性标定
   // （suiteVolumes），轮位几何跨档不变——同任务族跨窗配对，臂差按档测量（见 §窗口阶梯）。
   const windowTokens = Number(argOf('window') ?? process.env['BENCH_WINDOW'] ?? '16000')
+  // --task-ids ev-4,ev-14：按题号选跑（试水/复核用；题号必须落在 --tasks 构建面内，
+  // 缺一个就抛——静默少跑会让成对批缺腿）。缺省全跑。
+  const onlyIds = (argOf('task-ids') ?? '').split(',').map(s => s.trim()).filter(s => s !== '')
   const profile = deriveProfile(
     windowTokens,
     Number(process.env['BENCH_MAXTOK'] ?? '8192'),
@@ -104,7 +107,12 @@ async function main(): Promise<void> {
   mkdirSync(outDir, { recursive: true })
   const jsonlPath = join(outDir, 'runs.jsonl')
 
-  const tasks = buildEvidenceChainTasks(taskCount, 20261128, windowTokens)
+  const built = buildEvidenceChainTasks(taskCount, 20261128, windowTokens)
+  const tasks = onlyIds.length > 0 ? built.filter(t => onlyIds.includes(t.id)) : built
+  if (onlyIds.length > 0 && tasks.length !== onlyIds.length) {
+    const missing = onlyIds.filter(id => !tasks.some(t => t.id === id))
+    throw new Error('bench: --task-ids 有题号不在构建面内（缺 ' + missing.join(',') + '）——构建面 ' + built.map(t => t.id).join(','))
+  }
   const scored: ScoredRun[] = []
   for (const task of tasks) {
     for (const arm of arms) {

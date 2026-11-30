@@ -3,7 +3,8 @@
  *
  * 锁面（§7 ZT1-ZT11 / §11.6 KR1-KR6）：
  *  - ZT1 键形：非空工具名被剪后倒排/词表含 `tool:<注册名>`（含未知工具）；
- *  - ZT2 死桩（**只锁 clip 臂**，P0-1：默认臂不产桩文本）：clip 桩含 tool: 地址；
+ *  - ZT2 死桩（只锁 clip 臂）——**已随 C10 臂退役（2026-11-30）**，编号留白不重排；
+ *    tool: 地址的现役锁 = ZT1（倒排/词表键形）+ ZT7/ZT10（交互组检查点专段）；
  *  - ZT3 焦点免疫：focalLabels 永不产出 `tool:` 前缀键（含空尾形）；
  *  - ZT4 两段化：预算紧时交互行在场、普通段先裁；段内溢出 document 先让位；
  *  - ZT5 预览文法：控制符压平 / secret 侧弃 / 80 截断 / 形状不符降级；
@@ -109,13 +110,15 @@ function makeSession(id: string): Session {
   return session
 }
 
-async function boot(engineCfg: { clipEnabled?: boolean } = {}): Promise<{ host: FactorEngineHost; factor: FactorEngine }> {
+async function boot(): Promise<{ host: FactorEngineHost; factor: FactorEngine }> {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx, { systemPrompt: { personaPrefix: 'tool facet persona' } })
   await ctx.plugin(ArgpEngine, { windowTokens: 100, retainTokens: 50, recencyGuard: 0, maxPasses: 8 })
   const engine = ctx.compaction as ArgpEngine
   const host = engine as unknown as FactorEngineHost
-  return { host, factor: new FactorEngine(host, engineCfg.clipEnabled === true ? { clipEnabled: true } : {}) }
+  // （C10 clipEnabled 参数已随臂退役 2026-11-30。本文件直调 factor.compactIfNeeded，
+  // 不走 ArgpEngine pre-step ⇒ slim 落地钩子天然不触达，无需关侧钉。）
+  return { host, factor: new FactorEngine(host, {}) }
 }
 
 async function bootRecall(): Promise<{ ctx: Context; factor: () => FactorEngine | null; stateOf: (s: Session) => { recallCharsUsed: number } }> {
@@ -238,7 +241,7 @@ test('renderVocabulary 无 isInteractive 注入 ⇒ 全部 tool 行落普通段�
 })
 
 // ---------------------------------------------------------------------------
-// 引擎级：ZT1/ZT6/ZT7/ZT9/ZT10/ZT2
+// 引擎级：ZT1/ZT6/ZT7/ZT9/ZT10（ZT2 随 C10 臂退役）
 // ---------------------------------------------------------------------------
 
 test('ZT1：未知工具被剪 ⇒ 倒排+词表含 tool:<注册名>（原样含字面冒号名）', async () => {
@@ -327,25 +330,8 @@ test('ZT3：focalLabels 对 U/A 文本直调也永不产出 tool: 前缀（结�
   assert.ok(![...focal].some(k => k.startsWith('tool:')), 'U/A 文本通道经 extractTags(tool:"") ⇒ 结构上不可产 tool: 键')
 })
 
-test('ZT2：clip 对照臂桩文本含 tool: 地址（默认臂不产桩文本——P0-1 语境）', async () => {
-  const { host, factor } = await boot({ clipEnabled: true })
-  const session = makeSession('zt2')
-  host.bindSession(session)
-  // 2.2.2 存档地雷锁：clip 臂落 tool/result replace，宿主 v4 fold 要求开放轮内
-  //（真实 pre-step 恒在轮内）；轮号大于全部原子 ⇒ 只喂 detectOpenTurn，不动决策口径。
-  session.append('turn/start', { turn: 999 } as never)
-  appendUser(session, '开始')
-  appendGroup(session, 1, 'x1', 'custom-x', '{"foo":1}', 'HEADK ok\n' + 'w'.repeat(4000) + '\nTAIL end')
-  appendGroup(session, 2, 'c2', 'read', '{"file_path":"C:/Proj/b.ts"}', 'FOCUS '.repeat(50))
-  appendUser(session, '收尾')
-  const r = factor.compactIfNeeded(session, 6000)
-  assert.ok(r !== null)
-  const stubbed = [...session.surface.nodes]
-    .map(n => eventText(session, n as number))
-    .filter(t => t.includes('[已剪·因子]'))
-  assert.ok(stubbed.length >= 1, 'clip 臂产生桩')
-  assert.ok(stubbed.some(t => t.includes('tool:custom-x')), '桩内地址含 tool:<名>（clip 臂受益面）')
-})
+// （ZT2 已随 C10 夹剪臂退役 2026-11-30——clip 桩文本不再存在；tool: 地址的现役锁
+//   = ZT1 键形 + ZT7/ZT10 交互组专段。编号留白不重排，git 历史可考。）
 
 // ---------------------------------------------------------------------------
 // 召回面：ZT8 + KR1-KR6

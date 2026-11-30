@@ -18,13 +18,16 @@
  *    （A+R 一起换成 user 检查点；半截 A 另有 forced 通路）。
  */
 import { appendFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
-import { isCompactCheckpointSource, type CompactionResult } from '@deepseek-ai/dsh-compaction'
-import { detectOpenTurn, eventText, rawEventText, resolveRootSeqs, sessionEvents } from '../log-access.ts'
+import { isCompactCheckpointSource, toolPairingBalancedAfter, CompactionId, type CompactionResult } from '@deepseek-ai/dsh-compaction'
+import { asSeq, asSeqs, detectOpenTurn, eventText, rawEventText, resolveRootSeqs, sessionEvents } from '../log-access.ts'
 import { shadowedSeqsOf } from '../recall.ts'
 import type { SeqSet } from '../seq-bitset.ts'
-import { DEFAULT_CHARS_PER_TOKEN, DEFAULT_FOCAL_TURNS, DEFAULT_VOCAB_TOP_N, FACTOR_COMPACTED_MARKER, FACTOR_STUB_RUN_MIN, FOCAL_DOC_HARD_WIDTH_RATIO, FOCUS_GROUP_CAP, FOCUS_QUOTA_BUDGET_RATIO, FOCUS_QUOTA_GROUPS, FOCUS_TURN_SHARE_THRESHOLD, VOCAB_NOTE_MARKER } from '../constants.ts'
+import { DEFAULT_CHARS_PER_TOKEN, DEFAULT_FOCAL_TURNS, DEFAULT_VOCAB_TOP_N, FACTOR_COMPACTED_MARKER, FACTOR_STUB_RUN_MIN, FOCAL_DOC_HARD_WIDTH_RATIO, FOCUS_GROUP_CAP, FOCUS_QUOTA_BUDGET_RATIO, FOCUS_QUOTA_GROUPS, FOCUS_TURN_SHARE_THRESHOLD, VOCAB_NOTE_MARKER, shadowedTokensOf } from '../constants.ts'
+import { visibleCharStats } from '../budget.ts'
+import { estTokensFromStats } from '../cjk.ts'
 import { proseTextOf } from './prose-scan.ts'
 import { pruneIntervals, type PruneTxHost } from '../prune-tx.ts'
 import type { Atom } from '../argp-types.ts'
@@ -32,7 +35,8 @@ import { focalCommandLabels, focalLabels, hasAttachmentBlocks, sessionCwdFromEve
 import { isRecallTool } from './recall-tools.ts'
 import { resolveDispatchMode, resolveDispatchShadowLogPath } from './dispatch.ts'
 import { HOST_REINJECTED_FORMS, HOST_REINJECTED_KINDS } from './ua-input.ts'
-import { CLIP_MARK, clipFamilyOf, clipReserveChars, clipText } from './clip-shape.ts'
+import { selectSlimCandidates, slimResultText, type SlimCandidateInput } from './in-place-slim.ts'
+import { compactionSummaryText, estimateSurfaceRelease } from '../compaction-report.ts'
 import { FactorLedger, indexKeys, renderVocabulary, type RenderVocabularyResult } from './factor-ledger.ts'
 import { computeScore, planPrune, type PrunePlan, type ScoreInput, type ScoredEntry } from './retention-score.ts'
 import { READ_TOOLS } from './tag-extract.ts'
@@ -57,15 +61,20 @@ export interface FactorEngineConfig {
    */
   focalTiered?: 'flat' | 'tiered'
   /**
-   * C10 夹剪层开关（三态保留）。同 focalTiered 纪律：**内部裸项，严禁进
-   * static Config schema**，env ARGP_FACTOR_CLIP 唯一触达通道（resolveClipEnabled）。
+   * 大原子原位瘦身层（clip-hygiene 落地案，in-place-slim.ts）。同 clip 纪律：
+   * **内部裸项，严禁进 static Config schema**，env ARGP_FACTOR_SLIM 唯一触达通道
+   * （resolveSlimMode）。两态（**缺省开**，2026-11-30 D 两面成对批定谳后翻档）：
+   *  - 'arrived'（缺省）= 落地精简（pre-step 钩子对**新落盘**大 R 即落即桩：只碰 R、
+   *    豁免召回副本/附件/克隆，冷 resume 不追改历史；时机归落地，双栖入账）；
+   *  - 'off' = 关侧逃生口（`ARGP_FACTOR_SLIM=off|0`，EGRESS=0 同形态）——现世界
+   *    字节不变，对照臂/应急回退通路。
+   * 第三态 'retention'（随剪时机，=1）已退役（D 两面成对批裁定基座 arrived/off，
+   * 该态从未进判据也未跑过批）；未识别值走缺省面 arrived（缺省安全随缺省侧翻转，
+   * 见 resolveSlimMode 注）。
    */
-  clipEnabled?: boolean
-  /**
-   * §D 量化排序臂（软集净代价标量序）。同 clip 纪律：内部裸项，严禁进 static
-   * Config schema，env ARGP_FACTOR_QSCORE 唯一触达通道（resolveQScoreEnabled）。
-   */
-  qScoreEnabled?: boolean
+  slimMode?: SlimMode
+  // qScoreEnabled（§D 量化排序臂，env ARGP_FACTOR_QSCORE）已随臂退役 2026-11-30——
+  // 三域 A/B 裁决焦点域硬回退（retention-score.ts 注），缺省维持字典序。
   /**
    * 散文扫描带上限（design-prose-keyword-recall §1.1）。内部裸项，严禁进 static
    * Config（ZK1）：undefined=窗相对现算 defaultProseCapChars；测试/bench 直给小值
@@ -97,13 +106,33 @@ export function resolvePressureTriggerEnabled(env: NodeJS.ProcessEnv = process.e
 }
 
 /**
- * C10 夹剪层评测逃生口（focalTiered 同款纪律：禁入 static Config，
- * ZK1/preset 键锁不变，env 是唯一通道）：缺省关=shadow 二态（R1 行为字节
- * 不变）；env 置 1 开启三态（归位见 planPrune.clipOrder，剪形见 clip-shape.ts）。
- * 生效=构造快照（层切换=策略文档换版，须重挂引擎）。非法值 ⇒ 关（缺省安全）。
+ * （C10 夹剪层 `ARGP_FACTOR_CLIP` + `resolveClipEnabled` 已于 2026-11-30 随臂退役：
+ * 原位瘦身（slim，缺省开）在落地时机覆盖同一收益面；clipOrder/clipText 同批删净，
+ * clip-shape.ts 只余 slim 复用的几何本体。git 历史可考。）
  */
-export function resolveClipEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env['ARGP_FACTOR_CLIP'] === '1'
+
+/**
+ * 瘦身层两态（2026-11-30 退役随剪态；同日 D 两面批定谳后**缺省开**）：
+ *  - 'arrived'（缺省）：时机归落地——pre-step 对新落盘大 R 即落即桩（slimArrivals），
+ *    发射形与双栖契约见 in-place-slim.ts。
+ *  - 'off'：关侧逃生口（显式 `off`/`0`），字节不变。
+ * 退役注记：原第三态 'retention'（组剪收尾追加瘦身事务）随 D 两面成对批后的
+ * 面收敛退役——它从未进配对判据（§9 两面批 = arrived/off）也从未跑过批；
+ * 判据基座只留「开/关」单变量。git 历史可考。
+ */
+export type SlimMode = 'off' | 'arrived'
+
+/**
+ * 大原子原位瘦身档（ZK1 纪律不变：禁入 static Config、env 唯一通道；2026-11-30
+ * 翻缺省开批：评测逃生口 ⇒ 关侧逃生口）：`ARGP_FACTOR_SLIM=off|0` ⇒ off（对照臂
+ * 与应急回退，字节不变），其余（含缺省/非法值/**已退役的 '1'**）⇒ arrived。
+ * 「非法 ⇒ 缺省面」的方向随缺省侧翻转：缺省侧现在是 96 run 成对批验过的面
+ * （质量双满、−64% 成本），误设值跟缺省走即跟已验面走。
+ * 生效=构造快照（层切换=策略文档换版，须重挂引擎）。
+ */
+export function resolveSlimMode(env: NodeJS.ProcessEnv = process.env): SlimMode {
+  const v = env['ARGP_FACTOR_SLIM']
+  return v === 'off' || v === '0' ? 'off' : 'arrived'
 }
 
 /**
@@ -116,14 +145,9 @@ export function resolveShadowEnabled(env: NodeJS.ProcessEnv = process.env): bool
   return env['ARGP_FACTOR_SHADOW'] === '1'
 }
 
-/**
- * §D 量化排序臂（同 clip/shadow 纪律：env 唯一通道，缺省关=字典序字节不变）：
- * `ARGP_FACTOR_QSCORE=1` ⇒ 软集按净保留代价标量排序（retention-score.qPriority）。
- * 硬保护位不解锁（§D 影子实锤）；A/B 达标才谈翻缺省。
- */
-export function resolveQScoreEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env['ARGP_FACTOR_QSCORE'] === '1'
-}
+// resolveQScoreEnabled（§D 量化排序臂，env ARGP_FACTOR_QSCORE）已随臂退役
+// 2026-11-30：三域 A/B 裁决「缺省维持字典序」（commit 04ec526，焦点域硬回退），
+// 对照档案无在用批 ⇒ 整臂删净，判负台账见 retention-score.ts 退役注。
 
 /**
  * §9.37 出口闸解析（每次 pre-step 调用，读实时设置——设置页改动免重挂生效）：
@@ -173,10 +197,7 @@ export interface FactorDecision {
   shortfallChars: number
   /** 本次决策所用策略档（遥测：评测/日志要能区分臂）。 */
   focalTiered: 'flat' | 'tiered'
-  /** C10 夹剪层档（遥测：夹剪臂/shadow 臂区分；归位集在 plan.clipOrder）。 */
-  clipEnabled: boolean
-  /** §D 量化排序臂档（遥测：quant/lex 区分）。 */
-  qScoreEnabled: boolean
+  // qScoreEnabled 遥测字段已随 §D 量化臂退役 2026-11-30（排序自此恒 lex，无需区分）。
   /** tiered：焦点文档 hard 的字节量（flat 恒 0）。 */
   focalDocHardChars: number
   /** tiered：宽度熔断是否触发（触发 ⇒ 每文档只保最新一枚）。 */
@@ -219,6 +240,15 @@ export interface FactorDecision {
 interface SessionFactorState {
   /** 已观察到的日志尾 seq；-1 = 尚未首观察（首观察批 = 重放批，不采快照）。 */
   observedUpToSeq: number
+  /** 本进程内已原位瘦身的原 R seq（同事务/后续事务的重复瘦身排除；有界=仅瘦身过的
+   *  枚）。冷 resume 缺此集合亦无碍：桩是 replace 克隆（root≠自身）经 stubSeqs 结构
+   *  判据排除、原 seq 已不在面上不可能再入候选，最坏情形 slimResultText 对桩形判
+   *  null 兜底——三重防线，无行为差。 */
+  slimmedSeqs: Set<number>
+  /** arrived 态的落地游标（新落盘大 R 的扫描下界）。-1 = 本会话尚未首见 ⇒ 首次
+   *  钩子把游标定到日志尾并跳过（**冷 resume 不追改历史**：历史大原子属组剪/
+   *  retention 决策面，落地语义只覆盖引擎活体期间新落的原子）。 */
+  arrivedUpToSeq: number
   /** 召回前是否已做过一次日志重放（冷 resume 首召回必须补账，见 ledgerForRecall）。 */
   ledgerReady: boolean
   /** 在线采到的事件时文件基线（seq → key → 快照）。 */
@@ -242,9 +272,49 @@ export { VOCAB_NOTE_MARKER }
  * 正确动作是召回原文核对。与 `prose-condenser` 的 provenance 规则互补：那边管
  * "写摘要时别升级"，这边管"读历史时别因为看不见证据就改判"。
  */
-const VOCAB_NOTE_GUIDE = 'Pruned atoms remain in the append-only log. If an answer depends on content no longer visible, recall it with recall_history using the labels below — never reconstruct from memory. Elision is not a verdict: a tool result being gone neither confirms nor refutes the conclusion it supported, so do not silently restate an earlier conclusion as more or less certain — recall the original and re-check before relying on it. If no document label matches, shell-read content may carry command:<family> labels, and directory-level scope:<dir> addresses may also exist — list_labels(category:\'command\' or \'scope\') enumerates them (not listed below). For conversation prose that was condensed away (it has no label), search_history(keyword=...) greps the log verbatim. Replies must be self-contained: restate facts, do not point at earlier context.'
+// 指南 = **路由器**不是说明书（提示词分工：语法细节归 tool description，本段只答
+// 「pruner 存在这件事 + 哪个需求走哪扇门」）。2026-11-30 router 化重写：删 command/
+// scope 枚举与语法复述（−长度），补活表出口（键不在快照 ⇒ list_labels，P4 缺环）与
+// search 范围诚实（扫池=账本原文、非面投影——旧「greps the log verbatim」被活体当成
+// 万能兜底引向空命中链；首版把边界写成「never searches visible」经复核纠正：
+// dual-wield 条目头尾在面仍全文可搜，边界在「进没进池」不在「可不可见」，
+// 范围细则归 description/footer，指南句只留池面本体）。
+// **约束句少而精、独立成块、钉段尾**（2026-11-30 裁定）：行为约束
+// 不许以「顺便带一句」形态埋进叙述（挂破折号后/缀段尾均判违例——权重被叙事稀释）；
+// 三约束收进 `Rules:` 引导的祈使块置尾部高权槽（与 prose-condenser 摘要指令的
+// 'Rules:' 同款文体），叙述段只留事实声明与路由。锚点不可动：'the labels below'
+// （arrived 改写点）、' Rules:'（arrived 尾句插入点——插在约束块**前**，不破末位）、
+// 置信语义一句的三截（vocab-context 锁：'Elision is not a verdict' ★缺证据不得被读成
+// 改判 + 'neither confirms nor refutes' 双向封口 + 'recall the original and re-check'
+// 正确动作）、'self-contained'（factor-vocab 锁）。首版 router 重写把置信句压成单向
+// （只封「别弃已证结论」）被锁拦下——双向封口是 2.2.3 病灶的正面解，不可压缩。
+const VOCAB_NOTE_GUIDE = 'Pruning shortens your context; the log keeps every original verbatim. If an answer depends on content no longer visible, recall it with recall_history using the labels below. Missing the exact key? list_labels returns the live vocabulary — recently pruned items appear there before the snapshot below refreshes. Only literal characters known? search_history(keyword=...) greps pruned tool results and condensed prose. Rules: never reconstruct pruned content from memory — recall it. Elision is not a verdict: pruned evidence neither confirms nor refutes a conclusion — recall the original and re-check before restating it. Replies must be self-contained.'
 
 const vocabNoteText = (labels: string): string => VOCAB_NOTE_MARKER + '\n' + VOCAB_NOTE_GUIDE + '\n' + labels
+
+/**
+ * arrived 态的会话指引文案（落地精简专属，调用方 = argp-engine 的 context provider）。
+ *
+ * 存在理由：落地瘦身让原子可能在**首次压缩发生之前**就被 stub——「指南随首次压缩
+ * 事务诞生」的时机在 arrived 态失控（组剪可能很晚、甚至整场不发生）⇒ 指南诞生必须
+ * 与压缩事件解耦，会话开局即在位。文案在目录快照刷新点之间**逐字恒定** ⇒ 前缀缓存
+ * 零波动（被动目录 cadence 仍锁压缩事务，不随落地动——见 slimArrivals 注记）。
+ *
+ * 措辞三件各有所本：
+ *  - 「the labels below」改写为目录无关形——快照未出时下方无目录，不能指空；
+ *  - 快照语义披露：被动目录只随压缩刷新（router 底座已含活表出口与 search 范围
+ *    诚实，本尾句只补 arrived 专属的**落地时机**，与底座零重复；§9 预注册）。插入点
+ *    = ' Rules:' 约束块**之前**——约束块钉末位高权槽是裁定纪律，说明性尾句不得
+ *    后挂稀释（快照文本无 ' Rules:' 引导时退回直贴尾部）；
+ *  - 样式零新增：不引入引导文体之外的 `ns:value` 演示、不带逐桩值绑定
+ *    （rel: 泄漏定罪红线——样式裸讲无罪，值绑定才是强度来源）。
+ */
+export function arrivedGuideText(snapshotText: string): string {
+  const base = (snapshotText === '' ? VOCAB_NOTE_GUIDE : snapshotText)
+    .replace('the labels below', 'the live vocabulary (list_labels)')
+  const tail = ' Large tool results may be pruned in place as they arrive: the recall pool fills before the first compaction, and the vocabulary snapshot below refreshes only when a compaction runs.'
+  return base.includes(' Rules:') ? base.replace(' Rules:', tail + ' Rules:') : base + tail
+}
 
 export interface ProtocolGroup {
   aSeq: number
@@ -520,8 +590,7 @@ export class FactorEngine {
     focalTurns: () => number; vocabTopN: () => number
     stickyWindowTurns: number; vocabBudgetChars: number
     focalTiered: 'flat' | 'tiered'
-    clipEnabled: boolean
-    qScoreEnabled: boolean
+    slimMode: SlimMode
     proseScanCapChars: number | undefined
   }
 
@@ -537,8 +606,7 @@ export class FactorEngine {
       stickyWindowTurns: config.stickyWindowTurns ?? 8,
       vocabBudgetChars: config.vocabBudgetChars ?? 4000,
       focalTiered: config.focalTiered ?? 'flat',
-      clipEnabled: config.clipEnabled === true,
-      qScoreEnabled: config.qScoreEnabled === true,
+      slimMode: config.slimMode ?? 'off',
       proseScanCapChars: config.proseScanCapChars,
     }
   }
@@ -581,7 +649,7 @@ export class FactorEngine {
   private stateOf(session: Session): SessionFactorState {
     let st = this.states.get(session)
     if (st === undefined) {
-      st = { observedUpToSeq: -1, ledgerReady: false, snapshots: new Map(), vocabNoteSeq: null, vocabEpoch: -1 }
+      st = { observedUpToSeq: -1, slimmedSeqs: new Set(), arrivedUpToSeq: -1, ledgerReady: false, snapshots: new Map(), vocabNoteSeq: null, vocabEpoch: -1 }
       this.states.set(session, st)
     }
     return st
@@ -817,7 +885,7 @@ export class FactorEngine {
       // 排序位仍沉底）；medium=白名单命令面（★永不 hard）；其余 none。flat 走布尔回退。
       const focalBand = tiered ? (f.focalDocHit.length > 0 ? 2 : f.mediumHit ? 1 : 0) : undefined
       // A1：降级带判死 R 的 label 焦点命中同样失效（flat 档的 focalNonRegenerable/
-      // superseded 焦点豁免/quant 焦点位都由本值裁决）。
+      // superseded 焦点豁免由本值裁决；quant 焦点位随 §D 臂退役 2026-11-30）。
       const effectiveFocal = (focusEscalated ? f.inFocus : f.focalMatch) && !demotedR
       const effectiveBand: 0 | 1 | 2 = tiered
         ? (focusEscalated ? (f.inFocus ? (focalBand as 0 | 1 | 2) : 0) : (focalBand as 0 | 1 | 2))
@@ -900,24 +968,19 @@ export class FactorEngine {
         pushForced(a.seq)
       }
     }
-    const clipOn = this.cfg.clipEnabled === true
     const plan = planPrune(entries, {
       targetReleaseChars,
       forcedFirstSeqs: forcedFirst,
-      // C10：夹剪预留按工具族模板经回调注入（语义归位在本模块，形状归 clip-shape）。
-      ...(clipOn ? { clip: { reserveCharsOf: (e: ScoredEntry) => clipReserveChars(clipFamilyOf(tagsBySeq.get(e.rootSeq)?.tool ?? '')) } } : {}),
-      // §D 量化臂：只作用于发射 plan 的软集排序；shadow 反事实臂恒 lex（对照基线不动）。
-      ...(this.cfg.qScoreEnabled ? { orderMode: 'quant' as const } : {}),
     })
     // §D shadow counterfactual: run the same prune on the hard-demoted candidate set
     // and log cur-vs-shadow. This is observation only — `plan` above is what emits.
     if (shadowEnabled) this.logShadowCounterfactual(shadowEntries, plan, {
-      targetReleaseChars, forcedFirst, clipOn, tagsBySeq, shadowHardBySeq, latestTurn,
+      targetReleaseChars, forcedFirst, tagsBySeq, shadowHardBySeq, latestTurn,
     })
     return {
       plan, candidates, tagsBySeq, latestTurn,
       focalSize: focal.size, stickyActive: sticky.length, shortfallChars: plan.shortfallChars,
-      focalTiered: this.cfg.focalTiered, clipEnabled: clipOn, qScoreEnabled: this.cfg.qScoreEnabled, focalDocHardChars, focalDocFuse: fuseActive,
+      focalTiered: this.cfg.focalTiered, focalDocHardChars, focalDocFuse: fuseActive,
       errSigHardCount: errSigHardSeqs.size,
       focalMediumSize: focalMedium.size, mediumBandChars, focalBandBySeq,
       interruptedForcedSeqs: forcedFirst,
@@ -939,7 +1002,6 @@ export class FactorEngine {
     o: {
       targetReleaseChars: number
       forcedFirst: number[]
-      clipOn: boolean
       tagsBySeq: Map<number, { tool: string; tags: { sizeChars: number } }>
       shadowHardBySeq: Map<number, string[]>
       latestTurn: number
@@ -951,7 +1013,6 @@ export class FactorEngine {
       const shadowPlan = planPrune(shadowEntries, {
         targetReleaseChars: o.targetReleaseChars,
         forcedFirstSeqs: o.forcedFirst,
-        ...(o.clipOn ? { clip: { reserveCharsOf: (e: ScoredEntry) => clipReserveChars(clipFamilyOf(o.tagsBySeq.get(e.rootSeq)?.tool ?? '')) } } : {}),
       })
       const curOrder = new Set(plan.pruneOrder)
       const chars = (s: number): number => o.tagsBySeq.get(s)?.tags.sizeChars ?? 0
@@ -978,10 +1039,10 @@ export class FactorEngine {
    * inner text 保 callId 配对」发射，宿主 v4 fold 对该形态执行 requireTurn()，而压缩
    * 事务可落在轮间隙（手动 /compact 走宿主 idle maintenance，实证
    * compaction/start.data.turn === null）⇒ 无合法表达、写入侧不拦、下次加载整档
-   * corrupt 拒载。根修把夹剪从「改写 R 节点」改为「组剪检查点的文本变体」：
-   * 同一整组区间照常以 user/message 检查点离场（user replace 不受轮约束），
-   * 检查点文本携带该组 R 的头尾预览（clip-shape 模板）而不是中性标记。
-   * 因此 C10 的信息轴（信息悬崖 vs 头尾留真）保留，且发射形态与压缩时点无关。
+   * corrupt 拒载。根修当年把夹剪从「改写 R 节点」挪到「组剪检查点文本变体」；
+   * C10 臂本体已于 2026-11-30 退役（原位瘦身缺省开覆盖同一信息轴），本引擎组剪
+   * 检查点自此只有 交互/中性 两态文本；本段保留作教训锚——requireTurn 纪律由
+   * slim 的开轮门控（detectOpenTurn 拒发）现役执行。
    */
   compactIfNeeded(session: Session, targetReleaseChars: number, opts?: { windowEffTokens?: number }): CompactionResult | null {
     if (targetReleaseChars <= 0) return null
@@ -990,11 +1051,6 @@ export class FactorEngine {
     const atoms = this.host.atomize(session)
     const atomsBySeq = new Map<number, Atom>()
     for (const a of atoms) atomsBySeq.set(a.seq, a)
-    const clipOn = this.cfg.clipEnabled === true
-    // C10 夹剪层（ARGP_FACTOR_CLIP=1，显式对照世界）：只改组剪检查点的**文本**——
-    // 归位集 clipOrder 内的 R 用头尾预览文本，其余仍走中性/交互标记。剪枝决策面
-    // （组选择/保护/守护）与 clip 关闭时逐字节相同 ⇒ A/B 隔离环境，变量只剩检查点文本。
-    const clipSet = clipOn ? new Set(plan.clipOrder) : null
     // 派生视图 provenance（审查 P0-3 + 2026-11-14 alpha3 实锤）：不按文本前缀判桩——
     // 「replace 克隆 ∧ root 已 shadowed」一律算 stub，覆盖两类派生副本：
     //   ① R-only 空 tool/result 克隆（本引擎 prune-tx 产物）；
@@ -1053,16 +1109,13 @@ export class FactorEngine {
     const intervals: { seqs: number[]; chars: number; atoms: Atom[] }[] = []
     const tombstones: { type: 'user'; text: string }[] = []
     const consumed = new Set<number>()
-    let clipEmitted = 0
     // 1) 协议组（A+R + 旧 A+桩 K pack）：整组离场，单个 user 压缩检查点占位（模型可见）。
-    //    文本三态（2.2.2 根修后不再有 tool/result 形态）：
-    //      - 夹剪（clip 开 ∧ 组内有 clipOrder 成员）⇒ 头尾预览文本；
+    //    文本两态（2.2.2 根修后不再有 tool/result 形态；C10 夹剪文本态随臂退役 2026-11-30）：
     //      - 交互组 ⇒ 专段带 tool: 即时指针（P7=带 + ZT7/ZT10，措辞只提在场成员）；
     //      - 其余 ⇒ 零指针中性标记。
     for (const g of groupPlan.groups) {
       intervals.push({ seqs: g.seqs, chars: g.chars, atoms: g.atoms })
-      const text = this.groupCheckpointText(session, g, tagsBySeq, clipSet)
-      if (text.startsWith(CLIP_MARK)) clipEmitted += 1
+      const text = this.groupCheckpointText(g, tagsBySeq)
       tombstones.push({ type: 'user', text })
       for (const s of g.seqs) consumed.add(s)
     }
@@ -1150,7 +1203,7 @@ export class FactorEngine {
       const shortfall = Math.max(0, targetReleaseChars - released)
       this.host.log.info('[argp-factor] 组剪 ' + groupPlan.groups.length + ' 组 / R-only '
         + (intervals.length - groupPlan.groups.length) + ' 区间；释放 ' + released + ' / 目标 '
-        + targetReleaseChars + ' chars（夹剪检查点 ' + clipEmitted + ' 枚）'
+        + targetReleaseChars + ' chars'
         + '；sticky 活跃 ' + decision.stickyActive + '；焦点标签 ' + decision.focalSize)
       if (shortfall > 0) {
         this.host.log.warn('[argp-factor] 目标未达：缺口 ' + shortfall
@@ -1159,8 +1212,208 @@ export class FactorEngine {
       // 桩游程随剪回收（2026-11-26 session-43df801e 审计，见 reclaimStubRuns）：放在
       // 主事务**之后**——本笔新落盘的桩与表面既有同文桩邻接成的新游程也能当笔收编。
       this.reclaimStubRuns(session)
+      // 原位瘦身的时机面在 arrived 态 = pre-step 落地钩子（slimArrivals，与组剪
+      // 解耦）；随剪时机态（slimRetention）已退役——组剪路径自此不再追加瘦身事务，
+      // 保留集大原子由组剪本体负责离场。
     }
     return result
+  }
+
+  /**
+   * 落地精简（arrived 态；调用方 = argp-engine pre-step，钩位 = bindSession/
+   * skipPresets 之后的破坏性路径侧）。契约全文见 in-place-slim.ts 文件头，
+   * 时机语义单态（随剪对照案已退役）：
+   *  - 候选 = 游标之后**新 append** 的 tool/result ∧ 事件自身在面（replace 克隆
+   *    root≠自身排除）∧ ∉shadowed ∧ ∉已瘦 ∧ 无附件 ∧ 非召回工具副本（isRecallTool
+   *    = 与 decide 事实收集层同族的反递归闸）∧ 文本达瘦身阈；每批 ≤8 枚旧者先；
+   *  - 冷 resume 不追改历史：首见把游标定到日志尾即返——历史大原子属组剪
+   *    决策面，落地语义只覆盖引擎活体期间新落的原子（确定性 + 臂纯度）；
+   *  - 开轮豁免**不存在**（设计语义恒然）：落地即现场，
+   *    「刚要大结果」也照桩——双栖与指南承担找回；但开轮门控保留（轮间隙/畸形轮
+   *    无合法表达，session-43df801e 纪律）；
+   *  - 改写发生在**面尾** ⇒ 前缀缓存零撕裂（该处尚无缓存）、delta 记账连续；锚点
+   *    仍走共享发射段全量重估（重保守冗余）；
+   *  - **绝不刷新 systemPrompt.context 目录快照**：目录 cadence 锁压缩事务——目录
+   *    churn = 系统头部全前缀未命中价重灌，比落地省的账贵一两个量级。双栖入账
+   *    （addPruned）即时生效 ⇒ list_labels 活表 / search_history 字面带 /
+   *    recall_history(自派生标签) 三级阶梯立即可用；
+   *  - 异常自闭环：emitSlimTx 内 try/catch + 事务 error-end，外层 pre-step 再兜
+   *    一层，不阻断本步。
+   */
+  slimArrivals(session: Session): void {
+    if (this.cfg.slimMode !== 'arrived') return
+    const st = this.stateOf(session)
+    const openTurn = detectOpenTurn(session)
+    if (openTurn === null || openTurn < 0) {
+      // pre-step 时点理论上恒有开轮；防御门兜底——轮间隙/畸形轮无合法表达。
+      this.host.log.info('[argp-slim/arrived] 轮间隙/畸形轮 ⇒ 非 append tool/result 无合法表达，本步跳过落地瘦身')
+      return
+    }
+    if (st.arrivedUpToSeq < 0) {
+      st.arrivedUpToSeq = session.seq as unknown as number
+      return
+    }
+    const from = st.arrivedUpToSeq
+    if ((session.seq as unknown as number) <= from) return
+    const events = sessionEvents(session)
+    const shadowed = this.shadowedSeqs(session)
+    // 结构初筛（pre-step 热路径成本）：便宜判据先过一遍，一个候选都没有就不触发
+    // tagRsFromLog 全量重贴标。
+    const raw: Array<{ seq: number; turn: number; text: string }> = []
+    for (let s = from + 1; s <= (session.seq as unknown as number); s++) {
+      const ev = events[s] as { type?: string; data?: Record<string, unknown> } | undefined
+      if (ev === undefined || ev.type !== 'tool/result' || ev.data === undefined) continue
+      if (st.slimmedSeqs.has(s) || shadowed.has(s)) continue
+      if (!resolveRootSeqs(events, s as never).includes(s as never)) continue
+      if (hasAttachmentBlocks(ev.data)) continue
+      const textRaw = rawEventText(session, s as never)
+      if (textRaw === null) continue
+      const turnRaw = ev.data['turn']
+      raw.push({ seq: s, turn: typeof turnRaw === 'number' ? turnRaw : openTurn, text: textRaw.text })
+    }
+    st.arrivedUpToSeq = session.seq as unknown as number
+    if (raw.length === 0) return
+    // 懒贴标：候选存在才付一次全量重贴（与 observe 同函数同参 ⇒ 标签逐字节一致）。
+    const cwd = (session as unknown as { header?: { cwd?: string } }).header?.cwd
+      ?? sessionCwdFromEvents(events as never)
+    const tagsBySeq = tagRsFromLog(events as never, cwd, seq => resolveRootSeqs(events as never, seq))
+    const cands: SlimCandidateInput[] = []
+    for (const c of raw) {
+      const input = tagsBySeq.get(c.seq)
+      if (input === undefined) continue
+      if (isRecallTool(input.tool) || input.hasAttachment === true) continue
+      cands.push({ seq: c.seq, turn: c.turn, tool: input.tool, text: c.text })
+    }
+    const selection = selectSlimCandidates(cands)
+    if (selection.length === 0) return
+    this.emitSlimTx(session, selection, tagsBySeq, openTurn)
+  }
+
+  /**
+   * 瘦身发射段（slim 层**唯一**事务形）：start → summary（全跨度 claim）→ 逐枚
+   * prune + 单节点 replace（头尾桩克隆 tool/result，callId 逐字）→ end → 双栖入账
+   * （addPruned + slimmedSeqs）→ 锚点全量重估。span 守卫/配对护栏/error-end 兜底
+   * 逐字共用；日志前缀恒 `[argp-slim/arrived]`，模式字样不得进任何模型可见面。
+   */
+  private emitSlimTx(
+    session: Session,
+    selection: SlimCandidateInput[],
+    tagsBySeq: ReadonlyMap<number, RTagInput>,
+    openTurn: number,
+  ): void {
+    const st = this.stateOf(session)
+    const eventLog = sessionEvents(session) as unknown as EventLike[]
+    // 逐枚克隆构造（发射前完成全部可抛的构造期工作；selection 与 surface 之间无
+    // await ⇒ 无陈旧窗口）。
+    interface SlimPlan { seq: number; turn: number; data: Record<string, unknown>; stub: string; freed: number }
+    const plans: SlimPlan[] = []
+    for (const c of selection) {
+      const ev = eventLog[c.seq]
+      if (ev?.type !== 'tool/result' || ev.data === undefined) continue
+      const stub = slimResultText(c.tool, c.text)
+      if (stub === null) continue
+      const data = structuredClone(ev.data as unknown as Record<string, unknown>)
+      const msg = data['message']
+      if (msg === null || typeof msg !== 'object') continue
+      ;(msg as Record<string, unknown>)['content'] = [{ type: 'text', text: stub }]
+      const turnRaw = data['turn']
+      plans.push({
+        seq: c.seq, turn: typeof turnRaw === 'number' ? turnRaw : c.turn,
+        data, stub, freed: c.text.length - stub.length,
+      })
+    }
+    if (plans.length === 0) return
+    // 全跨度 span（summary claim 的连续面切片，prune-tx 同守卫：首尾在面 + 不罩系统头）。
+    const surfaceNodes = session.surface.nodes as unknown as number[]
+    const first = plans[0]!.seq
+    const last = plans[plans.length - 1]!.seq
+    const startIdx = surfaceNodes.indexOf(first)
+    const endIdx = surfaceNodes.indexOf(last)
+    if (startIdx < 0 || endIdx < startIdx) {
+      this.host.log.warn('[argp-slim] 跨度不在当前表面（发射前表面被改写？）：本笔跳过')
+      return
+    }
+    if (startIdx === 0 && eventLog[surfaceNodes[0]!]?.type === 'system/message') {
+      this.host.log.warn('[argp-slim] 跨度罩住受保护系统头：本笔跳过')
+      return
+    }
+    const rangeSeqs = surfaceNodes.slice(startIdx, endIdx + 1) as unknown as number[]
+    const compactionId = CompactionId('argp-graph-' + randomUUID())
+    const lifecycle = { compactionId, turn: openTurn }
+    const sourceCommandIdField: Record<string, unknown> =
+      this.host.compactSourceCommandId === undefined ? {} : { sourceCommandId: this.host.compactSourceCommandId }
+    const startEvent = session.append('compaction/start', { ...lifecycle, ...sourceCommandIdField } as never)
+    let ended = false
+    try {
+      const freedTotal = plans.reduce((n, p) => n + p.freed, 0)
+      session.append('compaction/summary', {
+        ...lifecycle, ...sourceCommandIdField,
+        summary: [{
+          type: 'text',
+          text: compactionSummaryText('in-place-slim', {
+            count: plans.length, intervals: plans.length, toolCalls: plans.length,
+            releaseTokens: estimateSurfaceRelease(session, plans.map(p => p.seq), plans.map(p => p.stub).join('')),
+          }),
+        }],
+        shadowedRange: { start: asSeq(first), end: asSeq(last) },
+        shadowedSeqs: rangeSeqs,
+        shadowedTokenCount: shadowedTokensOf(freedTotal),
+        provider: 'argp',
+        model: 'deterministic-guards',
+      } as never)
+      for (const p of plans) {
+        const prune = session.append('compaction/prune', {
+          shadowedRange: { start: asSeq(p.seq), end: asSeq(p.seq) },
+          shadowedSeqs: asSeqs([p.seq]),
+          shadowedTokenCount: shadowedTokensOf(p.freed),
+        })
+        // 原位单节点 replace：宿主 fold 对此形态只过 requireTurn（开轮已门控）；
+        // callId/isError/消息 id 逐字保留 ⇒ 配对与投影不变；源声明含 start+prune+本体。
+        session.append('tool/result', p.data as never, {
+          surfaceOp: { op: 'replace', startSeq: asSeq(p.seq), endSeq: asSeq(p.seq) },
+          sourceEventSeqs: asSeqs([startEvent.seq, prune.seq, p.seq]),
+        })
+      }
+      session.append('compaction/end', { ...lifecycle, ...sourceCommandIdField } as never)
+      ended = true
+      // tool-pairing 观测护栏（prune-tx 同款：只观测不改写；callId 保留下本应恒真）。
+      try {
+        const postNodes = session.surface.nodes as unknown as number[]
+        const tail = postNodes[postNodes.length - 1]
+        if (tail !== undefined && !toolPairingBalancedAfter(session, tail as never)) {
+          throw new Error('unanswered tool call crosses the trailing surface cut')
+        }
+      } catch (pairError: unknown) {
+        this.host.log.error('[argp-slim] tool-pairing invariant violated after slim (observability only): '
+          + (pairError instanceof Error ? pairError.message : String(pairError)))
+      }
+      // 双栖入账：原 seq 进被剪账本（rootSeq 去重幂等——在线/冷 resume 重放同路）
+      // ⇒ recall_history(原标签) 逐字全文；被动目录收录等下一次压缩刷新（cadence
+      // 锁压缩，见 slimArrivals 注记；list_labels 走活账本不受影响）。
+      const ledger = this.ledgerOf(session)
+      for (const p of plans) {
+        const input = tagsBySeq.get(p.seq)
+        if (input === undefined) continue
+        ledger.addPruned({ rootSeq: p.seq, turn: p.turn, tags: input.tags, preview: input.preview })
+        st.slimmedSeqs.add(p.seq)
+      }
+      // 锚点重置（prune-tx 换代语义同构：全 surface 重估，anchor=日志尾下一 seq，
+      // 防中间位置替换副本被 delta 二次计价；arrived 态替换在面尾，此为重保守冗余）。
+      const rst = this.host.stateOf(session)
+      const anchorStats = visibleCharStats(session)
+      rst.lastRealPromptTokens = Math.ceil(estTokensFromStats(anchorStats.chars, anchorStats.cjk))
+      rst.lastRealAnchorSeq = session.seq
+      this.host.log.info('[argp-slim/arrived] 原位瘦身 ' + plans.length + ' 枚 / 释放 '
+        + freedTotal + ' chars（openTurn=' + openTurn + '，候选 ' + selection.length + '）')
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (!ended) {
+        try {
+          session.append('compaction/end', { ...lifecycle, ...sourceCommandIdField, error: message } as never)
+        } catch { /* 未配对 start 可被 inspectCompactionEntryState 检出 */ }
+      }
+      this.host.log.warn('[argp-slim/arrived] 原位瘦身事务失败（主流程不受影响）：' + message)
+    }
   }
 
   /**
@@ -1265,36 +1518,15 @@ export class FactorEngine {
   /**
    * 组剪检查点文本（2.2.2 根修后 C10 夹剪层的唯一合法落点）：把一个整组区间压缩成
    * **单条 user/message 检查点**（user replace 不受轮/步约束，压缩事务可安全落在轮间隙），
-   * 文本三态由组内成员决定：
-   *  - 夹剪（clip 开 ∧ 组内有 clipOrder 成员 ∧ 原始 R 文本可读）⇒ 头尾预览文本；
+   * 文本两态由组内成员决定（C10 夹剪文本态随臂退役 2026-11-30，其教训由原位瘦身的
+   * 开轮门控继承——见本类头注与 clip-shape.ts 头注）：
    *  - 交互组 ⇒ 专段带 tool: 即时指针（P7 带 + ZT7/ZT10）；
    *  - 其余 ⇒ 零指针中性标记。
-   *
-   * 旧夹剪臂直接 replace 原 R 节点本体（tool/result replace）——宿主 v4 fold 的
-   * `requireTurn()` 让它在轮间隙无合法表达（session-43df801e 存档加载失败案）；
-   * 根修把「信息保留」从节点形态挪到检查点文本，且组剪决策面与 clip 关闭时相同，
-   * A/B 变量只剩「检查点是否携带头尾预览」。多 R 组取最大一枚的预览（预算有界）。
    */
   private groupCheckpointText(
-    session: Session,
     group: ProtocolGroup,
     tagsBySeq: Map<number, RTagInput>,
-    clipSet: ReadonlySet<number> | null,
   ): string {
-    if (clipSet !== null && clipSet.size > 0) {
-      let best: { clipped: string; size: number } | null = null
-      for (const seq of group.rSeqs) {
-        const input = tagsBySeq.get(seq)
-        if (input === undefined || !clipSet.has(seq)) continue
-        const raw = rawEventText(session, seq)
-        if (raw === null) continue
-        const clipped = clipText({ tool: input.tool, key: this.stubKey(input), seq, text: raw.text })
-        if (clipped === null) continue
-        const size = input.tags.sizeChars
-        if (best === null || size > best.size) best = { clipped, size }
-      }
-      if (best !== null) return best.clipped
-    }
     const interactiveTools: string[] = []
     for (const atom of group.atoms) {
       if (atom.type !== 'R') continue
@@ -1304,17 +1536,9 @@ export class FactorEngine {
     return interactiveTools.length > 0 ? interactiveCheckpointText(interactiveTools) : FACTOR_COMPACTED_MARKER
   }
 
-  /** 实体标签选择序：document → command → errorcode → scope → **tool**（夹剪检查点
-   *  首行共用）。scope 也是词表键（factor-ledger.indexKeys）；漏掉会让只有目录的 grep R
-   *  被标 "无实体标签"，而模型其实可以 recall_history(scope:…)。
-   *  tool 尾位（2026-11-16 design-tool-facet §1）：非空门槛同 indexKeys。 */
-  private stubKey(input: RTagInput): string | undefined {
-    return input.tags.files[0] !== undefined ? 'document:' + input.tags.files[0]
-      : input.tags.commands[0]
-        ?? (input.tags.errorcodes[0] !== undefined ? 'errorcode:' + input.tags.errorcodes[0]
-          : input.tags.scopes[0] !== undefined ? 'scope:' + input.tags.scopes[0]
-            : input.tool !== '' ? 'tool:' + input.tool : undefined)
-  }
+  // stubKey（实体标签选择序 document→command→errorcode→scope→tool）已随 C10 夹剪臂
+  // 退役 2026-11-30——唯一调用点是夹剪桩首行；该选择序在词表侧由 factor-ledger.indexKeys
+  // 独立维持（scope/tool 非空门槛同源，见 recall-labels.ts 注记）。
 
   /** 词表段（渲染出口；注入通路见 refreshVocabularyNote）。 */
   vocabulary(session: Session): RenderVocabularyResult {

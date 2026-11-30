@@ -25,6 +25,15 @@ export interface BenchLlmCall {
   prompt: number
   cached: number
   completion: number
+  /** 思考体量观测（2026-11-30，仅 live）：端点独立思考通道的体量——不存内容只存体量。
+   *  出处 = ev-4 s1 空正文步核实：finish=stop 而 content:[]，端点双通道探针实锤
+   *  reasoning_content/reasoning_tokens 独立于可见正文（docs §10 已知边界「思考黑洞」）。
+   *  黑洞步 = live agent 调用且 reasoningChars>0 而可见正文与 tool_calls 全空；
+   *  completion 含思考 token（端点按输出价计费），故成本账本本就不失真，此列补的是
+   *  行为可辨性——空正文步从「疑似卡死」一眼分为「思考耗尽自愿停」。
+   *  旧批次记录无此字段（undefined），与 0（真无思考）不可混读，跨批比较以本批为准。 */
+  reasoningChars?: number
+  reasoningTokens?: number
 }
 
 export interface LiveEndpoint {
@@ -205,8 +214,8 @@ export class BenchLlm extends LlmAdapter {
       signal: AbortSignal.any(signals),
     })
     const body = await res.json() as {
-      choices?: { message?: { content?: string | null; tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[] } }[]
-      usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } }
+      choices?: { message?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null; tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[] } }[]
+      usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number }; completion_tokens_details?: { reasoning_tokens?: number } }
     }
     if (!res.ok) throw new Error('bench live llm HTTP ' + res.status + ': ' + JSON.stringify(body).slice(0, 500))
     const message = body.choices?.[0]?.message
@@ -217,7 +226,15 @@ export class BenchLlm extends LlmAdapter {
     const prompt = body.usage?.prompt_tokens ?? 0
     const cached = body.usage?.prompt_tokens_details?.cached_tokens ?? 0
     const completion = body.usage?.completion_tokens ?? 0
-    this.calls.push({ purpose, kind: 'live', ms: Date.now() - started, prompt, cached, completion })
+    // 思考体量（观测面，不进任何口径列）：正文之外端点还回 reasoning_content 通道，
+    // 黑洞步在此留体量证据；两通道命名按端点版本并存，先取 OpenAI 兼容形再取变体形。
+    const reasoningText = message?.reasoning_content ?? message?.reasoning ?? ''
+    const reasoningTokens = body.usage?.completion_tokens_details?.reasoning_tokens
+    this.calls.push({
+      purpose, kind: 'live', ms: Date.now() - started, prompt, cached, completion,
+      ...(reasoningText !== '' ? { reasoningChars: reasoningText.length } : {}),
+      ...(reasoningTokens !== undefined && reasoningTokens > 0 ? { reasoningTokens } : {}),
+    })
     let index = 0
     if (text !== '') {
       yield { type: 'block-start', index, blockType: 'text' }

@@ -126,7 +126,11 @@ export function registerSearchHistory(ctx: Context, factor: FactorEngine, host: 
     description:
       'Content discovery over the session log by literal case-insensitive substring (2-100 chars, NOT a regex): '
       + 'searches pruned tool results AND conversation prose — user/assistant message originals, including text already '
-      + 'condensed away by compaction (originals stay in the append-only log). Each row prints a hit=<seq> handle, the per-item match count (×N), and up to two match fragments (previews shrink when there are many hits); fetch a row\'s full original with search_history(hit=<seq>) (long originals: continue with the hit=<seq> offset=<n> the reply prints). '
+      + 'condensed away by compaction (originals stay in the append-only log). It searches those logged originals, not '
+      + 'your live surface — and it matches full originals, so an item shortened in place stays fully searchable even '
+      + 'while its head and tail are still visible above. A zero-hit result does not mean the content is gone: text '
+      + 'that was never pruned or shortened is above, not here — re-read first; for pruned items whose key you do not '
+      + 'know, list_labels(category:"document") returns live keys for recall_history. Each row prints a hit=<seq> handle, the per-item match count (×N), and up to two match fragments (previews shrink when there are many hits); fetch a row\'s full original with search_history(hit=<seq>) (long originals: continue with the hit=<seq> offset=<n> the reply prints). '
       + 'Optional labels[] narrows to pruned items carrying ALL given labels — prose has no labels, so with labels present only '
       + 'the tool band is searched. More than ' + RECALL_SEARCH_FACET_N + ' hits: nothing is listed — refine (longer keyword or add labels). '
       + 'If the prose surface does not fit one page, the footer prints a scan cursor — re-call with the same keyword and offset=<n> to page forward (never re-run the search bare to page: bare restarts at the oldest content). '
@@ -293,7 +297,15 @@ export function registerSearchHistory(ctx: Context, factor: FactorEngine, host: 
           ? '\n[scan cap hit — prose window chars ' + scanOffset + '–' + nextOff + ' of ' + proseTotal + ' searched, no match there yet; keep paging with the same keyword and offset=' + nextOff
             + (nextOff > scanOffset ? '' : ' (page did not advance — lengthen the keyword)') + ']'
           : scanOffset > 0 ? '\n[end of prose surface: everything past offset=' + scanOffset + ' was searched too — no more pages]' : ''
-        return host.budgetRecallText(session, header + '\nno matches in pruned originals or conversation prose'
+        // 零命中 footer（活体试水实锤 2026-11-30，docs §9 第四关注面）：旧文案
+        // 「no matches in pruned originals」把**范围外**（surface/live 内容不在两带内）
+        // 报成了**不存在**——模型对着仍在上下文里的值盲搜四轮全被这句坐实成「没有」。
+                // 新形三件：范围如实声明（池=账本原文非面投影，dual-wield 条目全文可搜——
+                // 首版「never searches visible」误伤该场景，复核修正）+ live 内容的去处 +
+                // 被剪原文的出口（list_labels→recall_history）。
+                return host.budgetRecallText(session, header + '\nno matches in pruned tool results or condensed prose.'
+                    + ' This pool holds logged originals only, never your live surface — if the content was never pruned or shortened it is above, not here.'
+                    + ' For pruned originals: list_labels(category:"document") finds its key, recall_history retrieves it verbatim.'
           + (echo.length > 0 ? '\n' + echo.join('\n') : '')) + foot
       }
       // ---- N>阈值：标签分布直方图（faceted search 形；无预览/无索引，逼细化） ----

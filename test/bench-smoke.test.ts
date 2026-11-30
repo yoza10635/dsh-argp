@@ -114,7 +114,14 @@ test('S2 C+ grep 通道活性：原文被 Basic 摘要替换离面后，log_grep
   }
 })
 
-test('S3 臂间前缀配对：首个 compaction 之前事件（剥易变面）一致', { timeout: 120_000 }, async () => {
+test('S3 臂间前缀配对：首个 compaction 之前事件（剥易变面）一致（钉 slim off 面）', { timeout: 120_000 }, async () => {
+  // 缺省开翻转批（2026-11-30）适用面声明：臂间逐字节前缀配对是 **slim 关侧**命题——
+  // arrived 态的 D 有自己的原位 replace（落地即桩 = 行为主张本体，SA1/SA8 锁 + 96 run
+  // 两面批覆盖），臂间配对天然除外。故本锁显式钉 off 面（BENCH_ARGP_SLIM=off ⇒
+  // arms.ts 恒置 ARGP_FACTOR_SLIM=0）。
+  const prevSlim = process.env.BENCH_ARGP_SLIM
+  process.env.BENCH_ARGP_SLIM = 'off'
+  try {
   const runs = []
   for (const arm of ARMS) {
     const record = await runOne(TASK, arm, 1, SMOKE)
@@ -133,6 +140,10 @@ test('S3 臂间前缀配对：首个 compaction 之前事件（剥易变面）�
   for (let i = 1; i < dumps.length; i++) {
     assert.equal(dumps[i], dumps[0], ARMS[i] + ' 与 ' + ARMS[0] + ' 的前缀事件必须一致（臂间同初始历史；UUID 类易变面已剥）')
   }
+  } finally {
+    if (prevSlim === undefined) delete process.env.BENCH_ARGP_SLIM
+    else process.env.BENCH_ARGP_SLIM = prevSlim
+  }
 })
 
 test('S4 重放一致性：同任务同臂两遍，剥易变面后事件一致', { timeout: 120_000 }, async () => {
@@ -146,12 +157,18 @@ test('S4 重放一致性：同任务同臂两遍，剥易变面后事件一致',
   assert.equal(second, first, '重放必须一致（确定性锁；UUID 类易变面已剥）')
 })
 
-test('S5 盲评回归锁（4 题 × 4 臂）：D 快照不进轮位边界、errorcode 值不上面、全锚定成立', { timeout: 180_000 }, async () => {
+test('S5 盲评回归锁（4 题 × 4 臂）：D 快照不进轮位边界、errorcode 值不上面、全锚定成立（钉 slim off 面）', { timeout: 180_000 }, async () => {
   // 盲评（2026-11-28）两处 P0 的专锁：
   //  P0-2  turnBoundary 曾把 D 臂 append 形 runtime-context 快照计成排定轮 ⇒ 探针边界
   //        系统性错位（且只打击被测臂）。锁：每个探针边界落点必须是排定轮形 user/message。
   //  P0-1  errorcode 形针值经 D 词表目录回面 ⇒ 探针退化成读面。锁：值级在面审计
   //        （面全文搜期望值）对 P2 全臂必须为不可见——针形选择已规避（v3=配置值）。
+  // 缺省开翻转批（2026-11-30）适用面声明：本锁钉 **slim 关侧**——P2 在面不可见性依赖
+  // 「未剪的针留在六位、剪了的走组剪桩」这一关侧几何；arrived 态新落大 R 即落即桩，
+  // 头尾保形与活表收录改变 P2 在面账（两面批的 P2 读数 = 48/48×2 满，走判分不走本锁）。
+  const prevSlim = process.env.BENCH_ARGP_SLIM
+  process.env.BENCH_ARGP_SLIM = 'off'
+  try {
   const tasks = buildEvidenceChainTasks(4, 20261128)
   for (const task of tasks) {
     for (const arm of ARMS) {
@@ -171,6 +188,10 @@ test('S5 盲评回归锁（4 题 × 4 臂）：D 快照不进轮位边界、erro
         }
       }
     }
+  }
+  } finally {
+    if (prevSlim === undefined) delete process.env.BENCH_ARGP_SLIM
+    else process.env.BENCH_ARGP_SLIM = prevSlim
   }
 })
 

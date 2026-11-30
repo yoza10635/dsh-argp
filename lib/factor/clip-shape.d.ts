@@ -1,4 +1,4 @@
-/** 工具族（剪形模板的键；与 tag-extract 族集同源，禁另立名册）。 */
+/** 工具族（几何模板的键；与 tag-extract 族集同源，禁另立名册）。 */
 export type ClipFamily = 'command' | 'read' | 'grep' | 'write' | 'other';
 export declare function clipFamilyOf(tool: string): ClipFamily;
 export interface ClipShape {
@@ -13,23 +13,5 @@ export interface ClipShape {
 export declare const CLIP_SHAPE: Readonly<Record<ClipFamily, ClipShape>>;
 /** 首行 + 省略分隔线的预留（字符）：夹剪收益账用，防 releasedChars 虚报。 */
 export declare const CLIP_OVERHEAD_CHARS = 160;
-/** 低于此节省量不剪形（夹剪不放字节就没有存在理由）⇒ 回落最小桩。 */
+/** 低于此节省量不值得动文本（夹剪时代的下限，slim 沿用同一收益门槛）。 */
 export declare const CLIP_MIN_SAVING_CHARS = 2000;
-/** 夹剪一枚固定占用的字符数（头+尾+结构线）；planPrune 的收益核算按此扣除。 */
-export declare function clipReserveChars(family: ClipFamily): number;
-/** 夹剪文本识别标记（clipText 首行固定形态；遥测计数用，勿改 clipText 结构线）。 */
-export declare const CLIP_MARK: string;
-export interface ClipEmitInput {
-    tool: string;
-    /** 实体标签（document:/command:/errorcode: 选择序同 stubText）；无 ⇒ undefined。 */
-    key: string | undefined;
-    /** 原 R 事件 seq（召回通道指路用）。 */
-    seq: number;
-    /** 原文（rawEventText(session, seq).text）。 */
-    text: string;
-}
-/**
- * 夹剪替换文本；`null` = 尺寸不值得夹剪（含头尾重叠风险区）⇒ 调用方回落最小桩。
- * 结构：`STUB_PREFIX clip <tool>[ → key]〔夹剪元数据行〕\n<head>\n……省略线……\n<tail>`。
- */
-export declare function clipText(i: ClipEmitInput): string | null;

@@ -84,7 +84,12 @@ function contextTextOf(assembly: { contexts: { name: string; text?: string }[] }
   return assembly.contexts.find(c => c.name === 'argp:vocabulary')?.text
 }
 
-test('同一请求：pre-step 前装配 → 事务收尾刷新 → refreshContext 可见', async (t) => {
+test('同一请求：pre-step 前装配 → 事务收尾刷新 → refreshContext 可见（钉 slim off 面）', async (t) => {
+  // 缺省开翻转批（2026-11-30）适用面声明：「压缩前无目录」是 **slim 关侧**的静默形——
+  // arrived 态指南开局即在位（诞生与压缩解耦 = 行为主张，SA6 锁），开局即非空。
+  // 本锁的对象是 refreshContext 刷新机制，与指南无关，故钉 off 面。
+  const prevSlim = process.env.ARGP_FACTOR_SLIM
+  process.env.ARGP_FACTOR_SLIM = 'off'
   const { ctx, internals } = await boot()
   const session = makeSession('vocab-context-refresh')
   internals.bindSession(session)
@@ -98,6 +103,8 @@ test('同一请求：pre-step 前装配 → 事务收尾刷新 → refreshContex
   // 生产侧不调用它、按服务存在性降级（无服务走 note 通道，factor-vocab.test.ts 锁旧通道），
   // 故旧宿主上这是不存在的契约——能力探测缺席即跳过，不是回归。
   if (typeof sp.refreshContext !== 'function') {
+    if (prevSlim === undefined) delete process.env.ARGP_FACTOR_SLIM
+    else process.env.ARGP_FACTOR_SLIM = prevSlim
     t.skip('宿主无 systemPrompt.refreshContext（0.2.0-rc.1 线）：该契约不存在，生产降级路径由 note 通道锁覆盖')
     return
   }
@@ -110,6 +117,8 @@ test('同一请求：pre-step 前装配 → 事务收尾刷新 → refreshContex
   // 必须以方法形态调用（服务实现依赖 this），不能摘成自由函数。
   const refreshed = sp.refreshContext(before, { agent: { session } })
   const text = contextTextOf(refreshed)
+  if (prevSlim === undefined) delete process.env.ARGP_FACTOR_SLIM
+  else process.env.ARGP_FACTOR_SLIM = prevSlim
   assert.ok(text !== undefined && text.includes('document:c:/proj/ctx-a.ts'), '同一次请求的 refreshContext 必须看到新目录')
 })
 

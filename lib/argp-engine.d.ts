@@ -100,6 +100,12 @@ export declare class ArgpEngine extends CompactionEngine {
     private vocabContextRegistered;
     /** P6-④ 触发收敛逃生口（构造期快照，ARGP_FACTOR_TIER 同款纪律）：env 置 1 恢复旧估算驱动压力剪。 */
     private readonly pressureTriggerEnabled;
+    /** 瘦身两态（boot 快照，env ARGP_FACTOR_SLIM 唯一通道；随剪态已退役；**缺省开**
+     *  =arrived，`off|0` 关侧逃生口，见 resolveSlimMode）。声明初值 'off' 仅是构造期
+     *  快照前的保守占位（本字段在 ctor 内即被 resolveSlimMode 实值覆盖）。arrived 态
+     *  需要本字段参与两处决策：pre-step 钩子门控 + 指南诞生时机（context provider
+     *  开局即在位，与压缩事件解耦）；FactorEngine 的 cfg 用同一 resolver（两次读、同源确定值）。 */
+    private readonly slimMode;
     /** 原始构造 config（压缩阈值 volatile 读实时值的取数面）。 */
     private readonly rawConfig;
     readonly windowTokens: number;

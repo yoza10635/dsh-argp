@@ -199,9 +199,12 @@ test('A2 describeWorld：缺省世界 = takeover / egress 开（旧公式线）/
   assert.equal(fact('egress')?.value, 'on(old-line)', '接管世界缺省开，线 = 窗−输出预算−2%')
   assert.equal(fact('tiered')?.value, 'flat')
   assert.equal(fact('tiered')?.timing, 'boot', 'tiered 是构造期快照')
-  for (const name of ['clip', 'qscore', 'pressure', 'shadow', 'peratomDebug']) {
+  assert.equal(fact('slim')?.value, 'arrived', 'slim 缺省开（2026-11-30 翻转批，D 两面批定谳）')
+  for (const name of ['pressure', 'shadow', 'peratomDebug']) {
     assert.equal(fact(name)?.value, 'off', name + ' 缺省关')
   }
+  assert.equal(fact('clip'), undefined, 'clip 指纹行已随 C10 臂退役（2026-11-30），不再出现在世界指纹')
+  assert.equal(fact('qscore'), undefined, 'qscore 指纹行已随 §D 量化臂退役（2026-11-30），不再出现在世界指纹')
   assert.deepEqual(w.overrides, [], '无 env ⇒ 无覆盖回显')
 })
 
@@ -209,18 +212,18 @@ test('A2 describeWorld：显式 env 按派生档显示（非法值显示缺省�
   const w = describeWorld({
     ARGP_FACTOR_TIER: 'tiered',
     ARGP_FACTOR_DISPATCH: '0',
-    ARGP_FACTOR_CLIP: '1',
     ARGP_FACTOR_EGRESS: '0',
     ARGP_FACTOR_SHADOW: 'yes', // 非法：resolveShadowEnabled 只认 '1' ⇒ off
+    ARGP_FACTOR_SLIM: 'off', // 缺省开翻转批：关侧显式值（off|0）
   }, 0)
   const fact = (name: string): string | undefined => w.facts.find(f => f.name === name)?.value
   assert.equal(fact('tiered'), 'tiered')
   assert.equal(fact('dispatch'), 'off')
-  assert.equal(fact('clip'), 'on')
   assert.equal(fact('egress'), 'off', 'ARGP_FACTOR_EGRESS=0 硬关')
   assert.equal(fact('shadow'), 'off', '非法值 ⇒ 缺省关（不照抄 yes）')
+  assert.equal(fact('slim'), 'off', 'slim 关侧逃生口显式值')
   assert.deepEqual(w.overrides.map(o => o.key), [
-    'ARGP_FACTOR_CLIP', 'ARGP_FACTOR_DISPATCH', 'ARGP_FACTOR_EGRESS', 'ARGP_FACTOR_SHADOW', 'ARGP_FACTOR_TIER',
+    'ARGP_FACTOR_DISPATCH', 'ARGP_FACTOR_EGRESS', 'ARGP_FACTOR_SHADOW', 'ARGP_FACTOR_SLIM', 'ARGP_FACTOR_TIER',
   ], '显式 env 原样回显（含 0 值）')
 })
 

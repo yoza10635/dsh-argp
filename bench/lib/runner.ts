@@ -121,6 +121,10 @@ export async function runOne(task: BenchTask, arm: Arm, seed: number, opts: RunO
     runId, task: task.id, arm, seed,
     mode: opts.mode, startedAt, durationMs: 0,
     profileMeta: { windowTokens: opts.profile.windowTokens, maxTokens: opts.profile.maxTokens, retainTokens: opts.profile.retainTokens },
+    // 缺省开翻转批：缺省面=arrived（随引擎缺省），off 面显式 `off|0`（arms.ts 同映射）。
+    argpSlim: arm === 'D'
+      ? (process.env.BENCH_ARGP_SLIM === 'off' || process.env.BENCH_ARGP_SLIM === '0' ? 'off' : 'arrived')
+      : null,
     liveMeta: opts.live === undefined ? null : { temperature: opts.live.temperature, reasoningEffort: opts.live.reasoningEffort, model: opts.live.model, enforceWindow: opts.live.enforceWindow },
     probeAnswers: [], domainFinal: null, events: [], llmCalls: [], engineErrors: [],
   }

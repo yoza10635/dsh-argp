@@ -142,14 +142,21 @@ export interface RunRecord {
    *  竞品引擎行为使「前缀恰好耗尽」不变式不成立——校准臂（B/C/C+/D）漂移即 error，
    *  竞品臂记协变量不失败（arms.ts/runner 注释）。 */
   prefixDrift?: number
+  /** D 臂专用：瘦身层两态快照（BENCH_ARGP_SLIM ⇒ ARGP_FACTOR_SLIM 构造快照，arms.ts
+   *  恒置位；随剪态 retention 已退役，历史 JSONL 无此值）。**缺省开翻转批**（2026-11-30）
+   *  后缺省面=arrived——该列取值历史语义：翻转批之前缺省/off 旗记 'off'，之后缺省记
+   *  'arrived'（同值不同因，跨批合并读本列+批次归属目录名，docs §9）。开关对跑同批成对。 */
+  argpSlim?: 'off' | 'arrived' | null
   /** 探针轮的最终助手文本（评分输入）。 */
   probeAnswers: { probeId: string; form: ProbeForm; text: string }[]
   /** 域状态终局快照（可 JSON 化；评分与 P4 不可再得性核验输入）。 */
   domainFinal: unknown
   /** 完整事件日志快照（事后核验：锚定、针状态、成本、协议）。 */
   events: unknown[]
-  /** 适配器调用账单（scripted/live 分记；成本与暖机纪律依据）。 */
-  llmCalls: { purpose: string; kind: 'scripted' | 'live'; ms: number; prompt: number; cached: number; completion: number }[]
+  /** 适配器调用账单（scripted/live 分记；成本与暖机纪律依据）。
+   *  reasoningChars/reasoningTokens = 端点思考通道的体量观测（仅 live、仅端点回报时
+   *  存在；黑洞步判据见 adapter.ts BenchLlmCall 注释），与 BenchLlmCall 同形。 */
+  llmCalls: { purpose: string; kind: 'scripted' | 'live'; ms: number; prompt: number; cached: number; completion: number; reasoningChars?: number; reasoningTokens?: number }[]
   /** 事务侧错误（引擎抛出被 pre-step 吞掉时如实记录）。 */
   engineErrors: string[]
   /** run 级失败（某轮抛出未恢复）：如实记录，run 记失败不记成功。 */

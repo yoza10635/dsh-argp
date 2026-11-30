@@ -175,7 +175,16 @@ test('SH8 零命中与索引清空：如实报双带皆扫；旧索引被新查�
   const hit = toolText(await execTool(ctx, { name: 'search_history', callId: 'q9', agentSession: session, args: { keyword: 'kw-SH' } }))
   assert.ok(hit.includes('hit='))
   const miss = toolText(await execTool(ctx, { name: 'search_history', callId: 'q10', agentSession: session, args: { keyword: 'kw-ZERO' } }))
-  assert.ok(miss.includes('0 hit(s)') && miss.includes('no matches in pruned originals or conversation prose'))
+  // 活体试水实锤（2026-11-30，docs §9 第四关注面）：零命中不得把「范围外」报成「不存在」，
+  // 且必须给出被剪原文的出口（list_labels→recall_history）与 live 内容的去处（在上方）。
+  // 措辞二修（复核）：边界=进没进召回池（池含账本原文，dual-wield 条目全文可搜），
+  // 不是可不可见——首版「never searches visible」把在场瘦原子误伤成不可搜，废除。
+  assert.ok(miss.includes('0 hit(s)') && miss.includes('no matches in pruned tool results or condensed prose'),
+    '两带如实名')
+  assert.ok(miss.includes('This pool holds logged originals only'), '范围声明（池=账本原文非面投影）')
+  assert.ok(miss.includes('never pruned or shortened it is above, not here'), 'live 内容去处（未剪未瘦在上方）')
+  assert.ok(!miss.includes('never searches text still visible'), '可见性禁令误伤措辞不得回潮')
+  assert.ok(miss.includes('list_labels') && miss.includes('recall_history'), '出口导流在场')
   const st = internals.stateOf(session)
   assert.equal(st.searchIndex, null, '任何新查询整体覆盖（空命中=清槽）')
   assert.equal(st.searchQuery, 'kw-ZERO')
