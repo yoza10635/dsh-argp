@@ -246,8 +246,12 @@ export type { ProbeForm }
 // 检索通道质量统计（D/C+ 通道工程读数：调用数 / 结果体量 / 截断暴露）
 // ---------------------------------------------------------------------------
 
-/** 检索类工具名（D 三工具 + C+ 的 log_grep）——通道质量表只统计这些。 */
-export const RETRIEVAL_TOOL_NAMES: readonly string[] = ['recall_history', 'search_history', 'list_labels', 'log_grep']
+/** 检索类工具名（D 三工具 + C+ 的 log_grep + 竞品通道）——通道质量表只统计这些。
+ *  竞品名册 2026-11-30 补：初扫批 W 臂实注册 `history_search`/`history_list`
+ *  （36+2 笔调用实锤），旧名册按 history_read 登记致 W 通道读数 0——名册缺陷非行为
+ *  事实（「假平局」定性批实锤）；`search_context` = 竞品B 通道（viability 0 批未激活，
+ *  预登记防同类漏读）。与 D/C+ 名集互斥，四校准臂读数零变化。 */
+export const RETRIEVAL_TOOL_NAMES: readonly string[] = ['recall_history', 'search_history', 'list_labels', 'log_grep', 'history_search', 'history_list', 'search_context']
 
 export interface RetrievalStat {
   /** 结果事件计数。 */
