@@ -1,6 +1,6 @@
 [中文](README.md) | English
 
-# dsh-argp — long-session context compaction: cheaper than LLM summarization, and forgetting is reversible
+# dsh-argp — pruning-based context compaction for long sessions, with reversible forgetting
 
 [![CI](https://github.com/yoza10635/dsh-argp/actions/workflows/ci.yml/badge.svg)](https://github.com/yoza10635/dsh-argp/actions/workflows/ci.yml)
 [![GitHub Release](https://img.shields.io/github/v/release/yoza10635/dsh-argp)](https://github.com/yoza10635/dsh-argp/releases)

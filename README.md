@@ -1,6 +1,6 @@
 [English](README.en.md) | 中文
 
-# dsh-argp — 长会话上下文压缩，比 LLM 摘要更便宜，而且遗忘可撤销
+# dsh-argp — 剪枝式长会话上下文压缩，遗忘可撤销
 
 [![CI](https://github.com/yoza10635/dsh-argp/actions/workflows/ci.yml/badge.svg)](https://github.com/yoza10635/dsh-argp/actions/workflows/ci.yml)
 [![GitHub Release](https://img.shields.io/github/v/release/yoza10635/dsh-argp)](https://github.com/yoza10635/dsh-argp/releases)
