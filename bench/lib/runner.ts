@@ -54,6 +54,11 @@ function lastAssistantText(session: Session, fromSeq: number): string {
 /** 挂载一条 bench 流程（不驱动轮次）——runOne 与冒烟锁共用。调用方负责 dispose。 */
 export async function bootFlow(task: BenchTask, arm: Arm, tag: string, opts: RunOptions): Promise<BenchFlow> {
   const ctx = new Context()
+  // BENCH_DEBUG_LOGGER=1：把引擎日志挂上控制台（竞品臂装配/运行诊断用；正常批不开——
+  // 引擎经 ctx.logger?.info/warn 的输出在无 logger 的 bench ctx 上是静默的）。
+  if (process.env.BENCH_DEBUG_LOGGER === '1') {
+    ;(ctx as unknown as { logger: unknown }).logger = console
+  }
   // 底座 = 官方极简 preset（`sdk-minimal` bundle，dsh 0.2.2-rc.3）的 agent 核心行，进程内复刻：
   //  - system-prompt 逐字段同款（includeHarnessIdentity:false / includeRuntimeContext:false /
   //    personaPrefix = DSH_SYSTEM_PROMPT 缺省 persona）——模型可见面的 preset 形；
@@ -130,9 +135,16 @@ export async function runOne(task: BenchTask, arm: Arm, seed: number, opts: RunO
     }
 
     // 活体模式的前缀消费核对：prefix 脚本化调用必须恰好在此耗尽（多排少排都是计划 bug）。
+    // 竞品臂例外：weave 压缩后轮内续推等引擎行为会改变前缀轮步数，「恰好耗尽」只对四
+    // 校准臂成立——竞品的漂移量记协变量（record.prefixDrift），不失败。
     if (opts.mode === 'live' && flow.adapter.servedScripted !== flow.adapter.plannedScripted) {
-      record.error = 'scripted prefix consumed ' + String(flow.adapter.servedScripted)
-        + ' != planned ' + String(flow.adapter.plannedScripted) + '（前缀轮几何漂移）'
+      const drift = flow.adapter.servedScripted - flow.adapter.plannedScripted
+      if (arm === 'W' || arm === 'LC' || arm === 'ACP') {
+        record.prefixDrift = drift
+      } else {
+        record.error = 'scripted prefix consumed ' + String(flow.adapter.servedScripted)
+          + ' != planned ' + String(flow.adapter.plannedScripted) + '（前缀轮几何漂移）'
+      }
     }
 
     record.domainFinal = flow.domain.snapshot()

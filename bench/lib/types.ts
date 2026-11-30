@@ -117,8 +117,12 @@ export function deriveProfile(windowTokens: number, maxTokens: number, retainTok
   }
 }
 
-export type Arm = 'B' | 'C' | 'C+' | 'D'
+/** W=dsh-compaction-weave / LC=dsh-live-compact / ACP=billion-context-dsh——竞品臂
+ *  （2026-11-29 扩展轴，docs §9）：原样全量装配（引擎 + 自有工具 + 自有系统提示），
+ *  触发线给宿主同款几何（见 arms.ts 各分支注释），单 replica 初扫口径。 */
+export type Arm = 'B' | 'C' | 'C+' | 'D' | 'W' | 'LC' | 'ACP'
 export const ARMS: readonly Arm[] = ['B', 'C', 'C+', 'D']
+export const COMPETITOR_ARMS: readonly Arm[] = ['W', 'LC', 'ACP']
 
 /** 单次 run 的完整落盘记录（JSONL 一行）。 */
 export interface RunRecord {
@@ -134,6 +138,10 @@ export interface RunRecord {
   /** 活体端点参数快照（smoke 为 null）。model 必录——代理可换模型，报告必须自含模型身份。
    *  enforceWindow = 忠实窗口仿真开关（BENCH_ENFORCE_WINDOW，用户 400 语义）——复现口径。 */
   liveMeta?: { temperature: number; reasoningEffort: string; model: string; enforceWindow?: boolean } | null
+  /** 竞品臂专用：前缀脚本化调用的耗尽漂移（served − planned）。weave 压缩后轮内续推等
+   *  竞品引擎行为使「前缀恰好耗尽」不变式不成立——校准臂（B/C/C+/D）漂移即 error，
+   *  竞品臂记协变量不失败（arms.ts/runner 注释）。 */
+  prefixDrift?: number
   /** 探针轮的最终助手文本（评分输入）。 */
   probeAnswers: { probeId: string; form: ProbeForm; text: string }[]
   /** 域状态终局快照（可 JSON 化；评分与 P4 不可再得性核验输入）。 */

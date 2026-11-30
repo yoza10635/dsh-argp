@@ -3,6 +3,7 @@
   "include": [
     "src/**/*.ts",
     "test/**/*.ts",
+    "bench/lib/competitor-modules.d.ts",
     "spike/lib/**/*.ts",
     "spike/dev-smoke.ts",
     "spike/38-*.ts",

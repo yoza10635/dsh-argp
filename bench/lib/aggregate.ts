@@ -170,7 +170,10 @@ export function aggregate(scored: ScoredRun[]): AggReport {
       return atP2.length === 0 ? 0 : atP2.filter(v => !v).length / atP2.length
     }
     const constraints = ok.flatMap(r => r.scores.constraint)
-    const retrievalNames = arm === 'D' ? ['recall_history', 'search_history', 'list_labels'] : arm === 'C+' ? ['log_grep'] : []
+    // 竞品臂检索通道：W 的 history_list/history_read（weave 回查，可续分页）；
+    // ACP 的 search_context（billion 块检索）；LC 无检索通道（其设计无回查面）。
+    const retrievalNames = arm === 'D' ? ['recall_history', 'search_history', 'list_labels'] : arm === 'C+' ? ['log_grep']
+      : arm === 'W' ? ['history_list', 'history_read'] : arm === 'ACP' ? ['search_context'] : []
     // 全工具计数 + 检索通道质量合并（旧记录缺 retrievalStats 时由 events 按同口径回补）
     const toolCalls: Record<string, number> = {}
     const charsByTool: Record<string, number[]> = {}

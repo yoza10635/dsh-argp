@@ -27,6 +27,9 @@ import { atomize } from '../../src/atomize.ts'
 import { eventText, sessionEvents, turnOf } from '../../src/log-access.ts'
 import { FACTOR_COMPACTED_MARKER } from '../../src/constants.ts'
 import { ESTIMATED_TOKEN_CHAR_DIVISOR, METER_TO_REAL, estimateTokens, summaryOutputReserve } from './token-estimate.ts'
+import WeaveEngineEntry from 'dsh-compaction-weave/engine'
+import LiveCompactEntry from 'dsh-live-compact'
+import AcpCompactionEngine from 'billion-context-dsh'
 import type { Arm, PressureProfile } from './types.ts'
 
 // ---------------------------------------------------------------------------
@@ -226,8 +229,26 @@ export function makeLogGrepTool(getSession: () => Session, cap: number): ReturnT
 // ---------------------------------------------------------------------------
 
 export interface ArmMount {
-  /** 会话创建后、首轮之前的补挂（C+ 的 grep 工具要绑 session）。 */
+  /** 会话创建后、首轮之前的补挂（C+ 的 grep 工具要绑 session；ACP 的会话 API 垫片）。 */
   afterAgent?: (agent: Agent) => void
+}
+
+/** 竞品引擎的 durability 契约垫片：weave 的压缩事务提交前调 ctx.sessions.flush(session)
+ *  并要求「持久化监听者参与」（返回 false 即拒绝提交，recovery.js flushSession）。
+ *  bench 无进程外持久化面——run 末的 domain/events 快照就是 bench 的持久化契约——这里把
+ *  flush 的参与语义接到该契约上（返回 true 放行）。不改引擎、不改模型可见面。 */
+function wrapFlushParticipation(ctx: Context): void {
+  const sessions = ctx.get('sessions') as unknown as { flush?: (s: unknown) => Promise<unknown> } | undefined
+  if (sessions === undefined || typeof sessions.flush !== 'function') return
+  const orig = sessions.flush.bind(sessions)
+  try {
+    ;(sessions as { flush: (s: unknown) => Promise<unknown> }).flush = async (s: unknown) => {
+      const r = await orig(s)
+      return r === false ? true : r
+    }
+  } catch (error) {
+    console.warn('[bench-arms] sessions.flush 参与垫片挂载失败（受控代理拒写）：', (error as Error).message)
+  }
 }
 
 export async function mountCompactionArm(ctx: Context, arm: Arm, profile: PressureProfile): Promise<ArmMount> {
@@ -251,6 +272,95 @@ export async function mountCompactionArm(ctx: Context, arm: Arm, profile: Pressu
     // 线必须直接传真实 token 值（egressLineTokens = W−摘要预留，用户裁决几何）。
     await ctx.plugin(NaiveTruncationEngine, { thresholdTokens: profile.egressLineTokens, retainTokens: profile.retainTokens })
     return {}
+  }
+  if (arm === 'W') {
+    // 竞品臂 dsh-compaction-weave（npm 0.6.0）：生产形态就是同槽位替换 dsh-compaction-basic，
+    // 配置面与 Basic 同形（thresholdRatio/headroomTokens/retainTokens/maxTokens）⇒ 触发线给
+    // C 同款几何（egressLine/W + 摘要输出预算同源）；其自身设计旋钮（cachePreservePrefix/
+    // minGrowthTokens/summaryConcurrency/windowFallback 等）全留默认 = 原样装配。窗口按
+    // provider/model 路由锁定（lib/window.js），经 ctx.llm.resolveModel 读到声明的 131,072。
+    // history_list/history_read（回查）与 context_compact（主动压缩）由其 apply 经
+    // ctx.inject(['tools']) 自行注册，缺席只少工具不炸引擎（其设计）。
+    await ctx.plugin(WeaveEngineEntry as never, {
+      thresholdRatio: profile.egressLineTokens / profile.windowTokens,
+      retainTokens: Math.round(profile.retainTokens / METER_TO_REAL),
+      headroomTokens: profile.headroomTokens,
+      maxTokens: summaryOutputReserve(profile.windowTokens),
+      // 窗口映射优先于探测（lib/window.js「配置映射优先决定 window」）——bench 适配器的
+      // resolveModelInfo 链路未必按 weave 期望的形状回窗（0.1.x/0.2.x 差异），探测失败会
+      // 落 windowFallback 200K → 线算成 168K → 触发迟滞（实测整 run 只压 1 次）。路由
+      // 固定 a/m，映射给声明窗即确定性几何。
+      windowProviderMap: { 'a/m': profile.windowTokens },
+    } as never)
+    wrapFlushParticipation(ctx)
+    return {}
+  }
+  if (arm === 'LC') {
+    // 竞品臂 dsh-live-compact（npm 1.1.14）：**SPINE_STOCK_FAIL=1 必须置位**——其生产
+    // 逻辑在自身构造失败时静默回退原版 Basic（shell.js），回退即污染臂；置位后失败走
+    // UnavailableCompaction（compact 调用显性 reject），run 报错可见。触发线给 C 同款
+    // 几何（其 ENGINE_DEFAULTS 同 Basic 形，engineConfig 透传）；自身设计旋钮
+    // （minTokens/keepRounds/chunkMax/bigGate 等轮后小切语义）全留默认 = 原样装配。
+    process.env.SPINE_STOCK_FAIL = '1'
+    // headroomTokens 双重语义陷阱（2026-11-30 首跑实锤）：stock Basic 的
+    // maxTokens = config.maxTokens ?? headroomTokens（resolveConfig）——宿主几何的
+    // headroom=128 若不显式给 maxTokens，会经 LC→Basic 兜底链把摘要出参钳到 128
+    // （49/49 笔出参恰 128）。显式 65536 = LC 原样装配的实际生效值（其
+    // ENGINE_DEFAULTS.headroomTokens=65536 经同链兜底）；headroomTokens 保持宿主值
+    // 是因为它同时进触发预算（threshold = min(W×ratio, W−reserved−headroom)），
+    // 改用 LC 默认 65536 会把触发线塌到窗半，破坏宿主同款触发几何。
+    await ctx.plugin(LiveCompactEntry as never, {
+      thresholdRatio: profile.egressLineTokens / profile.windowTokens,
+      retainTokens: Math.round(profile.retainTokens / METER_TO_REAL),
+      headroomTokens: profile.headroomTokens,
+      maxTokens: 65536,
+    } as never)
+    return {}
+  }
+  if (arm === 'ACP') {
+    // 竞品臂 billion-context-dsh（npm 0.3.0，模型驱动 ACP）：显式窗关掉自动探测（bench
+    // 适配器无宿主 projection，explicit wins 语义由其文档保证）；模型用量走 agent 流
+    // （compress 工具自带摘要，无独立摘要调用）。四个模型工具（compress/decompress/
+    // search_context/acp_status）与系统提示（systemPrompt.section，order 150）由引擎
+    // 自行注册——testkit 提供 systemPrompt/tools 服务；nudge 阈值用其预设默认 = 原样装配。
+    // 版本注记：peer 声明只认 dsh-compaction 0.1.x，本仓 0.2.2-rc.1 上 legacy 安装运行——
+    // 冒烟通过即接受，失败如实降级并记录（docs §9）。
+    if (process.env.BENCH_DEBUG_LOGGER === '1') {
+      // 竞品装配诊断：pre-step 链路追踪（ACP 步前静默死的定位探针）。
+      ctx.on('agent/pre-step', async (payload, next) => {
+        console.log('[probe-acp] pre-step enter, surface nodes =', payload?.agent?.session?.surface?.nodes?.length)
+        try {
+          const d = await next()
+          console.log('[probe-acp] pre-step ok, decision kind =', String(d?.kind))
+          return d
+        } catch (e) {
+          console.log('[probe-acp] pre-step THREW:', String((e as Error)?.stack ?? e).slice(0, 600))
+          throw e
+        }
+      })
+    }
+    await ctx.plugin(AcpCompactionEngine as never, {
+      modelContextLimit: profile.windowTokens,
+      autoModelContextLimit: false,
+    } as never)
+    wrapFlushParticipation(ctx)
+    return {
+      afterAgent: (agent: Agent) => {
+        // 0.1.x↔0.2.x 会话 API 兼容垫片：ACP 的 AcpStateStore.stateFor 直接读
+        // session.events.some(...)（0.1.x Session 的数组形字段，缺失即 pre-step TypeError
+        // → 步前静默死）；0.2.2-rc.1 的事件承载是格式化结构（src/log-access.ts 的
+        // sessionEvents 是正门）。挂惰性 getter 把数组视图补回会话对象——模型可见面
+        // 零变化，仅补 API 形。
+        const session = agent.session
+        try {
+          if (!Object.prototype.hasOwnProperty.call(session, 'events')) {
+            Object.defineProperty(session, 'events', { configurable: true, get: () => sessionEvents(session) })
+          }
+        } catch (error) {
+          console.warn('[bench-arms] ACP session.events 垫片挂载失败：', (error as Error).message)
+        }
+      },
+    }
   }
   await ctx.plugin(BasicCompactionEngine, {
     // Basic 阈值 = min(W×ratio, W−max−headroom)，与 meter.measure 的 totalTokens（真实
