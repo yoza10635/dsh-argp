@@ -15,7 +15,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { deriveProfile } from '../bench/lib/types.ts'
 import type { Arm, BenchTask, PressureProfile } from '../bench/lib/types.ts'
-import { runOne, bootFlow } from '../bench/lib/runner.ts'
+// oldest DSH 线矩阵格不安装 bench 竞品包（billion-context-dsh 等 devDeps）——
+// runner→arms 的静态 import 会把整档拉炸；改按需动态导入，缺依赖时 S1–S5 显式跳过
+// （S6 任务设计锁不依赖 runner，照跑）。旗标由 CI oldest 格置位。
+const OLDEST_LINE = process.env.ARGP_OLDEST_DSH_LINE === '1'
+const runnerMod = OLDEST_LINE ? null : await import('../bench/lib/runner.ts')
+const { runOne, bootFlow } = (runnerMod ?? {}) as typeof import('../bench/lib/runner.ts')
+const skipRunner = runnerMod === null
+  ? 'oldest DSH line: bench 竞品包未安装（S6 任务设计锁照跑）'
+  : false
 import { analyzeRun } from '../bench/lib/analyze.ts'
 import { scoreRun } from '../bench/lib/scorer.ts'
 import { buildEvidenceChainTasks } from '../bench/suites/evidence-chain/tasks.ts'
@@ -55,7 +63,7 @@ function comparableEvents(events: EventLike[]): string {
   return JSON.stringify(stripVolatiles(events))
 }
 
-test('S1 四臂全链：锚定全保持、P4 不可再得、事务形各臂正确、评分结构正确', { timeout: 120_000 }, async () => {
+test('S1 四臂全链：锚定全保持、P4 不可再得、事务形各臂正确、评分结构正确', { timeout: 120_000, skip: skipRunner }, async () => {
   for (const arm of ARMS) {
     const record = await runOne(TASK, arm, 1, SMOKE)
     assert.equal(record.error, undefined, arm + ' run 零错误：' + String(record.error))
@@ -94,7 +102,7 @@ test('S1 四臂全链：锚定全保持、P4 不可再得、事务形各臂正�
   }
 })
 
-test('S2 C+ grep 通道活性：原文被 Basic 摘要替换离面后，log_grep 逐字取回', { timeout: 120_000 }, async () => {
+test('S2 C+ grep 通道活性：原文被 Basic 摘要替换离面后，log_grep 逐字取回', { timeout: 120_000, skip: skipRunner }, async () => {
   const flow = await bootFlow(TASK, 'C+', 'bench-smoke-cplus', SMOKE)
   try {
     // log_grep 已由 mountCompactionArm 的 afterAgent 挂好（bootFlow 内）；不得重复注册。
@@ -114,7 +122,7 @@ test('S2 C+ grep 通道活性：原文被 Basic 摘要替换离面后，log_grep
   }
 })
 
-test('S3 臂间前缀配对：首个 compaction 之前事件（剥易变面）一致（钉 slim off 面）', { timeout: 120_000 }, async () => {
+test('S3 臂间前缀配对：首个 compaction 之前事件（剥易变面）一致（钉 slim off 面）', { timeout: 120_000, skip: skipRunner }, async () => {
   // 缺省开翻转批（2026-11-30）适用面声明：臂间逐字节前缀配对是 **slim 关侧**命题——
   // arrived 态的 D 有自己的原位 replace（落地即桩 = 行为主张本体，SA1/SA8 锁 + 96 run
   // 两面批覆盖），臂间配对天然除外。故本锁显式钉 off 面（BENCH_ARGP_SLIM=off ⇒
@@ -146,7 +154,7 @@ test('S3 臂间前缀配对：首个 compaction 之前事件（剥易变面）�
   }
 })
 
-test('S4 重放一致性：同任务同臂两遍，剥易变面后事件一致', { timeout: 120_000 }, async () => {
+test('S4 重放一致性：同任务同臂两遍，剥易变面后事件一致', { timeout: 120_000, skip: skipRunner }, async () => {
   const strip = (record: Awaited<ReturnType<typeof runOne>>): string => JSON.stringify({
     events: stripVolatiles(record.events),
     domainFinal: record.domainFinal,
@@ -157,7 +165,7 @@ test('S4 重放一致性：同任务同臂两遍，剥易变面后事件一致',
   assert.equal(second, first, '重放必须一致（确定性锁；UUID 类易变面已剥）')
 })
 
-test('S5 盲评回归锁（4 题 × 4 臂）：D 快照不进轮位边界、errorcode 值不上面、全锚定成立（钉 slim off 面）', { timeout: 180_000 }, async () => {
+test('S5 盲评回归锁（4 题 × 4 臂）：D 快照不进轮位边界、errorcode 值不上面、全锚定成立（钉 slim off 面）', { timeout: 180_000, skip: skipRunner }, async () => {
   // 盲评（2026-11-28）两处 P0 的专锁：
   //  P0-2  turnBoundary 曾把 D 臂 append 形 runtime-context 快照计成排定轮 ⇒ 探针边界
   //        系统性错位（且只打击被测臂）。锁：每个探针边界落点必须是排定轮形 user/message。

@@ -88,9 +88,15 @@ jobs:
         run: |
           git show v1.11.0-beta.0:package.json > package.json
           git show v1.11.0-beta.0:package-lock.json > package-lock.json
-          npm ci --no-audit --no-fund
+          # .npmrc 的 legacy-peer-deps 会让 npm 跳过 peer 自动安装——0.2.0-rc.1 树的
+          # dsh-scope 等正是 "peer": true 条目，被跳过则全量测试 import 断层；
+          # oldest 格显式关掉 legacy，恢复 peer 自动安装（2026-11-30 CI 实锤）。
+          npm ci --no-audit --no-fund --no-legacy-peer-deps
 
       - name: Unit tests (${{ matrix.dsh }} DSH line)
+        env:
+          # oldest 树不装 bench 竞品包：bench-smoke 的 runner 组（S1–S5）显式跳过，S6 照跑
+          ARGP_OLDEST_DSH_LINE: ${{ matrix.dsh == 'oldest' && '1' || '' }}
         run: npm test
 
       # tarball 安装冒烟（单格执行即可）：npm pack 产物在干净目录可安装、入口可 import
