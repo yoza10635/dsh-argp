@@ -98,7 +98,7 @@ export declare class ArgpEngine extends CompactionEngine {
     private readonly vocabSnapshots;
     /** 是否已成功注册 systemPrompt.context（注册后 note 只作为无该服务时的回退）。 */
     private vocabContextRegistered;
-    /** P6-④ 触发收敛逃生口（构造期快照，ARGP_FACTOR_TIER 同款纪律）：env 置 1 恢复旧估算驱动压力剪。 */
+    /** P6-④ 触发收敛逃生口（构造期快照，ARGP_FACTOR_SLIM 同款 boot 纪律）：env 置 1 恢复旧估算驱动压力剪。 */
     private readonly pressureTriggerEnabled;
     /** 瘦身两态（boot 快照，env ARGP_FACTOR_SLIM 唯一通道；随剪态已退役；**缺省开**
      *  =arrived，`off|0` 关侧逃生口，见 resolveSlimMode）。声明初值 'off' 仅是构造期

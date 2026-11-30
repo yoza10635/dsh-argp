@@ -26,18 +26,9 @@ export interface HardFlags {
   attachment?: boolean
   /** 焦点轮非再生 R*（条件保护：焦点 ∧ containment<满覆盖，离开焦点即入排序）。 */
   focalNonRegenerable?: boolean
-  /**
-   * tiered 模式焦点文档全枚 hard（§2.5 用户裁定"本轮涉及 document ⇒ 含该因子原子
-   * 全部保留"；spike52 处理感知重读 50.0% vs 8.4% 背书）。与 focalNonRegenerable
-   * 互斥使用：flat 只设后者，tiered 只设前者（裸 errorcode 焦点已按 v1.2 降出 hard）。
-   */
-  focalDocStrong?: boolean
-  /**
-   * tiered v1.3：err 签名 exemplar hard——会话内同签名（code×file|cmd，v1.2 路由：
-   * 仅 tool 的裸码走词表）复发 ≥2（n=1=100% 假捆绑，用户裁定）⇒ **只保最新一枚**；
-   * 同因子后续成功 R ⇒ 释放（spike53：29% 组已 superseded）。flat 恒 false（逐枚 sticky 现行为）。
-   */
-  errSignatureHard?: boolean
+  // focalDocStrong（tiered 焦点文档全枚 hard）与 errSignatureHard（v1.3 err exemplar）
+  // 已随 T-3 焦点分级臂退役 2026-11-30——决策回放定谳 flat/tiered 零分歧（engine.ts 注），
+  // 焦点 hard 自此恒 focalNonRegenerable 一位、err 枚走排序不硬保（spike52/53 档案 git 可考）。
 }
 
 export interface ScoreInput {
@@ -50,13 +41,10 @@ export interface ScoreInput {
   regenerable?: boolean
   /** staleness 覆盖证明（后续全量读 ⊇ 本读范围；部分读永不覆盖——引擎侧配反例）。 */
   superseded?: boolean
-  /** 焦点（标签 ∈ 焦点标签集；undefined=保守按焦点）。flat 布尔通道。 */
+  /** 焦点（标签 ∈ 焦点标签集；undefined=保守按焦点）。焦点通道自此恒布尔
+   *  （三值焦点带 §2.5 v1.1 的 tiered 通道已随 T-3 臂退役 2026-11-30）；
+   *  ★ `focal === false ? 0 : 1` 的严格相等语义保持。 */
   focal?: boolean
-  /**
-   * 三值焦点带（§2.5 v1.1：0 none / 1 medium 命令面 / 2 strong 文档面；tiered 通道）。
-   * 给了就优先于 focal 布尔。★ `focal === false ? 0 : 1` 的严格相等回退只适用于布尔。
-   */
-  focalBand?: 0 | 1 | 2
 }
 
 export interface ScoredEntry {
@@ -71,8 +59,8 @@ export function computeScore(i: ScoreInput): PruneScore {
   const readish = READ_TOOLS.has(i.tags.tool)
   const regenerable: 0 | 1 = i.regenerable === true && readish && i.tags.files.length > 0 ? 0 : 1
   const superseded: 0 | 1 = i.superseded === true && readish ? 0 : 1
-  // 三值带优先；布尔回退保留 flat 现语义（undefined=保守按焦点=1）。
-  const focal: 0 | 1 | 2 = i.focalBand ?? (i.focal === false ? 0 : 1)
+  // 布尔通道（undefined=保守按焦点=1；三值带通道随 T-3 臂退役 2026-11-30）。
+  const focal: 0 | 1 | 2 = i.focal === false ? 0 : 1
   return {
     hard: isHard ? 1 : 0,
     regenerable,

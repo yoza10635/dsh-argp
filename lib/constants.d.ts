@@ -80,13 +80,6 @@ export declare const DEFAULT_LLM_TIMEOUT_MS = 180000;
  * 传空数组 = 关闭本门控，退回 v1.6.0 行为（这些消息照旧进候选）。
  */
 export declare const DEFAULT_SKIP_CONTEXT_FORMS: readonly string[];
-/**
- * 焦点文档 hard 宽度熔断阈值（design-2.0 §2.5 v1.1 用户裁定 + spike54 宽度账）：
- * tiered 模式下焦点文档全枚 hard，但若其 hard 候选字节占比超过本阈值，说明焦点
- * 面过宽（实测语料 8.3%，留足余量），退化为**每文档最新一枚**——保险不反噬预算。
- * 内部常量，不进 static Config（零旋钮锁 ZK1 / preset 键锁）。
- */
-export declare const FOCAL_DOC_HARD_WIDTH_RATIO = 0.15;
 /** 词表 note 的行首标记：resume 找回 note 指针的判据；也是 prose 可吞判据
  *  （2026-11-13 审查 P0-6：note 不得成为散文 span 的永久 barrier）。改文案不得动标记。 */
 export declare const VOCAB_NOTE_MARKER = "[argp-factor \u8BCD\u8868]";

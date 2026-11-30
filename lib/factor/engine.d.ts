@@ -17,14 +17,6 @@ export interface FactorEngineConfig {
     /** 词表渲染预算（字符）。 */
     vocabBudgetChars?: number;
     /**
-     * 焦点分级策略档（§2.5 提案栈 v1.1/v1.4）。**内部裸项，严禁进 static Config
-     * schema**（零旋钮面由 ZK1/preset 键锁机器化保证）：
-     *  - 'flat'（缺省）：现行为字节级不变；
-     *  - 'tiered'：焦点文档全枚 hard（宽度熔断兜底 FOCAL_DOC_HARD_WIDTH_RATIO）
-     *    + superseded 焦点豁免（v1.4）+ 裸 errorcode 焦点降出 hard（v1.2 路由）。
-     */
-    focalTiered?: 'flat' | 'tiered';
-    /**
      * 大原子原位瘦身层（clip-hygiene 落地案，in-place-slim.ts）。同 clip 纪律：
      * **内部裸项，严禁进 static Config schema**，env ARGP_FACTOR_SLIM 唯一触达通道
      * （resolveSlimMode）。两态（**缺省开**，2026-11-30 D 两面成对批定谳后翻档）：
@@ -46,14 +38,7 @@ export interface FactorEngineConfig {
     proseScanCapChars?: number;
 }
 /**
- * focalTiered 的 env 逃生口（T-3 两臂实跑唯一触达通道）：tiered 是策略档，
- * 禁入 static Config（P5-b 裁定，ZK1/preset 键锁不变），生产装配路径
- * 缺省恒 flat——要跑 tiered 臂只能经此 env。非法值 ⇒ flat（缺省安全）；
- * 生效=构造快照（档切换=策略文档换版，须重挂引擎，不做活读）。
- */
-export declare function resolveFocalTiered(env?: NodeJS.ProcessEnv): 'flat' | 'tiered';
-/**
- * P6-④ 触发收敛的评测逃生口（focalTiered 同款纪律：禁入 static Config，env 是唯一通道）：
+ * P6-④ 触发收敛的评测逃生口（slim/pressure 同款纪律：禁入 static Config，env 是唯一通道）：
  * 缺省 = 估算驱动退役（只认手动 compact + context 报错两信号，估算永不触发破坏性改写）；
  * env 置 1 恢复旧 pre-step 估算驱动路径（压力剪 + 缺口摘要 + note 每 pre-step 刷新，
  * 旧世界字节级复现，供修前/修后对照臂）。非法值 ⇒ 缺省（退役生效，安全方向）。
@@ -126,20 +111,6 @@ export interface FactorDecision {
     stickyActive: number;
     /** §2.3 降级链上报量（>0 时调用方必须可见，不静默）。 */
     shortfallChars: number;
-    /** 本次决策所用策略档（遥测：评测/日志要能区分臂）。 */
-    focalTiered: 'flat' | 'tiered';
-    /** tiered：焦点文档 hard 的字节量（flat 恒 0）。 */
-    focalDocHardChars: number;
-    /** tiered：宽度熔断是否触发（触发 ⇒ 每文档只保最新一枚）。 */
-    focalDocFuse: boolean;
-    /** tiered：err 签名 exemplar hard 枚数（flat 恒 0；遥测/宽度账用）。 */
-    errSigHardCount: number;
-    /** tiered：medium 焦点标签数（focalSize 拆强/中两报，§2.5 遥测歧义账）。 */
-    focalMediumSize: number;
-    /** tiered：medium 带（排序位）字节量——T-2 medium 面占比闸原料。 */
-    mediumBandChars: number;
-    /** 逐候选焦点带（flat 语义：命中=1 未命中=0；tiered：三值）。 */
-    focalBandBySeq: ReadonlyMap<number, 0 | 1 | 2>;
     /** P6-③ 裁定 3：强制先行段（中断轮半截 A + 孤儿工具对；已含在 plan.pruneOrder 头部）。 */
     interruptedForcedSeqs: number[];
     /**

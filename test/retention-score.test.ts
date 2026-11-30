@@ -86,19 +86,15 @@ test('同级键序：非焦点 → 旧 → 大 → seq 升 tie', () => {
   assert.ok(compareForPrune(a, b) < 0 && compareForPrune(b, a) > 0, 'tie: rootSeq 升序')
 })
 
-test('三值焦点带（v1.1）：none=0 < medium=1 < strong=2；focalBand 优先于布尔回退', () => {
-  assert.equal(computeScore({ rootSeq: 1, turn: 5, currentTurn: 10, tags: mkTags(), focalBand: 0 }).focal, 0,
-    '★严格相等陷阱：none 档必须映射 0，不得被布尔回退翻成保守 1')
-  assert.equal(computeScore({ rootSeq: 1, turn: 5, currentTurn: 10, tags: mkTags(), focalBand: 1 }).focal, 1)
-  assert.equal(computeScore({ rootSeq: 1, turn: 5, currentTurn: 10, tags: mkTags(), focalBand: 2, focal: false }).focal, 2,
-    'focalBand 给了就优先（focal:false 不得压带）')
-  const none = mk(1, { focalBand: 0 })
-  const med = mk(2, { focalBand: 1 })
-  const strong = mk(3, { focalBand: 2 })
-  assert.ok(compareForPrune(none, med) < 0 && compareForPrune(med, strong) < 0, '带序：none 先剪于 medium 先剪于 strong')
-  // 布尔通道逐字不变（flat 地基）：undefined=保守 1
-  assert.equal(computeScore({ rootSeq: 1, turn: 5, currentTurn: 10, tags: mkTags(), focal: false }).focal, 0)
+test('焦点布尔通道逐字不变：false=0、undefined=保守 1（三值带 v1.1 已随 T-3 臂退役 2026-11-30）', () => {
+  // 原「三值焦点带」锁的三值通道（focalBand 0/1/2）是 tiered-only，随决策回放零分歧
+  // 定谳删净；留下的地基 = 布尔通道 ★严格相等语义（false 映射 0、未知保守 1）。
+  assert.equal(computeScore({ rootSeq: 1, turn: 5, currentTurn: 10, tags: mkTags(), focal: false }).focal, 0,
+    '★严格相等陷阱：false 必须映射 0，不得翻成保守 1')
   assert.equal(computeScore({ rootSeq: 1, turn: 5, currentTurn: 10, tags: mkTags() }).focal, 1)
+  const nonFocal = mk(1, { focal: false })
+  const focal = mk(2, { focal: true })
+  assert.ok(compareForPrune(nonFocal, focal) < 0, '焦点序不变：非焦点先剪')
 })
 
 // ---------------------------------------------------------------------------
@@ -109,7 +105,7 @@ test('硬保护成员任何压力下不入 pruneOrder', () => {
   const plan = planPrune([
     mk(1, { hard: { stickyMember: true }, tags: mkTags({ sizeChars: 1000 }) }),
     mk(2, { hard: { attachment: true } }),
-    mk(3, { hard: { errSignatureHard: true } }),
+    mk(3, { hard: { focalNonRegenerable: true } }),
     mk(4, { focal: false, regenerable: true }),
   ], { targetReleaseChars: 100000 })
   assert.deepEqual(plan.pruneOrder, [4], '缺口再大也只报 shortfall，不拉硬保护入区')

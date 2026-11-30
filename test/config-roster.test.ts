@@ -197,34 +197,34 @@ test('A2 describeWorld：缺省世界 = takeover / egress 开（旧公式线）/
   assert.equal(fact('dispatch')?.value, 'takeover')
   assert.equal(fact('dispatch')?.timing, 'live', '分派每请求活读')
   assert.equal(fact('egress')?.value, 'on(old-line)', '接管世界缺省开，线 = 窗−输出预算−2%')
-  assert.equal(fact('tiered')?.value, 'flat')
-  assert.equal(fact('tiered')?.timing, 'boot', 'tiered 是构造期快照')
   assert.equal(fact('slim')?.value, 'arrived', 'slim 缺省开（2026-11-30 翻转批，D 两面批定谳）')
+  assert.equal(fact('slim')?.timing, 'boot', 'slim 是构造期快照')
   for (const name of ['pressure', 'shadow', 'peratomDebug']) {
     assert.equal(fact(name)?.value, 'off', name + ' 缺省关')
   }
   assert.equal(fact('clip'), undefined, 'clip 指纹行已随 C10 臂退役（2026-11-30），不再出现在世界指纹')
   assert.equal(fact('qscore'), undefined, 'qscore 指纹行已随 §D 量化臂退役（2026-11-30），不再出现在世界指纹')
+  assert.equal(fact('tiered'), undefined, 'tiered 指纹行已随 T-3 焦点分级臂退役（2026-11-30，决策回放零分歧），不再出现在世界指纹')
   assert.deepEqual(w.overrides, [], '无 env ⇒ 无覆盖回显')
 })
 
 test('A2 describeWorld：显式 env 按派生档显示（非法值显示缺省，不原样照抄）', () => {
   const w = describeWorld({
-    ARGP_FACTOR_TIER: 'tiered',
     ARGP_FACTOR_DISPATCH: '0',
     ARGP_FACTOR_EGRESS: '0',
     ARGP_FACTOR_SHADOW: 'yes', // 非法：resolveShadowEnabled 只认 '1' ⇒ off
     ARGP_FACTOR_SLIM: 'off', // 缺省开翻转批：关侧显式值（off|0）
+    ARGP_FACTOR_TIER: 'tiered', // 已退役臂的残留 env：不报错、不进 facts（名册负锁），但 overrides 原样回显
   }, 0)
   const fact = (name: string): string | undefined => w.facts.find(f => f.name === name)?.value
-  assert.equal(fact('tiered'), 'tiered')
   assert.equal(fact('dispatch'), 'off')
   assert.equal(fact('egress'), 'off', 'ARGP_FACTOR_EGRESS=0 硬关')
   assert.equal(fact('shadow'), 'off', '非法值 ⇒ 缺省关（不照抄 yes）')
   assert.equal(fact('slim'), 'off', 'slim 关侧逃生口显式值')
+  assert.equal(fact('tiered'), undefined, '退役臂 env 不得复生 facts 行')
   assert.deepEqual(w.overrides.map(o => o.key), [
     'ARGP_FACTOR_DISPATCH', 'ARGP_FACTOR_EGRESS', 'ARGP_FACTOR_SHADOW', 'ARGP_FACTOR_SLIM', 'ARGP_FACTOR_TIER',
-  ], '显式 env 原样回显（含 0 值）')
+  ], '显式 env 原样回显（含 0 值与退役臂残留键）')
 })
 
 test('A2 describeWorld：设置「压缩阈值」>0 压过分派缺省（线 = 比例）', () => {
@@ -234,8 +234,8 @@ test('A2 describeWorld：设置「压缩阈值」>0 压过分派缺省（线 = �
 })
 
 test('A2 /argp：世界行随指纹打印（含 @boot/@live 与显式 env）', async () => {
-  const prev = process.env['ARGP_FACTOR_TIER']
-  process.env['ARGP_FACTOR_TIER'] = 'flat'
+  const prev = process.env['ARGP_FACTOR_SLIM']
+  process.env['ARGP_FACTOR_SLIM'] = 'off'
   try {
     const { ctx } = await bootFactor({})
     const engine = ctx.compaction as ArgpEngine
@@ -244,10 +244,10 @@ test('A2 /argp：世界行随指纹打印（含 @boot/@live 与显式 env）', a
     const text = res.text ?? ''
     assert.ok(text.includes('世界：'), '世界行在场')
     assert.ok(text.includes('dispatch=takeover@live'), '派生档 + 活读时机')
-    assert.ok(text.includes('tiered=flat@boot'), '构造快照时机')
-    assert.ok(text.includes('ARGP_FACTOR_TIER=flat'), '显式 env 回显')
+    assert.ok(text.includes('slim=off@boot'), '构造快照时机（tiered=…@boot 行已随 T-3 臂退役）')
+    assert.ok(text.includes('ARGP_FACTOR_SLIM=off'), '显式 env 回显')
   } finally {
-    if (prev === undefined) delete process.env['ARGP_FACTOR_TIER']
-    else process.env['ARGP_FACTOR_TIER'] = prev
+    if (prev === undefined) delete process.env['ARGP_FACTOR_SLIM']
+    else process.env['ARGP_FACTOR_SLIM'] = prev
   }
 })

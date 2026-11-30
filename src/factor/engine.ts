@@ -25,13 +25,13 @@ import { isCompactCheckpointSource, toolPairingBalancedAfter, CompactionId, type
 import { asSeq, asSeqs, detectOpenTurn, eventText, rawEventText, resolveRootSeqs, sessionEvents } from '../log-access.ts'
 import { shadowedSeqsOf } from '../recall.ts'
 import type { SeqSet } from '../seq-bitset.ts'
-import { DEFAULT_CHARS_PER_TOKEN, DEFAULT_FOCAL_TURNS, DEFAULT_VOCAB_TOP_N, FACTOR_COMPACTED_MARKER, FACTOR_STUB_RUN_MIN, FOCAL_DOC_HARD_WIDTH_RATIO, FOCUS_GROUP_CAP, FOCUS_QUOTA_BUDGET_RATIO, FOCUS_QUOTA_GROUPS, FOCUS_TURN_SHARE_THRESHOLD, VOCAB_NOTE_MARKER, shadowedTokensOf } from '../constants.ts'
+import { DEFAULT_CHARS_PER_TOKEN, DEFAULT_FOCAL_TURNS, DEFAULT_VOCAB_TOP_N, FACTOR_COMPACTED_MARKER, FACTOR_STUB_RUN_MIN, FOCUS_GROUP_CAP, FOCUS_QUOTA_BUDGET_RATIO, FOCUS_QUOTA_GROUPS, FOCUS_TURN_SHARE_THRESHOLD, VOCAB_NOTE_MARKER, shadowedTokensOf } from '../constants.ts'
 import { visibleCharStats } from '../budget.ts'
 import { estTokensFromStats } from '../cjk.ts'
 import { proseTextOf } from './prose-scan.ts'
 import { pruneIntervals, type PruneTxHost } from '../prune-tx.ts'
 import type { Atom } from '../argp-types.ts'
-import { focalCommandLabels, focalLabels, hasAttachmentBlocks, sessionCwdFromEvents, supersededMarks, tagRsFromLog, type AtomLike, type EventLike, type RTagInput } from './factor-atoms.ts'
+import { focalLabels, hasAttachmentBlocks, sessionCwdFromEvents, supersededMarks, tagRsFromLog, type AtomLike, type EventLike, type RTagInput } from './factor-atoms.ts'
 import { isRecallTool } from './recall-tools.ts'
 import { resolveDispatchMode, resolveDispatchShadowLogPath } from './dispatch.ts'
 import { HOST_REINJECTED_FORMS, HOST_REINJECTED_KINDS } from './ua-input.ts'
@@ -52,14 +52,9 @@ export interface FactorEngineConfig {
   stickyWindowTurns?: number
   /** 词表渲染预算（字符）。 */
   vocabBudgetChars?: number
-  /**
-   * 焦点分级策略档（§2.5 提案栈 v1.1/v1.4）。**内部裸项，严禁进 static Config
-   * schema**（零旋钮面由 ZK1/preset 键锁机器化保证）：
-   *  - 'flat'（缺省）：现行为字节级不变；
-   *  - 'tiered'：焦点文档全枚 hard（宽度熔断兜底 FOCAL_DOC_HARD_WIDTH_RATIO）
-   *    + superseded 焦点豁免（v1.4）+ 裸 errorcode 焦点降出 hard（v1.2 路由）。
-   */
-  focalTiered?: 'flat' | 'tiered'
+  // focalTiered（§2.5 焦点分级策略档，env ARGP_FACTOR_TIER）已随臂退役 2026-11-30——
+  // 决策回放定谳 T-3：缺省面（slim arrived）组剪 0/636 恒不触发、slim-off 面 175/175
+  // 笔 flat/tiered 决策逐字节同解 ⇒ 排序自此恒 flat（focalNonRegenerable 逐枚 + 布尔焦点）。
   /**
    * 大原子原位瘦身层（clip-hygiene 落地案，in-place-slim.ts）。同 clip 纪律：
    * **内部裸项，严禁进 static Config schema**，env ARGP_FACTOR_SLIM 唯一触达通道
@@ -84,18 +79,12 @@ export interface FactorEngineConfig {
   proseScanCapChars?: number
 }
 
-/**
- * focalTiered 的 env 逃生口（T-3 两臂实跑唯一触达通道）：tiered 是策略档，
- * 禁入 static Config（P5-b 裁定，ZK1/preset 键锁不变），生产装配路径
- * 缺省恒 flat——要跑 tiered 臂只能经此 env。非法值 ⇒ flat（缺省安全）；
- * 生效=构造快照（档切换=策略文档换版，须重挂引擎，不做活读）。
- */
-export function resolveFocalTiered(env: NodeJS.ProcessEnv = process.env): 'flat' | 'tiered' {
-  return env['ARGP_FACTOR_TIER'] === 'tiered' ? 'tiered' : 'flat'
-}
+// resolveFocalTiered（T-3 焦点分级臂 env 逃生口 ARGP_FACTOR_TIER）已随臂退役
+// 2026-11-30：决策回放（spike55，成对批 02-52-31/03-47-39 两面）证明 tiered 无
+// 决策面差异（缺省面组剪 0/636 触发；关侧 175/175 决策同解），两臂实跑悬案定谳。
 
 /**
- * P6-④ 触发收敛的评测逃生口（focalTiered 同款纪律：禁入 static Config，env 是唯一通道）：
+ * P6-④ 触发收敛的评测逃生口（slim/pressure 同款纪律：禁入 static Config，env 是唯一通道）：
  * 缺省 = 估算驱动退役（只认手动 compact + context 报错两信号，估算永不触发破坏性改写）；
  * env 置 1 恢复旧 pre-step 估算驱动路径（压力剪 + 缺口摘要 + note 每 pre-step 刷新，
  * 旧世界字节级复现，供修前/修后对照臂）。非法值 ⇒ 缺省（退役生效，安全方向）。
@@ -195,21 +184,9 @@ export interface FactorDecision {
   stickyActive: number
   /** §2.3 降级链上报量（>0 时调用方必须可见，不静默）。 */
   shortfallChars: number
-  /** 本次决策所用策略档（遥测：评测/日志要能区分臂）。 */
-  focalTiered: 'flat' | 'tiered'
-  // qScoreEnabled 遥测字段已随 §D 量化臂退役 2026-11-30（排序自此恒 lex，无需区分）。
-  /** tiered：焦点文档 hard 的字节量（flat 恒 0）。 */
-  focalDocHardChars: number
-  /** tiered：宽度熔断是否触发（触发 ⇒ 每文档只保最新一枚）。 */
-  focalDocFuse: boolean
-  /** tiered：err 签名 exemplar hard 枚数（flat 恒 0；遥测/宽度账用）。 */
-  errSigHardCount: number
-  /** tiered：medium 焦点标签数（focalSize 拆强/中两报，§2.5 遥测歧义账）。 */
-  focalMediumSize: number
-  /** tiered：medium 带（排序位）字节量——T-2 medium 面占比闸原料。 */
-  mediumBandChars: number
-  /** 逐候选焦点带（flat 语义：命中=1 未命中=0；tiered：三值）。 */
-  focalBandBySeq: ReadonlyMap<number, 0 | 1 | 2>
+  // focalTiered/focalDocHardChars/focalDocFuse/errSigHardCount/focalMediumSize/
+  // mediumBandChars/focalBandBySeq 遥测字段已随 T-3 焦点分级臂退役 2026-11-30
+  // （排序自此恒 flat，无需分臂区分；qScoreEnabled 同批在前已删）。
   /** P6-③ 裁定 3：强制先行段（中断轮半截 A + 孤儿工具对；已含在 plan.pruneOrder 头部）。 */
   interruptedForcedSeqs: number[]
   /**
@@ -589,7 +566,6 @@ export class FactorEngine {
   private readonly cfg: {
     focalTurns: () => number; vocabTopN: () => number
     stickyWindowTurns: number; vocabBudgetChars: number
-    focalTiered: 'flat' | 'tiered'
     slimMode: SlimMode
     proseScanCapChars: number | undefined
   }
@@ -605,7 +581,7 @@ export class FactorEngine {
       vocabTopN: asGetter(config.vocabTopN, DEFAULT_VOCAB_TOP_N),
       stickyWindowTurns: config.stickyWindowTurns ?? 8,
       vocabBudgetChars: config.vocabBudgetChars ?? 4000,
-      focalTiered: config.focalTiered ?? 'flat',
+      // focalTiered（T-3 焦点分级臂）已随臂退役 2026-11-30——决策自此恒 flat 档。
       slimMode: config.slimMode ?? 'off',
       proseScanCapChars: config.proseScanCapChars,
     }
@@ -729,20 +705,8 @@ export class FactorEngine {
     })
     const focusEscalated = focusTail.escalated
     const focal = focalLabels(atoms as AtomLike[], latestTurn, focalTurns, cwd)
-    const tiered = this.cfg.focalTiered === 'tiered'
-    const focalDocSet = new Set([...focal].filter(k => k.startsWith('document:')))
-    // medium 带原料（§2.5 v1.1）：焦点窗内 tool/call 的 args 命令族（白名单准入）。
-    // flat 恒空集——现行为字节不变（文本通道从未产过命令标签，事件通道同关）。
-    const focalMedium = new Set<string>()
-    if (tiered) {
-      const calls: { turn: number; name: string; args: unknown }[] = []
-      for (const e of sessionEvents(session) as unknown as EventLike[]) {
-        if (e.type !== 'tool/call') continue
-        const d = e.data as { turn?: number; name?: unknown; arguments?: unknown }
-        calls.push({ turn: typeof d.turn === 'number' ? d.turn : 0, name: String(d.name ?? ''), args: d.arguments })
-      }
-      for (const k of focalCommandLabels(calls, latestTurn, focalTurns)) focalMedium.add(k)
-    }
+    // tiered 档原料面（focalDocSet/medium 带 focalMedium + focalCommandLabels 取数）
+    // 已随 T-3 焦点分级臂退役 2026-11-30（决策回放 0/175 分歧定谳，见 resolveFocalTiered 注）。
     const superseded = supersededMarks(tagsBySeq)
     // A1 事实门（2.2.1 包二）：只有全组 defined R 均被 superseded 判死的组进降级集；
     // 无 R 的组（中断轮/纯 A）不因位置降级——事实门不放宽（missing/live 门发射端仍拦）。
@@ -764,8 +728,8 @@ export class FactorEngine {
     const st = this.stateOf(session)
     const sticky = this.ledgerOf(session).stickyActive()
     const candidates = new Map<number, RTagInput>()
-    // 第一段：逐候选收集事实（tiered 的熔断要全局占比，hard 判定必须二段化）
-    interface Fact { seq: number; turn: number; input: RTagInput; inOpenTurn: boolean; inFocus: boolean; regenerable?: boolean; stickyMember: boolean; focalMatch: boolean; focalDocHit: string[]; mediumHit: boolean; isRecall: boolean }
+    // 第一段：逐候选收集事实（tiered 熔断的全局占比二段化已随臂退役 2026-11-30）
+    interface Fact { seq: number; turn: number; input: RTagInput; inOpenTurn: boolean; inFocus: boolean; regenerable?: boolean; stickyMember: boolean; focalMatch: boolean; isRecall: boolean }
     const facts: Fact[] = []
     for (const a of atoms) {
       if (a.type !== 'R') continue
@@ -803,71 +767,14 @@ export class FactorEngine {
         sticky.some(t => t.state === 'sticky' && t.file === f && input.tags.errorcodes.includes(t.errorcode)))
       facts.push({
         seq: a.seq, turn: a.turn, input, inOpenTurn, inFocus, regenerable, stickyMember, focalMatch,
-        focalDocHit: tiered ? [...keys].filter(k => focalDocSet.has(k)) : [],
-        mediumHit: tiered ? keys.some(k => focalMedium.has(k)) : false,
         isRecall: isRecallTool(input.tool),
       })
     }
-    // 宽度熔断（§2.5 v1.1 护栏）：焦点文档 hard 候选字节占比超阈 ⇒ 每文档只保最新一枚
-    let fuseActive = false
-    const docLatest = new Map<string, number>()
-    if (tiered) {
-      let totalChars = 0
-      let docChars = 0
-      for (const f of facts) {
-        totalChars += f.input.tags.sizeChars
-        if (f.focalDocHit.length > 0) docChars += f.input.tags.sizeChars
-        for (const lbl of f.focalDocHit) docLatest.set(lbl, Math.max(docLatest.get(lbl) ?? 0, f.seq))
-      }
-      fuseActive = totalChars > 0 && docChars > totalChars * FOCAL_DOC_HARD_WIDTH_RATIO
-    }
-    // v1.2 路由 + v1.3 exemplar（tiered-only；spike52 共现账 / spike53 去重账 / spike54 errHard2sup 零成本列）：
-    // 签名 = code × 共现因子（file 优先、command 次之；仅 tool ⇒ 裸码走词表，永不进 hard）。
-    // hard 准入线 = 会话内同签名复发 ≥2（n=1 ⇒ 100% 假捆绑，用户裁定），且**只保 exemplar 一枚**；
-    // 成功后失效：同因子后续无码 R 出现 ⇒ 释放（spike53 实测 29% 组落此）。
-    const errSigHardSeqs = new Set<number>()
-    const stickyExemplarSeqs = new Set<number>()
-    if (tiered) {
-      interface SigItem { seq: number; factor: string | null; files: string[]; cmds: string[] }
-      const groups = new Map<string, SigItem[]>()
-      for (const f of facts) {
-        const t = f.input.tags
-        if (t.errorcodes.length === 0) continue
-        const factor = t.files[0] ?? t.commands[0] ?? null
-        const sigFactor = t.files[0] !== undefined ? 'f:' + t.files[0]
-          : t.commands[0] !== undefined ? 'c:' + t.commands[0] : 't:' + f.input.tool
-        for (const code of t.errorcodes) {
-          const key = code + '|' + sigFactor
-          const item: SigItem = { seq: f.seq, factor, files: t.files, cmds: t.commands }
-          const g = groups.get(key)
-          if (g === undefined) groups.set(key, [item])
-          else g.push(item)
-        }
-      }
-      const successAfter = (seq: number, factor: string | null): boolean => factor !== null && facts.some(r =>
-        r.seq > seq && r.input.tags.errorcodes.length === 0
-        && (r.input.tags.files.includes(factor) || r.input.tags.commands.includes(factor)))
-      for (const g of groups.values()) {
-        if (g.length < 2) continue // n=1 假捆绑门槛（变异锁：摘此门槛测"n=1 豁免"必须红）
-        const ex = g.reduce((m, x) => (x.seq > m.seq ? x : m))
-        if (ex.factor === null || successAfter(ex.seq, ex.factor)) continue // 裸码走词表；成功后失效
-        errSigHardSeqs.add(ex.seq)
-      }
-      // sticky 归因一枚化（spike53：67 枚/249KB 正被逐枚硬保白烧）：每 (file×code) 对只保最新一枚，
-      // 同一释放阀（成功后失效）；flat 保持逐枚硬保现行为。
-      for (const t of sticky) {
-        if (t.state !== 'sticky') continue
-        let exemplar = -1
-        for (const f of facts) {
-          if (f.input.tags.errorcodes.includes(t.errorcode) && f.input.tags.files.includes(t.file) && f.seq > exemplar) exemplar = f.seq
-        }
-        if (exemplar >= 0 && !successAfter(exemplar, t.file)) stickyExemplarSeqs.add(exemplar)
-      }
-    }
+    // 宽度熔断（§2.5 v1.1）与 v1.2 路由 + v1.3 err exemplar + sticky 归因一枚化
+    // （spike52 共现账 / spike53 去重账 / spike54 errHard2sup 零成本列背书）均为
+    // tiered-only 机制，已随 T-3 焦点分级臂退役 2026-11-30——sticky 自此恒逐枚硬保、
+    // err 签名不再进 hard（走词表/排序）。
     const entries: ScoredEntry[] = []
-    let focalDocHardChars = 0
-    let mediumBandChars = 0
-    const focalBandBySeq = new Map<number, 0 | 1 | 2>()
     // §D shadow counterfactual state — read-only; only used to log, never to emit.
     const shadowEnabled = resolveShadowEnabled(process.env)
     const shadowEntries: ScoredEntry[] = []
@@ -878,45 +785,31 @@ export class FactorEngine {
       // A1（包二）：事实门已判死的降级带 R 同样摘焦点位——判死组保焦点豁免=白烧名额。
       const demotedR = demotedSeqs.has(f.seq)
       const focusGate = (!focusEscalated || f.inFocus) && !demotedR
-      const focalDocStrong = tiered && focusGate && f.focalDocHit.length > 0
-        && (!fuseActive || f.focalDocHit.some(lbl => docLatest.get(lbl) === f.seq))
-      if (focalDocStrong) focalDocHardChars += f.input.tags.sizeChars
-      // 三值焦点带（§2.5 v1.1）：strong=文档面命中（hard 与否都占带位——熔断退 hard 时
-      // 排序位仍沉底）；medium=白名单命令面（★永不 hard）；其余 none。flat 走布尔回退。
-      const focalBand = tiered ? (f.focalDocHit.length > 0 ? 2 : f.mediumHit ? 1 : 0) : undefined
-      // A1：降级带判死 R 的 label 焦点命中同样失效（flat 档的 focalNonRegenerable/
-      // superseded 焦点豁免由本值裁决；quant 焦点位随 §D 臂退役 2026-11-30）。
+      // A1：降级带判死 R 的 label 焦点命中同样失效（focalNonRegenerable 保护位由本值
+      // 裁决；quant 焦点位随 §D 臂退役 2026-11-30、三值焦点带随 T-3 臂退役 2026-11-30，
+      // 焦点自此恒布尔通道）。
       const effectiveFocal = (focusEscalated ? f.inFocus : f.focalMatch) && !demotedR
-      const effectiveBand: 0 | 1 | 2 = tiered
-        ? (focusEscalated ? (f.inFocus ? (focalBand as 0 | 1 | 2) : 0) : (focalBand as 0 | 1 | 2))
-        : (effectiveFocal ? 1 : 0)
-      if (tiered && effectiveBand === 1) mediumBandChars += f.input.tags.sizeChars
-      focalBandBySeq.set(f.seq, effectiveBand)
       // P6-③ 裁定 2：召回对全部硬保护位失效（无条件进剪序；可再生=再召回一次）。
       const hardFlags = f.isRecall ? {} : {
         // 焦点尾窗降级时，open 轮只保焦点组；焦点外旧组可离场（尾窗之外=旧工作集）。
         // A1：降级带按位置排除 open 区，demotedR 与 inOpenTurn 仅在现场轮 turn 数据
         // 异常时共存——判死组不当本轮协议现场保（与 focusGate 同一放宽口径的兜底）。
         failureNoFollowR: f.inOpenTurn && (!focusEscalated || f.inFocus) && !demotedR,
-        // tiered：sticky 归因一枚化（只保 exemplar）；flat：逐枚硬保现行为。
-        stickyMember: tiered ? f.stickyMember && stickyExemplarSeqs.has(f.seq) : f.stickyMember,
+        // sticky 逐枚硬保（T-3 归因一枚化随臂退役 2026-11-30，spike53 档案可考）。
+        stickyMember: f.stickyMember,
         // 附件保护：空文本（纯附件 R）或文本+附件混合——文本桩会把 image/file 一起丢。
         attachment: f.input.resultText.length === 0 || f.input.hasAttachment === true,
-        // flat：现行为；tiered：焦点 hard 只认 document facet（v1.2 裸码降出），
-        // 且经 focalDocStrong 连可再生枚一并保住。
-        focalNonRegenerable: !tiered && focusGate && f.focalMatch && f.regenerable !== true,
-        focalDocStrong,
-        errSignatureHard: tiered && errSigHardSeqs.has(f.seq),
+        // 焦点轮非再生枚 hard（T-3 后焦点 hard 仅此一位；err exemplar 随臂删）。
+        focalNonRegenerable: focusGate && f.focalMatch && f.regenerable !== true,
       }
       const scoreInput: ScoreInput = {
         rootSeq: f.seq, turn: f.turn, currentTurn: latestTurn, tags: f.input.tags,
         hard: hardFlags,
         regenerable: f.regenerable,
-        // v1.4 superseded 焦点豁免：命中焦点的枚不按"被新版覆盖"插队先剪
-        // （spike54 冲突面 90 枚/211KB；spike55 定案：非焦点释放阀保留）。
-        superseded: tiered && effectiveFocal ? undefined : superseded.get(f.seq) === true ? true : undefined,
+        // superseded 焦点豁免（T-3 v1.4）随臂退役 2026-11-30：命中焦点的枚照旧按
+        // "被新版覆盖"插队先剪（非焦点释放阀 = spike54/55 定案保留面）。
+        superseded: superseded.get(f.seq) === true ? true : undefined,
         focal: effectiveFocal,
-        focalBand: tiered ? effectiveBand : undefined,
       }
       entries.push({ rootSeq: f.seq, score: computeScore(scoreInput) })
       // §D shadow counterfactual (read-only, env-gated): demote the *content-value*
@@ -980,9 +873,6 @@ export class FactorEngine {
     return {
       plan, candidates, tagsBySeq, latestTurn,
       focalSize: focal.size, stickyActive: sticky.length, shortfallChars: plan.shortfallChars,
-      focalTiered: this.cfg.focalTiered, focalDocHardChars, focalDocFuse: fuseActive,
-      errSigHardCount: errSigHardSeqs.size,
-      focalMediumSize: focalMedium.size, mediumBandChars, focalBandBySeq,
       interruptedForcedSeqs: forcedFirst,
       focusEscalated, focusSeqs: focusTail.focusSeqs,
       focusGroupCount: focusTail.groupCount, latestTurnShare: focusTail.latestTurnShare,
