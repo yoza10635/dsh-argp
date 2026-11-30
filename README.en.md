@@ -72,13 +72,14 @@ Same 46-turn workload, 2026-11-14/15, local Qwen3.8-Flash-Next, declared window 
 
 | | Per-turn LLM summary (v1.11.2) | Host native | This plugin, 2.0 series¹ | This plugin, default shape¹ (since 2.2.0) |
 |---|---|---|---|---|
-| Reference price (DeepSeek off-peak) | ¥11.58 | ¥4.36 | **¥3.69** | ¥4.18 |
+| Reference price (DeepSeek off-peak) | ¥11.58 | ¥4.36 | **¥3.69 ⚠** | ¥4.18 |
 | Wall clock | 114.7 min | 61.8 min | **43.3 min** | 40.8 min |
 | Prefix cache hit rate | 83.3% | 95.6% | **97.8%** | 96.5% |
 | Long-term memory (recall turns allowed) | 7/10 | 2/10 | **8/10** | 2.2.1 re-run: see appendix |
 | Forgetting reversible | ✓ | ✗ | ✓ | ✓ |
 
 ¹ n=1 per column; the 2.0-series column is wall-trigger, the last column early-trigger — different trigger strategies are different calibers, the two books never substitute for each other. Full token breakdown, utilization, the hidden artifact suite (T0) and the third 2.2.1 book live in the appendix "Measured comparison and caliber" plus the re-measure rows of the tuning appendix; this table is their digest.
+⚠ **Special note on ¥3.69: wall-trigger trigger-point pricing, not an efficiency advantage — do not cite it as "the 2.0 series is cheaper than the default shape".** That column's compaction fires only via the provider's over-window rejection (400) fallback, at 98.4% of the wall: letting context grow to near-full buys the table-best 97.8% hit rate and lowest miss (1.363M) — a hit token costs 1/50 of a miss token. The price is **zero headroom**: if the host's max_tokens clamp line sits below the pressure line the session starves, and the trigger bets on endpoint rejection behavior — no 400, dead turn. Since 2.2.0 the egress gate triggers before the request (line ≈ window − output budget − 2%), sealing the starvation band without relying on rejections — **the ≈¥0.49 gap over 3.69 is the premium on that headroom**. To reproduce the 3.69 caliber on the same workload: `ARGP_FACTOR_EGRESS=0`.
 
 ## Quality benchmark (bench · 128K · 192 runs)
 
@@ -169,7 +170,7 @@ Same prompts, same materials, fully serial single-arm, same endpoint/model/windo
 | Long-term memory (recall-allowed turn) | 7/10 | 2/10 | 8/10 (supplementary recall turns) |
 | Hidden artifact suite (T0) | 19/20 | 18/20 | 20/20 |
 
-† All three columns measured 2026-11-14/15 (host line unchanged since, comparable); the 2.0-series column is the **wall-trigger** caliber — transactions fire on the provider's 400 overflow rejection as the fallback, compressing only at 98.4% of the window. The 2.2.0 default shape moves the trigger earlier via the egress gate; the full re-measure of the same workload comes to ¥4.18 / 40.8 min / 96.5% / 73.0% (2026-11-26, 46/46, 0 dead turns; one client-side stream stall at T37 re-sent and passed, counted as INFRA) — different trigger strategies, different calibers: the two books are booked separately, never mixed into one column; full ledger in the rows below. Long-term memory 8/10 and T0 20/20 are 2.0.0-era measurements; re-runs landed with 2.2.1 (T0 19/20 — the same single red as history; first supplement-recall baseline; see below).
+† All three columns measured 2026-11-14/15 (host line unchanged since, comparable); the 2.0-series column is the **wall-trigger** caliber — transactions fire on the provider's 400 overflow rejection as the fallback, compressing only at 98.4% of the window. The 2.2.0 default shape moves the trigger earlier via the egress gate; the full re-measure of the same workload comes to ¥4.18 / 40.8 min / 96.5% / 73.0% (2026-11-26, 46/46, 0 dead turns; one client-side stream stall at T37 re-sent and passed, counted as INFRA) — different trigger strategies, different calibers: the two books are booked separately, never mixed into one column; full ledger in the rows below. **The ¥3.69 column carries a ⚠ special note in the headline table: trigger-point pricing, not an efficiency advantage — do not cite it as "the 2.0 series is cheaper than the default shape".** Long-term memory 8/10 and T0 20/20 are 2.0.0-era measurements; re-runs landed with 2.2.1 (T0 19/20 — the same single red as history; first supplement-recall baseline; see below).
 
 ## Appendix: tuning and measurement caliber
 
