@@ -12,7 +12,7 @@
 
 **Long sessions fill the context window, and LLM summary-style compaction is expensive, slow, and shreds the prefix cache — and what it forgets is gone for good.** This plugin for [DeepSeek Harness](https://github.com/deepseek-ai/dsh) (dsh) compacts in a different direction: only stale, superseded, out-of-focus tool results are pruned deterministically by entity label (**0 LLM; same input, same output, recomputable**), their originals always stay in the append-only log and come back verbatim by label or keyword; conversation prose gets its LLM summary only inside compaction transactions, never between turns.
 
-**Vs competitor W (same 46-turn corpus, paired run on the same face and parameters; this-plugin side = the unreleased 2.3.1 build): cost −25.2% · wall clock −12.5% · hit +2.3pp · long-term recall 7.5 vs 2**
+**Vs competitor W (same 46-turn corpus, paired run on the same face and parameters; this-plugin side = 2.3.1): cost −25.2% · wall clock −12.5% · hit +2.3pp · long-term recall 7.5 vs 2**
 
 **Vs the host's native compaction: similar price (¥4.18 vs ¥4.36), but forgetting is reversible — long-term recall 8/10 (2.0 series) vs 2/10, everything deterministic and recomputable, and tool-heavy sessions run 0 LLM end to end**. All calibers are bulleted under the [measured-comparison](#measured-comparison) table
 
@@ -47,7 +47,7 @@ Full replay on 2026-11-23: the host's native compaction **never fired once** —
 - The three recall tools `recall_history` / `search_history` / `list_labels` are automatically available to the model (shared character budget: 5% per call / 10% cumulative of the window; exhaustion is stated explicitly).
 
 ```text
-ARGP 2.3.0 · engine: factor · preset: standard
+ARGP 2.3.1 · engine: factor · preset: standard
 world: dispatch=takeover@live egress=on(old-line)@live tiered=flat@boot clip=off@boot qscore=off@boot pressure=off@boot shadow=off@boot peratomDebug=off@live
 budget: trigger 209.7k / retain 41.9k · now 88.4k (source=anchored)
 prunes: 7 · last 3 ranges / 41 items / 12.8k→3.1k · pruned index 156
@@ -64,7 +64,7 @@ post-compaction: 1 refill(s) · 0 repeat miss(es) [this process]
 
 Same 46-turn workload (same prompts and materials, fully serial single-arm, same endpoint/model, declared window 262,144), n=1 per column; calibers are bulleted under the table:
 
-| Dimension | Host native | This plugin, 2.0 series | This plugin, default shape (since 2.2.0) | Competitor W | This plugin 2.3.1 (unreleased build) |
+| Dimension | Host native | This plugin, 2.0 series | This plugin, default shape (since 2.2.0) | Competitor W | This plugin 2.3.1 |
 |---|---|---|---|---|---|
 | Mechanism & trigger | est. pre-clamp + periodic LLM summary | deterministic label-group pruning + double-gated condensation, **wall-trigger** (98.4% of window) | same, **early-trigger** (egress gate ≈ window − output budget − 2%) | chunked LLM summary, vendor threshold 163,608 | same as default, line ≈191K verified |
 | Compaction transactions | periodic LLM summaries included | 0-LLM first | 9 tx = 6 summaries + 3 deterministic | 10 tx, all LLM | 16 tx = 6 cache-shaped summaries + 10 deterministic |
@@ -81,7 +81,7 @@ Notes:
 - **Two trigger books.** The 2.0-series column is wall-trigger: transactions fire on the provider's 400 overflow rejection, at 98.4% of the window; the default-shape and 2.3.1 columns are early-trigger via the egress gate (line ≈ window − output budget − 2%). Different trigger strategies are different calibers: the books stand side by side and never substitute for each other; `ARGP_FACTOR_EGRESS=0` returns to the wall-trigger shape.
 - **⚠ ¥3.69** is trigger-point pricing, **not an efficiency advantage — do not cite it as "cheaper than the default shape"**: hugging the wall buys the table-best 97.8% hit / lowest miss (1.363M) — a hit token costs 1/50 of a miss token — at the price of zero headroom: if the host's max_tokens clamp line sits below the pressure line the session starves, and the trigger depends on endpoint rejections. The ≈¥0.49 gap over the default shape is the premium on that headroom.
 - **Competitor W column.** 2026-11-30 verbatim replay of the same 46 turns (incl. 4 host injection turns), headless-runner face, window locked to 262,144, vendor geometry (threshold 163,608 / retain 31,457 vs this plugin's 209,715 / 41,943); the constraint-retention audit was disabled via the vendor's production escape hatch; all 10 chunked-summary transactions landed — the summary calls themselves missed 934K tokens (chunked summaries re-prefill the prefix), W's main cost item.
-- **2.3.1 column.** Unreleased build (`[Unreleased]` line), same face and parameters as W (model params matched field-by-field); egress line ≈191K active (peak prompt 192,210); 16 transactions, 0 failures, 0 dead turns; in-place slimming on by default (working-set exemption + wall-case clip; 3 atoms slimmed on arrival, 4 at the wall).
+- **2.3.1 column.** Same face and parameters as W (model params matched field-by-field); egress line ≈191K active (peak prompt 192,210); 16 transactions, 0 failures, 0 dead turns; in-place slimming on by default (working-set exemption + wall-case clip; 3 atoms slimmed on arrival, 4 at the wall).
 - **Long-term recall.** 10 questions, recall turns allowed. 8/10 is the 2.0.0 measurement; the 2.2.1 re-run shows a structural out-of-band result on the "verbatim material back" axis (while the honesty axis answers truthfully) — both books are in the appendix, read together. W 2/10 = 2 verbatim quotes + 8 misses (≥2 with material on file); 2.3.1 7.5/10 = same set: 7 verbatim + 2 judged correct + 1 half.
 - **Pricing & n.** Prices convert provider-reported usage at DeepSeek off-peak ¥1 / ¥0.02 / ¥4 per million tokens (local endpoint, not a bill); all columns include summary calls; n=1 per column; the default-shape column is the 2.2.0 build (2.2.1 at the same caliber: ¥4.41 / 44.6 min / 96.14% — n=1 spread, ledger in the appendix). The gap vs native is config-sensitive: at smaller output budgets the trigger line returns near 0.8×window and the gap narrows.
 - **The 1.x line is not a comparison target.** Per-turn LLM summarization (v1.11.2: ¥11.58 / 114.7 min / 83.3% hit) is a deprecated shape and was demoted from the headline comparison; its full token breakdown stays in the appendix "first-batch full ledger".
