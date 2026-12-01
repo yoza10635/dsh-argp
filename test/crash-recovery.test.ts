@@ -40,7 +40,9 @@ function pushTransaction(session: Session, id: string): { startSeq: number; prun
   appendUser(session, 'shadowed answer text ' + id)
   const shadowedSeqs = [u1, a1]
   const startSeq = session.snapshotEvents().length
-  session.append('compaction/start', { compactionId: CompactionId(id), turn: 1 })
+  // 出身形 = 真日志形态（prune-tx 用 argp-graph-* 前缀）：preset-guard v2 冷扫描按
+  // compactionId 前缀分自家/外来，非前缀 id 会被判成外来压缩事务。
+  session.append('compaction/start', { compactionId: CompactionId('argp-graph-' + id), turn: 1 })
   const pruneSeq = session.snapshotEvents().length
   session.append('compaction/prune', {
     shadowedRange: { start: asSeq(u1), end: asSeq(a1) },
@@ -55,7 +57,7 @@ function pushTransaction(session: Session, id: string): { startSeq: number; prun
     sourceEventSeqs: asSeqs([startSeq, pruneSeq, ...shadowedSeqs]),
   })
   const endSeq = session.snapshotEvents().length
-  session.append('compaction/end', { compactionId: CompactionId(id), turn: 1 })
+  session.append('compaction/end', { compactionId: CompactionId('argp-graph-' + id), turn: 1 })
   return { startSeq, pruneSeq, endSeq, shadowedSeqs }
 }
 
@@ -77,7 +79,7 @@ test('rebuildLedgerFromLog: unclosed start produces audit warning (A7)', async (
     engine.setSession(session)
     // 只注入 compaction/start，没有 prune/end → 未闭合（崩溃注入场景）
     const startSeq = session.snapshotEvents().length
-    session.append('compaction/start', { compactionId: CompactionId('c1'), turn: 1 })
+    session.append('compaction/start', { compactionId: CompactionId('argp-graph-c1'), turn: 1 })
     assert.equal(engine.records.length, 0)
     engine.rebuildLedgerFromLog()
     assert.equal(engine.auditWarnings.length, 1, 'must push exactly one warning')
@@ -102,7 +104,7 @@ test('rebuildLedgerFromLog: complete transaction rebuilds records + prunedNodeIn
     engine.rebuildLedgerFromLog()
     assert.equal(engine.records.length, 1, '完整事务 → 重建 1 条 record')
     const rec = engine.records[0]!
-    assert.equal(rec.compactionId, 'c2')
+    assert.equal(rec.compactionId, 'argp-graph-c2')
     assert.equal(rec.startEventSeq, startSeq)
     assert.equal(rec.summaryEventSeq, pruneSeq)
     assert.equal(rec.endEventSeq, endSeq)
@@ -149,7 +151,7 @@ test('rebuildLedgerFromLog: multiple transactions each produce one record', asyn
     engine.rebuildLedgerFromLog()
     assert.equal(engine.records.length, 3, '3 个完整事务 → 3 条 record')
     const ids = engine.records.map(r => r.compactionId)
-    assert.deepEqual(ids, ['tx-a', 'tx-b', 'tx-c'])
+    assert.deepEqual(ids, ['argp-graph-tx-a', 'argp-graph-tx-b', 'argp-graph-tx-c'])
   } finally {
     await ctx.fiber.dispose()
   }
@@ -167,13 +169,13 @@ test('resume flow: new engine binding an old session auto-rebuilds ledger via bi
     appendUser(session, 'shadowed resume answer ' + 'y'.repeat(40))
     const shadowedSeqs = [u1, a1]
     const startSeq = session.snapshotEvents().length
-    session.append('compaction/start', { compactionId: CompactionId('tx-resume'), turn: 1 })
+    session.append('compaction/start', { compactionId: CompactionId('argp-graph-tx-resume'), turn: 1 })
     session.append('compaction/prune', { shadowedRange: { start: asSeq(u1), end: asSeq(a1) }, shadowedSeqs: asSeqs(shadowedSeqs), shadowedTokenCount: 10 })
     session.append('user/message', createUserMessage({
       content: [{ type: 'text', text: '[elided seq=' + u1 + '..' + a1 + ']' }],
       source: { kind: 'argp' },
     }), { surfaceOp: { op: 'replace', startSeq: asSeq(u1), endSeq: asSeq(a1) }, sourceEventSeqs: asSeqs([startSeq, ...shadowedSeqs]) })
-    session.append('compaction/end', { compactionId: CompactionId('tx-resume'), turn: 1 })
+    session.append('compaction/end', { compactionId: CompactionId('argp-graph-tx-resume'), turn: 1 })
     // writer 已通过 setSession 绑定该 session（此时 setSession 时日志为空，无重建）
     // 现在模拟崩溃：新 engine 实例绑定同一 session（resume 流程）→ 必须自动重建
   } finally {
@@ -184,7 +186,7 @@ test('resume flow: new engine binding an old session auto-rebuilds ledger via bi
     resumed.setSession(session)
     assert.equal(resumed.records.length, 1, 'resume: ledger auto-rebuilt from log')
     const rec = resumed.records[0]!
-    assert.equal(rec.compactionId, 'tx-resume')
+    assert.equal(rec.compactionId, 'argp-graph-tx-resume')
     assert.equal(rec.startEventSeq, 2)
     assert.ok(rec.shadowedSeqs.includes(asSeq(0)) && rec.shadowedSeqs.includes(asSeq(1)))
     // type/turn 反查（问题 8）：被剪节点类型为 U（两个都是 user/message，非 plugin 源）
@@ -212,7 +214,7 @@ test('resume flow: unclosed start on an old session produces warning once (Q3)',
     session = Session.create(SessionId('crash-resume-unclosed'))
     writer.setSession(session)
     appendUser(session, 'shadowed text ' + 'z'.repeat(40))
-    session.append('compaction/start', { compactionId: CompactionId('tx-orphan'), turn: 1 })
+    session.append('compaction/start', { compactionId: CompactionId('argp-graph-tx-orphan'), turn: 1 })
   } finally {
     await ctx.fiber.dispose()
   }

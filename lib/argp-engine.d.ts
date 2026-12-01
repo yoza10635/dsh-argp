@@ -55,6 +55,16 @@ export interface ArgpConfig {
      * 设为 `[]` 关闭该行为（所有 preset 下都生效）。
      */
     skipPresets?: string[];
+    /**
+     * preset 冲突自检（缺省开，`ARGP_PRESET_GUARD=off|0` 同关），双级（面向自定义/
+     * 第三方插件/宿主新增 preset）：① preset id 不在包内 override 覆盖集 ⇒ 只每会话
+     * 一次 advisory（stock 压缩行核对指引，**不让位**——无原生压缩组件的自定义 preset
+     * 上 ARGP 是唯一引擎，让位即误伤）；② 会话日志观察到非 ARGP 压缩事务（compactionId
+     * 不带 `argp-` 前缀，双引擎并写实证）⇒ 破坏性通道整会话让位 + 手动处理指引告警；
+     * 召回三件套与 /argp 只读面始终保留。false = 恢复旧行为（外来事务仅日志可见、
+     * 双引擎可能并写，仅供特殊部署强留 ARGP）。详见 preset-guard.ts。
+     */
+    presetGuard?: boolean;
     /** 2.0 判别式仅剩 'factor'：旧的 'graph' 值宽容读但在构造期告警并按 factor 运行。 */
     engine?: 'factor';
     /**
@@ -123,6 +133,18 @@ export declare class ArgpEngine extends CompactionEngine {
     private readonly skipPresets;
     /** 已就"跳过"记过日志的会话（每会话只记一次，避免 pre-step 每步刷屏）。 */
     private readonly skipLogged;
+    /** preset 冲突自检开关（构造期定：config.presetGuard=false 或 ARGP_PRESET_GUARD=off|0 关）。 */
+    private readonly presetGuardEnabled;
+    /** 包内 cordis.patch.yml override 覆盖的 preset id 集；null = 不可读/为空 ⇒ 自检不可用（fail-open）。 */
+    private readonly coveredPresets;
+    /** 外来压缩事务闩（双引擎并写实证，preset-guard v2 级②）：闩上即整会话破坏性通道让位。 */
+    private readonly foreignCompactionSeen;
+    /** 已就"外来压缩事务"带指引告警过的会话（每会话一次；闩本身幂等）。 */
+    private readonly foreignWarned;
+    /** 已做过冷启动外来事务日志扫描的会话（每会话一次，O(log) 不重扫）。 */
+    private readonly foreignScanDone;
+    /** 已就"未覆盖 preset advisory"记过日志的会话（每会话一次）。 */
+    private readonly presetAdvisoryLogged;
     /** 已就"toolResultPruner 缺失"记过日志的会话（每会话一次，防压缩事务刷屏）。 */
     private readonly nativePrunerMissingLogged;
     /**
@@ -319,6 +341,41 @@ export declare class ArgpEngine extends CompactionEngine {
      * 无 preset 信息（undefined/null）时不跳过。命中时记一次日志（每会话一次）。
      */
     private skipIfPreset;
+    /**
+     * 读包内 cordis.patch.yml 并解析 override 覆盖的 preset id 集（构造期一次）。
+     * 路径 = import.meta.url 相对上级（src 与 lib 两种落位下同指包根，
+     * package.json files 携带该文件）。读失败/无 override 行 ⇒ null（自检不可用），
+     * 各记一次 warn——fail-open：自检缺席绝不演变成全量让位。
+     */
+    private loadCoveredPresetIds;
+    /**
+     * 未覆盖 preset 的 advisory（preset-guard v2 级①，**不让位**）：会话实际 preset id
+     * 不在 override 覆盖集 ⇒ 净化不保证在位，但 stock 行在位与否无实证——自定义/第三方
+     * preset 完全可以不带原生压缩组件，那种会话 ARGP 是唯一引擎，让位即误伤。故只每
+     * 会话一次提示核对 + 卡面审计。无 preset 信息（undefined/null）与 skipPresets 命中
+     * （静默路径已承诺原生态）均不参与。
+     */
+    private advisoryIfUncoveredPreset;
+    /**
+     * 冷启动外来事务扫描（preset-guard v2 级②观察点，每会话一次）：resume 场景历史
+     * 事件不在活流——扫 `compaction/start` 出身（compactionId 不带 `argp-` 前缀），
+     * 命中即闩上并告警。日志读取面不可用 ⇒ 扫描缺席 ≠ 无冲突，不闩（活事件流兜底，
+     * fail-open）。
+     */
+    private scanForeignCompaction;
+    /**
+     * 外来压缩事务实证登记（preset-guard v2 级②）：闩上 foreignCompactionSeen ⇒
+     * yieldedByPreset 整会话成立。首次命中（guard 开）带手动处理指引 warn + 卡面审计；
+     * guard 关 ⇒ 维持旧仅可见性 warn（每笔事务都记，并写自负）。
+     */
+    private noteForeignCompaction;
+    /**
+     * preset 让位总谓词（静默 skip ∪ 外来事务实证闩）：所有破坏性路径的统一闸。
+     * advisory（级①）顺路在此触发——三个破坏性入口都过这一处，一次即够；它不改变
+     * 返回值。外来实证闩不依赖 override 覆盖集（coveredPresets=null 的 fail-open 只
+     * 影响 advisory 面）。
+     */
+    private yieldedByPreset;
     /**
      * §9.36 浓缩通道闸二（ctx 闸；用户裁定 2026-11-13：检查点可在发送之后=usage 账单锚）：
      * pre-step 位（上一请求 usage 已落锚、下一请求未发）测得总上下文 ≥ 触发线

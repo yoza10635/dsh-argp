@@ -12,7 +12,7 @@
  * （LifecycleHost / BudgetHost / RecallHost / PruneTxHost / FactorEngineHost …）回指，
  * 编译期断言、运行时同一实例。
  */
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, readFileSync } from 'node:fs'
 import type { Context, Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { CompactionEngine } from '@deepseek-ai/dsh-compaction'
@@ -61,6 +61,10 @@ import type { GraphPruneRecord, PruneTxHost } from './prune-tx.js'
 export type { GraphPruneRecord } from './prune-tx.js'
 // /argp 只读状态命令：经嵌套 ctx.inject(['commands']) 注册，宿主无命令服务时静默不注册。
 import { registerArgpCommand, type ArgpStatusHost } from './argp-command.js'
+import {
+  parseCoveredPresetIds, isUncoveredPreset, isForeignCompactionId,
+  foreignCompactionWarning, uncoveredPresetAdvisory,
+} from './preset-guard.js'
 // 会话生命周期 + 构造期装配：normalizeConfig/registerSettings/bindSession/rebuildLedgerFromLog。
 // 设置页常量（ARG_SETTINGS_KEY/ArgpUserSettingsSchema）在 session-lifecycle，下行 export 转发维持公共 API。
 import { normalizeConfig, registerSettings, bindSession, rebuildLedgerFromLog, type LifecycleHost } from './session-lifecycle.js'
@@ -102,6 +106,16 @@ export interface ArgpConfig {
    * 设为 `[]` 关闭该行为（所有 preset 下都生效）。
    */
   skipPresets?: string[]
+  /**
+   * preset 冲突自检（缺省开，`ARGP_PRESET_GUARD=off|0` 同关），双级（面向自定义/
+   * 第三方插件/宿主新增 preset）：① preset id 不在包内 override 覆盖集 ⇒ 只每会话
+   * 一次 advisory（stock 压缩行核对指引，**不让位**——无原生压缩组件的自定义 preset
+   * 上 ARGP 是唯一引擎，让位即误伤）；② 会话日志观察到非 ARGP 压缩事务（compactionId
+   * 不带 `argp-` 前缀，双引擎并写实证）⇒ 破坏性通道整会话让位 + 手动处理指引告警；
+   * 召回三件套与 /argp 只读面始终保留。false = 恢复旧行为（外来事务仅日志可见、
+   * 双引擎可能并写，仅供特殊部署强留 ARGP）。详见 preset-guard.ts。
+   */
+  presetGuard?: boolean
   /** 2.0 判别式仅剩 'factor'：旧的 'graph' 值宽容读但在构造期告警并按 factor 运行。 */
   engine?: 'factor'
   /**
@@ -221,6 +235,18 @@ export class ArgpEngine extends CompactionEngine {
   private readonly skipPresets: string[]
   /** 已就"跳过"记过日志的会话（每会话只记一次，避免 pre-step 每步刷屏）。 */
   private readonly skipLogged = new WeakSet<Session>()
+  /** preset 冲突自检开关（构造期定：config.presetGuard=false 或 ARGP_PRESET_GUARD=off|0 关）。 */
+  private readonly presetGuardEnabled: boolean
+  /** 包内 cordis.patch.yml override 覆盖的 preset id 集；null = 不可读/为空 ⇒ 自检不可用（fail-open）。 */
+  private readonly coveredPresets: ReadonlySet<string> | null
+  /** 外来压缩事务闩（双引擎并写实证，preset-guard v2 级②）：闩上即整会话破坏性通道让位。 */
+  private readonly foreignCompactionSeen = new WeakSet<Session>()
+  /** 已就"外来压缩事务"带指引告警过的会话（每会话一次；闩本身幂等）。 */
+  private readonly foreignWarned = new WeakSet<Session>()
+  /** 已做过冷启动外来事务日志扫描的会话（每会话一次，O(log) 不重扫）。 */
+  private readonly foreignScanDone = new WeakSet<Session>()
+  /** 已就"未覆盖 preset advisory"记过日志的会话（每会话一次）。 */
+  private readonly presetAdvisoryLogged = new WeakSet<Session>()
   /** 已就"toolResultPruner 缺失"记过日志的会话（每会话一次，防压缩事务刷屏）。 */
   private readonly nativePrunerMissingLogged = new WeakSet<Session>()
   /**
@@ -330,6 +356,11 @@ export class ArgpEngine extends CompactionEngine {
     this.rawConfig = config
     // 在这些 preset 下不生效（构造期定；默认 ['minimal']）。
     this.skipPresets = [...(config.skipPresets ?? DEFAULT_SKIP_PRESETS)]
+    // preset 冲突自检（构造期定）：读包内 override 覆盖集；读不到/为空 ⇒ 自检
+    // 不可用（coveredPresets=null，fail-open + 一次 warn）——绝不把全部署静默缴械。
+    this.presetGuardEnabled = config.presetGuard !== false
+      && process.env['ARGP_PRESET_GUARD'] !== 'off' && process.env['ARGP_PRESET_GUARD'] !== '0'
+    this.coveredPresets = this.presetGuardEnabled ? this.loadCoveredPresetIds() : null
     normalizeConfig(ctx, this as unknown as LifecycleHost, config)
     registerSettings(ctx, this as unknown as LifecycleHost, config)
     // 旋钮已退役（2.0.0 零旋钮）：焦点/词表口径用 constants.ts 固化缺省。
@@ -388,15 +419,13 @@ export class ArgpEngine extends CompactionEngine {
           this.declaredContextWindows.set(session, declared)
         }
       }
-      // 外来压缩事务可见性（真环境联调实证）：本插件的 compactionId 一律带
-      // `argp-` 前缀；不带前缀的 compaction/start = 其他压缩实现（如原生摘要器）在
-      // 本 ctx.compaction 位之外运作——lossy 摘要会先于本引擎事务发生，必须在日志可见。
+      // 外来压缩事务实证（真环境联调实证 + preset-guard v2 级②）：本插件的
+      // compactionId 一律带 `argp-` 前缀；不带前缀的 compaction/start = 宿主原生或
+      // 第三方压缩引擎在本会话上并写。guard 开 ⇒ 立即闩上整会话让位（指引 + 卡面
+      // 审计）；guard 关 ⇒ 维持旧的仅可见性 warn（并写自负）。
       if (event.type === 'compaction/start') {
-        const cid = (event.data as { compactionId?: string } | undefined)?.compactionId
-        if (typeof cid === 'string' && !cid.startsWith('argp-')) {
-          this.log.warn(`[argp-engine] foreign compaction detected (id=${cid}, turn=${turnOf(event) ?? '?'})`
-            + ' — a non-ARGP compaction engine is active; lossy summarization may pre-empt ARGP pruning')
-        }
+        const cid = (event.data as { compactionId?: unknown } | undefined)?.compactionId
+        if (isForeignCompactionId(cid)) this.noteForeignCompaction(session, String(cid), turnOf(event))
       }
       // 缓存审计（2.2.3）：`compaction/end` 无 error = 事务成功收尾，记下事务 id 与
       // 收尾时刻；此后第一条带 usage 的应答即「压缩后首请求」，是唯一能直接读出
@@ -520,10 +549,11 @@ export class ArgpEngine extends CompactionEngine {
     })
     ctx.on('agent/pre-step', async ({ agent, messages, step, signal }, next): Promise<PreStepDecision> => {
       this.bindSession(agent.session) // A7（问题 3）：生产 resume 点，账目缺失时自动重建
-      // skipPresets 必须在**所有**破坏性路径之前判：出口闸/浓缩闸二/压力逃生口都在本
-      // 钩子内直调事务，若只在 compactIfNeeded/compactNow 里判，minimal preset 会被
-      // 浓缩链改写（"ARGP 不生效"承诺破裂）。命中即整钩子退场（含后续 next()）。
-      if (this.skipIfPreset(agent.session)) return next()
+      // preset 让位（skipPresets 静默 ∪ 冲突自检）必须在**所有**破坏性路径之前判：
+      // 出口闸/浓缩闸二/压力逃生口/落地瘦身都在本钩子内直调事务，若只在
+      // compactIfNeeded/compactNow 里判，minimal preset 会被浓缩链改写（"ARGP 不
+      // 生效"承诺破裂）；冲突会话同理不许双引擎并写。命中即整钩子退场（含 next()）。
+      if (this.yieldedByPreset(agent.session)) return next()
       // 落地精简（arrived 态；模式门控在此，off 连调用都不发）：新落盘
       // 大 R 即落即桩。钩位在破坏性路径侧（preset 跳过即不改写）、压力通道之前——
       // 落地与压力无关（不看 usage，看的是「刚落了什么」）。异常在此兜底：瘦身是
@@ -605,6 +635,9 @@ export class ArgpEngine extends CompactionEngine {
     // 2026-11-13 R2 实锤：headless 每轮新起 dsh 进程 resume，历史 request/context 不在
     // 活事件流里——只靠 session/event 写 WeakMap 会让 §9.37 出口闸读到 0 直接放行。
     this.restoreDeclaredWindow(session)
+    // preset-guard v2 级②的冷观察点：resume 会话日志里的外来压缩事务不在活事件流，
+    // 同模式一次性扫描（每会话一次，WeakSet 闩）。
+    this.scanForeignCompaction(session)
   }
 
   setSession(session: Session): void {
@@ -850,6 +883,105 @@ export class ArgpEngine extends CompactionEngine {
       this.log.info('[argp-engine] session runs under preset "' + preset + '" (in skipPresets); ARGP compaction disabled for this session (stock behavior)')
     }
     return true
+  }
+
+  /**
+   * 读包内 cordis.patch.yml 并解析 override 覆盖的 preset id 集（构造期一次）。
+   * 路径 = import.meta.url 相对上级（src 与 lib 两种落位下同指包根，
+   * package.json files 携带该文件）。读失败/无 override 行 ⇒ null（自检不可用），
+   * 各记一次 warn——fail-open：自检缺席绝不演变成全量让位。
+   */
+  private loadCoveredPresetIds(): ReadonlySet<string> | null {
+    try {
+      const text = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
+      const ids = parseCoveredPresetIds(text)
+      if (ids.size === 0) {
+        this.log.warn('[argp-preset-guard] 包内 cordis.patch.yml 无 preset override 行，冲突自检不可用'
+          + '（fail-open：不判冲突，stock 并写面未排除；请核查本包打包面）')
+        return null
+      }
+      return ids
+    } catch (err) {
+      this.log.warn('[argp-preset-guard] cordis.patch.yml 读取失败，冲突自检不可用（fail-open）：'
+        + (err instanceof Error ? err.message : String(err)))
+      return null
+    }
+  }
+
+  /**
+   * 未覆盖 preset 的 advisory（preset-guard v2 级①，**不让位**）：会话实际 preset id
+   * 不在 override 覆盖集 ⇒ 净化不保证在位，但 stock 行在位与否无实证——自定义/第三方
+   * preset 完全可以不带原生压缩组件，那种会话 ARGP 是唯一引擎，让位即误伤。故只每
+   * 会话一次提示核对 + 卡面审计。无 preset 信息（undefined/null）与 skipPresets 命中
+   * （静默路径已承诺原生态）均不参与。
+   */
+  private advisoryIfUncoveredPreset(session: Session): void {
+    if (!this.presetGuardEnabled || this.coveredPresets === null) return
+    const preset = this.activePresetOf(session)
+    if (preset === undefined || preset === null) return
+    if (this.skipPresets.includes(preset)) return
+    if (!isUncoveredPreset(preset, this.coveredPresets)) return
+    if (this.presetAdvisoryLogged.has(session)) return
+    this.presetAdvisoryLogged.add(session)
+    const msg = uncoveredPresetAdvisory(preset)
+    this.log.warn(msg)
+    // 卡面露出走审计通道（有界数组，best-effort）；日志为权威记录。
+    try {
+      this.stateOf(session).auditWarnings.push(msg)
+    } catch { /* 桶未及建立：卡面缺席可接受，不让告警反噬判定路径 */ }
+  }
+
+  /**
+   * 冷启动外来事务扫描（preset-guard v2 级②观察点，每会话一次）：resume 场景历史
+   * 事件不在活流——扫 `compaction/start` 出身（compactionId 不带 `argp-` 前缀），
+   * 命中即闩上并告警。日志读取面不可用 ⇒ 扫描缺席 ≠ 无冲突，不闩（活事件流兜底，
+   * fail-open）。
+   */
+  private scanForeignCompaction(session: Session): void {
+    if (!this.presetGuardEnabled || this.foreignScanDone.has(session)) return
+    this.foreignScanDone.add(session)
+    try {
+      for (const event of sessionEvents(session)) {
+        if (event.type !== 'compaction/start') continue
+        const cid = (event.data as { compactionId?: unknown } | undefined)?.compactionId
+        if (isForeignCompactionId(cid)) {
+          this.noteForeignCompaction(session, String(cid), turnOf(event))
+          return
+        }
+      }
+    } catch { /* 读取面不可用：保持现状，活事件流兜底 */ }
+  }
+
+  /**
+   * 外来压缩事务实证登记（preset-guard v2 级②）：闩上 foreignCompactionSeen ⇒
+   * yieldedByPreset 整会话成立。首次命中（guard 开）带手动处理指引 warn + 卡面审计；
+   * guard 关 ⇒ 维持旧仅可见性 warn（每笔事务都记，并写自负）。
+   */
+  private noteForeignCompaction(session: Session, compactionId: string, turn?: number | null): void {
+    if (!this.presetGuardEnabled) {
+      this.log.warn(`[argp-engine] foreign compaction detected (id=${compactionId}, turn=${turn ?? '?'})`
+        + ' — a non-ARGP compaction engine is active; lossy summarization may pre-empt ARGP pruning')
+      return
+    }
+    this.foreignCompactionSeen.add(session)
+    if (this.foreignWarned.has(session)) return
+    this.foreignWarned.add(session)
+    const msg = foreignCompactionWarning(compactionId, this.activePresetOf(session) ?? null)
+    this.log.warn(msg)
+    try {
+      this.stateOf(session).auditWarnings.push(msg)
+    } catch { /* 桶未及建立：卡面缺席可接受，不让告警反噬判定路径 */ }
+  }
+
+  /**
+   * preset 让位总谓词（静默 skip ∪ 外来事务实证闩）：所有破坏性路径的统一闸。
+   * advisory（级①）顺路在此触发——三个破坏性入口都过这一处，一次即够；它不改变
+   * 返回值。外来实证闩不依赖 override 覆盖集（coveredPresets=null 的 fail-open 只
+   * 影响 advisory 面）。
+   */
+  private yieldedByPreset(session: Session): boolean {
+    this.advisoryIfUncoveredPreset(session)
+    return this.skipIfPreset(session) || this.foreignCompactionSeen.has(session)
   }
 
   /**
@@ -1115,7 +1247,10 @@ export class ArgpEngine extends CompactionEngine {
   ): Promise<CompactionResult | null> {
     const session = agent.session
     if (signal.aborted) return null // 进入即已取消：不动 surface，调用方各自的 aborted 分支接管
-    if (this.skipIfPreset(session)) return null
+    // 让位谓词在此调用点兜住全部经本函数的事务发射：pre-step 三通道之外，
+    // 400 overflow 恢复（'context-overflow'）也经此——skip/外来闩会话返回 null 后，
+    // 调用方按 replaceGeneration 未变走 next()，不重试（overflow 传递覆盖，无独立旁路）。
+    if (this.yieldedByPreset(session)) return null
     this.bindSession(session) // A7（问题 3）：compactIfNeeded 也走统一绑定（含账目懒重建）
     const { windowTokens, retainTokens, declaredKnown } = await this.resolveScaledBudgets(agent)
     // D2（beta.1 评审）：上面这个 await 的窗口内，其他会话的 pre-step 可能已把焦点桶
@@ -1351,7 +1486,9 @@ export class ArgpEngine extends CompactionEngine {
     signal: AbortSignal,
     sourceCommandId?: CommandId,
   ): Promise<CompactionResult | null> {
-    if (this.skipIfPreset(agent.session)) return null
+    // 手动语义让位：skip/外来闩会话下 /compact 空转返回 null（外来事务告警已给手动
+    // 处理指引；宁让人工确认配置，不冒双引擎并写）。
+    if (this.yieldedByPreset(agent.session)) return null
     // factor 手动压缩（P6-④：手动 compact 是两信号之一）：全量剪（能剪多少剪多少——
     // 目标 = 全部可剪面，硬保护自然兜底）→ 散文浓缩 → 词表 note 事务收尾。与
     // compactIfNeeded factor 分发同一动作序；sourceCommandId 经 host 透传三事件

@@ -6,7 +6,10 @@
  *   L4 事务后锚点不被日志里的旧 usage 复活（焦点切回不得重剪）；
  *   L5 measureTokens 计入锚点事件本身（assistant 消息属于下一请求）；
  *   L6 skipPresets 在 pre-step 三通道之前生效（minimal 下不得改写 surface）；
- *   L7 冷恢复声明窗→会话桶播种（16,384 默认种子不得伪装已解析值）。
+ *   L7 冷恢复声明窗→会话桶播种（16,384 默认种子不得伪装已解析值）；
+ *   L12 preset 冲突自检 v2（preset-guard）：带外来压缩事务（compactionId 无
+ *       `argp-` 前缀）的会话 pre-step 破坏性通道全体让位；uncovered id 只 advisory
+ *       不让位（自定义 preset 可无原生压缩组件），covered-clean 与 guard-off 对照组照常。
  *
  * 变异台账（摘修复必须变红，已逐条 cp 快照验证）：
  *   LL1 删 turn/start 归零分支 ⇒ L1 红；
@@ -16,7 +19,9 @@
  *   LL5 budget 的增量比较改回 `>` ⇒ L5 红；
  *   LL6 删 pre-step 的 skipIfPreset 早退 ⇒ L6 红；
  *   LL7 摘 seedBucketFromDeclared 两处调用 ⇒ L7 红（散文扫描 cap 退回 16K 种子，
- *       补召轮素材页永不进检索带——2026-11-26 定点回放实锤）。
+ *       补召轮素材页永不进检索带——2026-11-26 定点回放实锤）；
+ *   LL12 摘 yieldedByPreset 的 foreignCompactionSeen 闩 ⇒ L12 红（foreign 组恢复发射）；
+ *       摘 bindSession 的 scanForeignCompaction 调用 ⇒ L12 红（冷启动闩失效）。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -327,4 +332,66 @@ test('L11 已剪节点明细有界、计数不失真（A5）', () => {
   assert.equal(st.prunedNodeIndex.has(0), false, '最旧明细被淘汰')
   notePrunedNode(st, 9, info(9), 4)
   assert.equal(st.prunedNodeTotal, 10, '同一 seq 重复写不重复计数')
+})
+
+test('L12 preset 冲突自检 v2：外来压缩事务会话整会话让位；uncovered id 只 advisory 不让位', async () => {
+  // 双级判定（preset-guard.ts）：让位 = 会话日志含 compactionId 不带 `argp-` 前缀的
+  // compaction/start（原生/第三方引擎并写实证；bind 冷扫描观察，活事件流同效）；
+  // id 不在 override 覆盖集 = advisory 提示（自定义 preset 可完全不带原生压缩组件，
+  // 按 id 让位即误伤）。桩形镜像 L6：activePresetOf 打桩定住判定面，逃生口打开确保
+  // "不动作"不是因为缺省通道关闭。
+  const run = async (opts: {
+    preset: string
+    foreignTx?: boolean
+    argpTx?: boolean
+    presetGuard?: false
+  }): Promise<{ calls: number; warnings: string[] }> => {
+    const config: Record<string, unknown> = {}
+    if (opts.presetGuard === false) config.presetGuard = false
+    const { ctx, internals } = await boot(config)
+    const session = makeSession('lock-pguard-' + opts.preset
+      + (opts.foreignTx === true ? '-foreign' : '') + (opts.argpTx === true ? '-argp' : '')
+      + (opts.presetGuard === false ? '-off' : ''))
+    if (opts.foreignTx === true || opts.argpTx === true) {
+      // 事件形 = 宿主 compaction-basic 实录形态：start→end 间无 compaction/prune
+      // （原生摘要对本插件账本隐形）；出身只差 compactionId 前缀。铺在 bind 之前，
+      // 走冷扫描观察路径（生产同效路径 = 活 session/event）。
+      const cid = opts.foreignTx === true ? '550e8400-e29b-41d4-a716-446655440000' : 'argp-graph-lock-tx-1'
+      session.append('compaction/start', { compactionId: cid, turn: 1 } as never)
+      session.append('compaction/end', { compactionId: cid, turn: 1 } as never)
+    }
+    internals.bindSession(session)
+    appendUser(session, '任务')
+    appendGroup(session, 1, 'c1', 'C:/Proj/a.ts', 'OLD '.repeat(200))
+    appendGroup(session, 2, 'c2', 'C:/Proj/b.ts', 'focus')
+    internals.activePresetOf = () => opts.preset
+    ;(internals as unknown as { pressureTriggerEnabled: boolean }).pressureTriggerEnabled = true
+    let calls = 0
+    const real = internals.factor.compactIfNeeded.bind(internals.factor)
+    internals.factor.compactIfNeeded = (sess: Session, target: number) => { calls += 1; return real(sess, target) }
+    const agent = { session, steer: () => undefined, options: {} }
+    await agentEvents(ctx, agent as unknown as Agent).waterfall(
+      'agent/pre-step',
+      { agent, messages: [], turn: 9, step: 1, signal: new AbortController().signal } as never,
+      (() => Promise.resolve(undefined)) as never,
+    )
+    return { calls, warnings: internals.stateOf(session).auditWarnings }
+  }
+  // 实证腿：外来事务 ⇒ 让位——即便 preset 是 covered 的（出身是事实，id 不是）。
+  const foreign = await run({ preset: 'standard', foreignTx: true })
+  assert.equal(foreign.calls, 0, '外来事务闩上：pre-step 一发事务都不许开（LL12）')
+  assert.ok(foreign.warnings.some(w => w.includes('550e8400')), '让位告警须带外来 compactionId 证据（卡面可核查）')
+  // guard off ⇒ 旧行为：外来事务仅日志可见，照常发射（并写自负）。
+  assert.equal((await run({ preset: 'standard', foreignTx: true, presetGuard: false })).calls, 1,
+    'guard off：外来事务也照常发射（仅供特殊部署强留 ARGP）')
+  // advisory 腿：uncovered id + 本包自家事务 ⇒ 照常发射（自定义 preset 不误伤），
+  // 但核对指引进卡面。covered 判定走真实包内 cordis.patch.yml 解析（G1 打包锁保证
+  // standard 在集内；quantum 为虚构自定义 id）。
+  const custom = await run({ preset: 'quantum', argpTx: true })
+  assert.equal(custom.calls, 1, 'uncovered id 无外来事务：必须照常发射（LL12：让位误伤即红）')
+  assert.ok(custom.warnings.some(w => w.includes('quantum')), 'advisory：未覆盖 id 的核对指引须进卡面')
+  // 基线：covered id 自家事务 ⇒ 照常、无 preset-guard 告警。
+  const clean = await run({ preset: 'standard', argpTx: true })
+  assert.equal(clean.calls, 1, 'covered id（override 实覆盖）：照常发射')
+  assert.ok(!clean.warnings.some(w => w.includes('preset-guard')), 'covered id：无 advisory 噪声')
 })
