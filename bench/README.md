@@ -6,7 +6,9 @@
 
 台架零 `src/` 改动，只依赖宿主公开面与本插件导出面。本 README 是公开侧口径摘要与结果快照；
 可执行口径锁 = `bench/lib/*.ts` 头注（装配参数逐字值）+ `test/bench-smoke.test.ts`（五条冒烟
-锁面随 `npm test` 进门禁）。产物（`bench/out/`）不入库。
+锁面随 `npm test` 进门禁）。产物（`bench/out/`）不入库。本文沿用基准测试术语：臂 = 主 README
+的「方案/组」，墙钟 = 总耗时，声明窗 = 窗口上限，针 = 探针目标答案，超窗拒收 = 主 README 的
+「400 拒收」口径；「撞墙」一词已在展示面退役。
 
 ## 一句话结果（128K 档，2026-11-29/30；MAXTOK 16384 × 任务设计 v3 口径）
 
@@ -111,7 +113,7 @@ B 的便宜是「看得少」的便宜（截断把 prompt 砍小），不是效�
 | B 朴素截断 | 位置优先（面头起逐出至 ≤ retain） | 无 | bench 侧 `NaiveTruncationEngine`：复用 `pruneIntervals` 合法发射 + 中性墓碑，整轮收口保 tool/call+result 配对 |
 | C 不可逆摘要 | 宿主原生摘要替换 | 无 | 宿主 `BasicCompactionEngine`（显式 thresholdRatio/retain/headroom/maxTokens） |
 | C+ 摘要+grep | 同 C | 纯 grep | C + bench 侧 `log_grep`：原始日志字面子串扫描、命中窗口 ±160 chars 逐字保留、总量 4,000 chars 硬上限（实现必要性，非设计防护）——无词表、无标签、无预算纪律 |
-| D2.3.0 可逆遮蔽 | 确定性六键剪枝 | 插件三工具 | `ArgpEngine` 全量（factor 剪枝 + prose 浓缩 + recall_history/list_labels/search_history），compactionThreshold = 1.0（撞墙线） |
+| D2.3.0 可逆遮蔽 | 确定性六键剪枝 | 插件三工具 | `ArgpEngine` 全量（factor 剪枝 + prose 浓缩 + recall_history/list_labels/search_history），compactionThreshold = 1.0（超窗拒收线） |
 
 臂间唯一差异 = 驱逐策略与检索通道；公共底座逐项同值：`sdk-minimal` agent 核心行进程内复刻
 （system-prompt 三字段同款）、token-meter 四臂全挂、同 agent options（maxTokens 16384）、
@@ -130,7 +132,7 @@ import 行）保留代号与包名作溯源与功能面，不属「表述」；�
 
 ### 双线压力剖面（asymmetry = 被测设计，不做补偿）
 
-- **D 线 = 1.0 × 声明窗**（撞墙触发）：确定性剪枝零 LLM 输出，贴着声明窗触发——上下文利用率
+- **D 线 = 1.0 × 声明窗**（超窗拒接触发）：确定性剪枝零 LLM 输出，贴着声明窗触发——上下文利用率
   最大化是被测主张的可测量落点；
 - **B/C 线 = W − summaryOutputReserve(W)**（reserve = max(1024, min(20480, 0.2·W − 512))）：
   LLM 摘要请求必须装得下声明窗，触发点必然 < 1。
@@ -288,7 +290,7 @@ npm run bench:report -- --from bench/out/<stamp>/runs.jsonl
 - **结论范围 = 128K 档 × maxTokens 16384 × 本模型 × 本套件**（16 题 evidence-chain 合成域，逐字针
   exact-match）。跨窗趋势假设（H-SCALE：摘要信息损失随窗非线性增长）已注册**未测**——
   64K/16K/256K 档不排期，跨档/生产窗外推语句禁发；质量侧后续扩展轴 = 追加竞品臂。
-- **双线 asymmetry 是被测设计**：D 撞墙线 vs B/C 摘要预留线，不做补偿；触发线度量基差
+- **双线 asymmetry 是被测设计**：D 超窗拒收线 vs B/C 摘要预留线，不做补偿；触发线度量基差
   （D = anchored 实报锚、B/C/C+ = TokenMeter 含 envelope）只影响触发时机语义。
 - **过窗暴露面**：D 闸线有 ~1.6% 过冲尾（闸判定锚在「上次实报 + 密度增量」，长增量段低估），
   128K 全量 D 过窗请求 11 / B 22 / C 0 / C+ 0——本端点以 262,144 物理上限吸收；按声明窗服务
