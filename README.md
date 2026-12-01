@@ -47,7 +47,7 @@ dsh plugin --profile <name> add dsh-argp
 - 召回三工具 `recall_history` / `search_history` / `list_labels` 对模型自动可用（共享单次 5%、累计 10% 窗的字符预算，耗尽会显式说明）。
 
 ```text
-ARGP 2.3.1 · engine: factor · preset: standard
+ARGP 2.3.2 · engine: factor · preset: standard
 world: dispatch=takeover@live egress=on(old-line)@live slim=arrived@boot pressure=off@boot shadow=off@boot peratomDebug=off@live
 budget: trigger 209.7k / retain 41.9k · now 88.4k (source=anchored)
 prunes: 7 · last 3 ranges / 41 items / 12.8k→3.1k · pruned index 156
