@@ -170,7 +170,9 @@ export class NaiveTruncationEngine extends CompactionEngine {
       [{ seqs, chars, atoms: [] }],
       1, false,
       [{ type: 'user', text: FACTOR_COMPACTED_MARKER }],
-      'graph-prune',
+      // B 臂（朴素截断）基线桩：整轮截断语义与组剪最近；本臂只回 CompactionResult、
+      // 不消费回执文案（`.summary` 零引用），kind 选哪个都不影响读数。
+      'factor-prune',
     )
     return result
   }

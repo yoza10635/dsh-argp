@@ -202,10 +202,19 @@ test('A2 describeWorld：缺省世界 = takeover / egress 开（旧公式线）/
   for (const name of ['pressure', 'shadow', 'peratomDebug']) {
     assert.equal(fact(name)?.value, 'off', name + ' 缺省关')
   }
+  assert.equal(fact('presetGuard')?.value, 'on', 'preset 冲突自检缺省开（裸读收口后进指纹）')
+  assert.equal(fact('presetGuard')?.timing, 'boot', 'presetGuard 是构造期快照')
   assert.equal(fact('clip'), undefined, 'clip 指纹行已随 C10 臂退役（2026-11-30），不再出现在世界指纹')
   assert.equal(fact('qscore'), undefined, 'qscore 指纹行已随 §D 量化臂退役（2026-11-30），不再出现在世界指纹')
   assert.equal(fact('tiered'), undefined, 'tiered 指纹行已随 T-3 焦点分级臂退役（2026-11-30，决策回放零分歧），不再出现在世界指纹')
   assert.deepEqual(w.overrides, [], '无 env ⇒ 无覆盖回显')
+})
+
+test('A2 describeWorld：ARGP_PRESET_GUARD 进 facts 与 overrides（此前裸读，两边都不在）', () => {
+  const w = describeWorld({ ARGP_PRESET_GUARD: 'off' }, 0)
+  const fact = (name: string): { value: string; timing: string } | undefined => w.facts.find(f => f.name === name)
+  assert.equal(fact('presetGuard')?.value, 'off', 'env 侧关 ⇒ 指纹显示关')
+  assert.deepEqual(w.overrides.map(o => o.key), ['ARGP_PRESET_GUARD'], '显式回显（此前过滤只认 FACTOR_/PERATOM_ 前缀，该键两边都不在）')
 })
 
 test('A2 describeWorld：显式 env 按派生档显示（非法值显示缺省，不原样照抄）', () => {

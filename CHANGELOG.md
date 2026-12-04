@@ -6,6 +6,21 @@
 
 > **2.0.0 说明**：1.x 图引擎已退役，老方案冻结在 npm `1.11.2`（tag `v1.11.2`）。2.x 只维护 factor 引擎；老 profile 的 graph 旋钮宽容读 + 告警忽略。
 
+## [Unreleased]
+
+### Fixed
+- **窄接口的类型谎言修复（`shadowedSeqsOf`）**：两个窄宿主接口（`factor/recall-labels.ts`、`session-lifecycle.ts`）把被遮蔽 seq 集声明成 `Set<number>`，而实现返回的是位图 `SeqSet`（只有 `size`/`has`/`add`）——把 `SeqBitset` 赋给 `Set<number>` 实际报 `TS2740`（缺 `clear`/`delete`/`forEach`/`entries` 等），只因 `as unknown as` 才编译通过。改为如实声明 `SeqSet`：全部消费点只用 `.has`、零 Set 专有方法依赖，无夹具受影响。这是一处**编译期可验证**的漂移（其余 `as unknown as` 窄接口强转仍无机器看守）。
+- **压缩回执类型收紧（`graph-prune` 退役）**：`pruneIntervals` 的 `summaryKind` 原带 `?? 'graph-prune'` 缺省，但生产四个调用点全部显式传 kind，该缺省不可达；1.x 图臂的 `'graph-prune'` 随 factor-only 引擎退役后仍是 `ReportKind` 成员与一个死 `case`。现已从类型联合、死 `case` 与缺省三处删净，`summaryKind` 转**必填**——不传即编译期报错，优于静默套错句式。历史日志里已落盘的回执是写死文本，无回读路径，不受影响。
+- **`PruneScore.focal` 死三值收窄**：声明 `0|1|2`（原 §2.5 v1.1 的 medium/strong 焦点带），但产生端恒产 `0|1`（输入已是 boolean，三值带仅已退役的 tiered 臂消费）。收窄为 `0|1`（保持数值型——唯一读点是减法排序）。
+
+### Changed
+- **浓缩回执点明找回路径（文案诚实化）**：散文浓缩事务的回执此前与组剪用同一句「原文仍在日志里，需要时可逐字找回」，但被浓缩的对话正文**没有标签**（贴标只作用于工具结果），走不了「按标签取回」那条路——只能让模型用 `search_history` 按内容关键词搜回原文（命中受扫描上限约束、可续翻）。其余事务类型的「逐字找回」承诺由标签召回兑现，两者不是同一条路径，写成同一句话会让用户以为一样好找。`factor-prose` 一支现已点明。
+- **doctor 新增账目口径探针**：`HOST_CHARS_PER_TOKEN = 4` 靠手工同步宿主 `dsh-token-meter` 的私有常量（声明文件只导出 `ROLE_OVERHEAD`），漂移的后果是宿主 running total / WebUI 的每笔剪枝账系统性偏移（账目一致性，非协议违约），但插件侧无从察觉。`scripts/doctor.mjs` 新增 `probeTokenMeterDensity`：读宿主 `estimate` 模块的 `CHARS_PER_TOKEN` 字面量并与本包比对，漂移只打 warn、**不新增退出码**（账目偏移不该阻断启动）；读不到宿主文件则静默跳过。实测对宿主源码检出读出 `= 4 ✓`。
+- **env 逃生口裸读收口（`describeWorld` 成为唯一真相源）**：三处绕过 resolver 裸读 `process.env` 的消费点改走 resolver——`ARGP_PRESET_GUARD`（`argp-engine` 构造期）、`ARGP_PERATOM_A2_DEBUG{,_FULL}`（`llm-adapter`）、`ARGP_FACTOR_SHADOW_LOG`（`factor/engine`）。新建叶子模块 `src/env-flags.ts` 承载三枚新 resolver（零 src 依赖是硬约束：放进 `factor/engine.ts` 会让 `env-world → engine` 成环）。**env 名、生效时机、判据逐字不变**（老启动脚本与对照臂保持有效）。连带修两处指纹失真：`ARGP_PRESET_GUARD` 此前既不在 `facts` 也不在 `overrides`（过滤只认 `ARGP_FACTOR_`/`ARGP_PERATOM_` 前缀），现已双面可见；`peratomDebug` 的 `isSet` 判据把 `'0'` 显示为关、而消费侧实际把 `'0'` 当目录名（开启），现按消费侧如实显示。锁 `config-roster` 两例（`presetGuard` facts 双断言 + `ARGP_PRESET_GUARD` overrides 回显）。tests 444→445。
+
+### Docs
+- **`ARCHITECTURE.md` 新增 §3.1b「两条重建路径的字段归属」**：原文 §3.1 讲的是「同一笔事务落三条影子记录、各有权威读者」，但没写「重启后哪些字段由哪条路径从日志投影回来」。新增小节写明 `ledgerForRecall → observe`（标签/倒排/sticky，幂等键 rootSeq 去重）与 `rebuildLedgerFromLog`（事务账目 records/prunedNodeIndex/auditWarnings，幂等键 `rebuiltCompactionIds`）的分工、各自的冷 resume 失败形态，并点明 §8-11「活体不入账」正是两套口径不同源造成的（已修，结构仍在）——新增字段时必须先判定归属，否则会重演「某进程恒报 0」。明确不合并两条路径（回归面覆盖整个召回面与报数面）。
+
 ## [2.3.2] - 2026-12-02（patch 直发：preset 冲突自检双级——未覆盖 preset 只提示不让位，实证外来压缩事务后破坏性通道让位；无新增配置面）
 
 ### Changed

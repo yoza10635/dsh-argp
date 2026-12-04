@@ -39,6 +39,8 @@ export type { PrunedNodeInfo } from './session-state.js'
 import { pushBounded } from './telemetry.js'
 // A2 世界指纹：env 派生档聚合（/argp 一行打印；不改名、不新增 env）。
 import { describeWorld, type WorldFingerprint } from './env-world.js'
+// env 逃生口叶子 resolver（裸读收口：消费点与 describeWorld 同源）。
+import { resolvePresetGuardEnabled } from './env-flags.js'
 // 每请求缓存审计：压缩是否打断前缀缓存的直接读数（纯观测，不参与决策）。
 import { buildRequestCacheSample, classifyCacheSample, isLowCacheHit } from './cache-audit.js'
 // 原子化模块：atomize 本地使用；classifyUserMessage/looksAskText 仅下行转发。
@@ -359,7 +361,7 @@ export class ArgpEngine extends CompactionEngine {
     // preset 冲突自检（构造期定）：读包内 override 覆盖集；读不到/为空 ⇒ 自检
     // 不可用（coveredPresets=null，fail-open + 一次 warn）——绝不把全部署静默缴械。
     this.presetGuardEnabled = config.presetGuard !== false
-      && process.env['ARGP_PRESET_GUARD'] !== 'off' && process.env['ARGP_PRESET_GUARD'] !== '0'
+      && resolvePresetGuardEnabled(process.env)
     this.coveredPresets = this.presetGuardEnabled ? this.loadCoveredPresetIds() : null
     normalizeConfig(ctx, this as unknown as LifecycleHost, config)
     registerSettings(ctx, this as unknown as LifecycleHost, config)

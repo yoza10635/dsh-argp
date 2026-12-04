@@ -135,6 +135,16 @@ export function resolveShadowEnabled(env: NodeJS.ProcessEnv = process.env): bool
   return env['ARGP_FACTOR_SHADOW'] === '1'
 }
 
+/**
+ * §D 影子反事实的落盘路径（与 {@link resolveShadowEnabled} 同源同纪律；env 名不变）。
+ * 未设/空串 ⇒ undefined（只走 `host.log`，不落文件）。此前消费点裸读 `process.env`，
+ * 使 `describeWorld` 不再是 env 的唯一真相源；现收口到 resolver。
+ */
+export function resolveShadowLogPath(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const p = env['ARGP_FACTOR_SHADOW_LOG']
+  return p !== undefined && p !== '' ? p : undefined
+}
+
 // resolveQScoreEnabled（§D 量化排序臂，env ARGP_FACTOR_QSCORE）已随臂退役
 // 2026-11-30：三域 A/B 裁决「缺省维持字典序」（commit 04ec526，焦点域硬回退），
 // 对照档案无在用批 ⇒ 整臂删净，判负台账见 retention-score.ts 退役注。
@@ -898,8 +908,8 @@ export class FactorEngine {
       latestTurn: number
     },
   ): void {
-    const path = process.env['ARGP_FACTOR_SHADOW_LOG']
-    if (path === undefined || path === '') return
+    const path = resolveShadowLogPath(process.env)
+    if (path === undefined) return
     try {
       const shadowPlan = planPrune(shadowEntries, {
         targetReleaseChars: o.targetReleaseChars,

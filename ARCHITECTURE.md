@@ -133,6 +133,31 @@ missing/live R/附件/连续性事实门不放宽）——barrier/附件组豁�
 82.5 万字符 ⇒ ≈ 30 万 tok）：只报前者会被读成"压缩收益 300 tok"。日志统一措辞：
 `surface 释放 ≈ X tok；历史体量 ≈ Y tok（Z 字符 / N 条原始事件，估算）`。
 
+### 3.1b 两条重建路径的字段归属（都是日志投影，但口径与幂等键不同）
+
+上表讲的是「同一笔事务落三条影子记录、各有权威读者」。另有一层常被混问的是
+**重建**：进程内状态丢失（重启 resume）后，哪些字段由哪条路径从 append-only 日志投影回来。
+两条路径**都是日志投影、都不落独立持久化**，但管的字段、触发时机、幂等键都不同：
+
+| 路径 | 重建什么 | 触发 | 幂等键 |
+| --- | --- | --- | --- |
+| `ledgerForRecall → observe`（`src/factor/engine.ts`） | `FactorLedger`：被剪原子的标签倒排、sticky 轨道、词表目录 | 召回工具首查时懒补（`st.ledgerReady` 为假才跑），每会话每进程至多一次 | **rootSeq 去重**（`addPruned` 重复返回 false） |
+| `rebuildLedgerFromLog`（`src/session-lifecycle.ts`） | 事务账目：`records` / `prunedNodeIndex` / `auditWarnings` / 未闭合 start 告警 | `bindSession` 时 | **`rebuiltCompactionIds`**（已重建过的 compactionId 跳过） |
+
+分工要点：
+
+- **标签面归前者，报数面归后者**。`recall_history` / `list_labels` / `search_history` 只读
+  `FactorLedger`；`/argp` 的剪枝台账（区间数、shadowedSeqs 项数、pruned index）只读事务账目。
+  两条都不读对方的产物。
+- **冷 resume 的失败形态不同**：前者不补 ⇒ `list_labels` 谎报 0 条、`recall_history` 永远
+  no match（已由 `2298d4a` 修：`search_history` 曾用 `ledgerOf` 绕过懒补）；后者不补 ⇒
+  `/argp` 的 `prunes` 报 0（已有「台账重建中」显式态，不伪造 0）。
+- **两者口径不同源的历史代价**：§8-11「活体事务不入 `prunedNodeIndex`」正是两套口径不同源
+  造成的——`notePrunedNode` 当时只在重建侧调用，活体事务路径不入账（已由 `c2b34fd` 修：
+  `pruneIntervals` 成功收尾逐 seq 补记，两路共用 seq 幂等入口）。**结构仍在**：新增字段时
+  必须先判定它属于哪一条，否则会重演「某进程恒报 0」这类失真。
+- **不合并**：两条路径合并的回归面覆盖整个召回面与报数面，收益（少一次日志扫描）远低于风险。
+
 ### 3.2 桩游程治理（2.2.2，session-43df801e 病灶）
 
 factor 组剪逐组落压缩检查点桩（`user/message` + `source.kind=compact-checkpoint`）；

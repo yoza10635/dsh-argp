@@ -57,10 +57,10 @@ export interface PruneScore {
     /** staleness 覆盖证明（0=被后续全量读覆盖）。 */
     superseded: 0 | 1;
     /**
-     * 焦点带（0=非焦点先剪，升序=先剪；§2.5 v1.1 三值：0 none < 1 medium(命令面)
-     * < 2 strong(文档面)）。flat 只发 0/1——三值仅 tiered 消费。
+     * 焦点位（0=非焦点先剪，1=焦点；升序=先剪）。布尔通道——原 §2.5 v1.1 的三值带
+     * （1 medium 命令面 / 2 strong 文档面）仅 tiered 消费，已随 T-3 臂退役 2026-11-30。
      */
-    focal: 0 | 1 | 2;
+    focal: 0 | 1;
     /** 新鲜度（turn 距离，旧者先）。 */
     freshness: number;
     /** 体积（大者先）。 */

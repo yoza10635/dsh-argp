@@ -11,10 +11,12 @@
  * 不进 UI。
  */
 import type { Session } from '@deepseek-ai/dsh-session';
-/** 压缩回执的事务类型（与 prune-tx 的 summaryKind 对齐；graph-prune 为历史兼容保留；
- *  in-place-slim = 大原子原位瘦身独立事务，不删节点只剪中段；原 kind 名
- *  'retention-slim' 随随剪案退役更名，用户文案逐字未动）。 */
-export type ReportKind = 'tombstone-merge' | 'factor-prune' | 'factor-prose' | 'injection-dedupe' | 'graph-prune' | 'in-place-slim';
+/** 压缩回执的事务类型（与 prune-tx 的 summaryKind 逐字对齐；in-place-slim = 大原子
+ *  原位瘦身独立事务，不删节点只剪中段；原 kind 名 'retention-slim' 随随剪案退役更名，
+ *  用户文案逐字未动）。1.x 图臂的 'graph-prune' 已随 factor-only 引擎退役——生产四个
+ *  `pruneIntervals` 调用点全显式传 kind，该缺省不可达，故一并删除（历史日志里已落盘的
+ *  回执是写死文本，无回读路径，不受影响）。 */
+export type ReportKind = 'tombstone-merge' | 'factor-prune' | 'factor-prose' | 'injection-dedupe' | 'in-place-slim';
 /** token 数的用户可读格式：>=1 万用「万」，>=1 千用「千」，否则原数。 */
 export declare function formatTokenCount(n: number): string;
 /**

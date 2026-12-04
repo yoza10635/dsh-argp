@@ -122,7 +122,7 @@ test('③ 已位置升序喂入（图臂常态形）：行为零变化（sort �
   const s1 = appendUser(session, 2, 'r1:' + 'A'.repeat(400))
   const s2 = appendUser(session, 3, 'r2:' + 'B'.repeat(400))
   const intervals = [s1, s2].map(seq => ({ seqs: [seq], chars: 400, atoms: [] }))
-  const result = pruneIntervals(makeHost(), session, intervals, intervals.length, false, intervals.map((_iv, i) => ({ type: 'user' as const, text: 'CP-' + i })), 'graph-prune')
+  const result = pruneIntervals(makeHost(), session, intervals, intervals.length, false, intervals.map((_iv, i) => ({ type: 'user' as const, text: 'CP-' + i })), 'factor-prune')
   assert.notEqual(result, null, '升序喂入修复前后都必成功')
   assert.equal(result!.shadowedRange.start, s1 as never)
   assert.equal(result!.shadowedRange.end, s2 as never)

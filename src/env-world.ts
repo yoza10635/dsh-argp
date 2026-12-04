@@ -15,6 +15,7 @@
  */
 import { resolveEgress, resolvePressureTriggerEnabled, resolveShadowEnabled, resolveSlimMode } from './factor/engine.ts'
 import { resolveDispatchMode } from './factor/dispatch.ts'
+import { resolvePeratomDebugDir, resolvePresetGuardEnabled } from './env-flags.ts'
 
 /** 生效时机：boot = 构造期快照（改 env 须重挂引擎）；live = 每个请求/调用现读。 */
 export type WorldTiming = 'boot' | 'live'
@@ -56,16 +57,15 @@ export function describeWorld(
     // qscore 指纹行已随 §D 量化臂退役 2026-11-30（三域 A/B 判负，缺省维持字典序）。
     { name: 'pressure', value: resolvePressureTriggerEnabled(env) ? 'on' : 'off', timing: 'boot' },
     { name: 'shadow', value: resolveShadowEnabled(env) ? 'on' : 'off', timing: 'boot' },
-    { name: 'peratomDebug', value: isSet(env['ARGP_PERATOM_A2_DEBUG']) ? 'on' : 'off', timing: 'live' },
+    // preset 冲突自检（boot 快照；env 侧关 ⇒ off）。原为裸读、不进指纹——收口后可见。
+    { name: 'presetGuard', value: resolvePresetGuardEnabled(env) ? 'on' : 'off', timing: 'boot' },
+    // peratom 调试（live）：非空即开启（既有判据，与其它开关的 =1 形态不同，不改）。
+    { name: 'peratomDebug', value: resolvePeratomDebugDir(env) !== undefined ? 'on' : 'off', timing: 'live' },
   ]
   const overrides = Object.keys(env)
-    .filter(key => (key.startsWith('ARGP_FACTOR_') || key.startsWith('ARGP_PERATOM_'))
+    .filter(key => (key.startsWith('ARGP_FACTOR_') || key.startsWith('ARGP_PERATOM_') || key === 'ARGP_PRESET_GUARD')
       && env[key] !== undefined && env[key] !== '')
     .sort()
     .map(key => ({ key, value: String(env[key]) }))
   return { facts, overrides }
-}
-
-function isSet(value: string | undefined): boolean {
-  return value !== undefined && value !== '' && value !== '0'
 }

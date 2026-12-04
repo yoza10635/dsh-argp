@@ -137,6 +137,17 @@ const LOG_READ_DECL_CANDIDATES = [
   'node_modules/@deepseek-ai/dsh-session/dist/index.d.ts',
 ]
 
+// 宿主 token-meter 的 estimate 模块落位（源码检出 / 已发布安装两种布局）。
+const TOKEN_METER_ESTIMATE_CANDIDATES = [
+  'packages/llm/token-meter/src/estimate.ts',
+  'node_modules/@deepseek-ai/dsh-token-meter/lib/types/estimate.js',
+  'node_modules/@deepseek-ai/dsh-token-meter/lib/estimate.js',
+  'node_modules/@deepseek-ai/dsh-token-meter/dist/estimate.js',
+]
+
+/** 本包 `src/constants.ts` 的 `HOST_CHARS_PER_TOKEN`（探针对照基准；改常量须同步改这里）。 */
+const PLUGIN_HOST_CHARS_PER_TOKEN = 4
+
 function probeLogReadApi(dshRoot) {
   for (const rel of LOG_READ_DECL_CANDIDATES) {
     const file = join(dshRoot, rel)
@@ -153,6 +164,34 @@ function probeLogReadApi(dshRoot) {
       legacyEvents: /get events\(|\bevents:\s*readonly SessionEvent\[\]/.test(text),
       deprecated: /new calls are prohibited/.test(text),
     }
+  }
+  return null
+}
+
+/**
+ * 宿主 token-meter 的固定字符密度（`CHARS_PER_TOKEN`）探针。
+ *
+ * 本包 `src/constants.ts` 的 `HOST_CHARS_PER_TOKEN = 4` 靠**手工同步**宿主私有常量
+ * （宿主 `estimate.js`/`estimate.ts` 里的 `const CHARS_PER_TOKEN`，声明文件只导出
+ * `ROLE_OVERHEAD`）。漂移的后果是宿主 running total / WebUI 的每笔剪枝账系统性偏移
+ * （账目一致性，非协议违约——invariant 只查非负整数），但插件侧无从察觉。
+ *
+ * 本探针把「手工同步责任」变成「升级宿主后跑一次即可发现」：读不到宿主文件 ⇒ 静默跳过；
+ * 读到的值与本包不一致 ⇒ 只打 warn，**不新增退出码**（账目偏移不该阻断启动）。
+ *
+ * @param dshRoot - dsh 宿主安装根。
+ * @returns `{ file, value }`（读到时）或 `null`（读不到 / 无该常量）。
+ */
+function probeTokenMeterDensity(dshRoot) {
+  for (const rel of TOKEN_METER_ESTIMATE_CANDIDATES) {
+    const file = join(dshRoot, rel)
+    if (!existsSync(file)) continue
+    let text
+    try { text = readFileSync(file, 'utf8') } catch { continue }
+    // 只认字面量声明（`const CHARS_PER_TOKEN = 4`），不认引用/计算式——宁可读不到。
+    const m = /\bconst\s+CHARS_PER_TOKEN\s*=\s*(\d+)\s*;?/.exec(text)
+    if (m === null) continue
+    return { file, value: Number(m[1]) }
   }
   return null
 }
@@ -286,6 +325,9 @@ function main() {
   // 2.6) A1 探针：同步读日志 API 是否仍在（ARGP 的唯一单点依赖）
   const logRead = probeLogReadApi(dshRoot)
 
+  // 2.7) 账目口径探针：宿主 token-meter 的 CHARS_PER_TOKEN 是否仍与本包一致
+  const density = probeTokenMeterDensity(dshRoot)
+
   // 3) 读取要检查的 dsh-argp manifest
   const manifestPath = args.manifest
     ? resolve(isAbsolute(args.manifest) ? args.manifest : process.cwd(), args.manifest)
@@ -337,6 +379,17 @@ function main() {
     ].join('  ')
     console.log(`  log read   : ${marks}${logRead.deprecated ? '  (declared @deprecated: new calls prohibited)' : ''}`)
     console.log(`               源: ${logRead.file}`)
+  }
+  if (density === null) {
+    console.log(`  density    : (未找到宿主 token-meter estimate，跳过账目口径探针)`)
+  } else if (density.value === PLUGIN_HOST_CHARS_PER_TOKEN) {
+    console.log(`  density    : 宿主 CHARS_PER_TOKEN = ${density.value} ✓（与本包 HOST_CHARS_PER_TOKEN 一致）`)
+  } else {
+    console.log(`  density    : 宿主 CHARS_PER_TOKEN = ${density.value} ✗（本包 HOST_CHARS_PER_TOKEN = ${PLUGIN_HOST_CHARS_PER_TOKEN}）`)
+    console.log(`               源: ${density.file}`)
+    console.log(`               ⚠️  口径漂移：shadowedTokenCount 按本包常量计价，宿主 running total / WebUI 的`)
+    console.log(`                   每笔剪枝账会系统性偏移（账目一致性，非协议违约）。升级宿主后请核对`)
+    console.log(`                   src/constants.ts 的 HOST_CHARS_PER_TOKEN 是否需同步。`)
   }
   console.log('')
 

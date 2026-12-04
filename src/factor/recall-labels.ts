@@ -19,6 +19,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { SessionRuntimeState } from '../session-state.ts'
+import type { SeqSet } from '../seq-bitset.ts'
 import { nodeStateOf, rawEventText } from '../log-access.ts'
 import { currentTurnOf, recallBudgetState } from '../recall.ts'
 import { pushBounded } from '../telemetry.ts'
@@ -32,7 +33,8 @@ export interface RecallLabelsHost {
   session: Session | null
   sessionCount: () => number
   stateOf: (session: Session) => SessionRuntimeState
-  shadowedSeqsOf: (session: Session) => Set<number>
+  /** 被遮蔽 seq 集（`recall.ts` 的 `SeqSet` 位图口径；本模块只读 `.has`）。 */
+  shadowedSeqsOf: (session: Session) => SeqSet
   budgetRecallText: (session: Session, text: string) => string
   /** 窗口字符密度（recallBudgetState 装配读数用；hub 侧 charsPerToken getter 同源）。 */
   charsPerToken: number

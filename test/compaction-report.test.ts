@@ -18,7 +18,7 @@ import assert from 'node:assert/strict'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { formatTokenCount, compactionSummaryText, estimateSurfaceRelease, type ReportKind } from '../src/compaction-report.ts'
 
-const KINDS: ReportKind[] = ['tombstone-merge', 'factor-prune', 'factor-prose', 'graph-prune']
+const KINDS: ReportKind[] = ['tombstone-merge', 'factor-prune', 'factor-prose']
 const JARGON = ['§', '墓碑', 'surface', '原子', '0-LLM', 'sourceEventSeqs', 'tok ', '聚合占位', '协议组剪']
 
 test('formatTokenCount：万/千/个 三档可读格式', () => {

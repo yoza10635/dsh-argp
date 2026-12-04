@@ -20,6 +20,7 @@ import type { Session } from '@deepseek-ai/dsh-session';
 import z from '@deepseek-ai/schemastery';
 import type { ArgpUserSettings } from './argp-types.js';
 import { type PrunedNodeInfo, type SessionRuntimeState } from './session-state.js';
+import type { SeqSet } from './seq-bitset.js';
 import { type TokenMeter } from './budget.js';
 import type { GraphPruneRecord } from './prune-tx.js';
 import type { ArgpConfig } from './argp-engine.js';
@@ -69,7 +70,8 @@ export interface LifecycleHost {
     records: GraphPruneRecord[];
     prunedNodeIndex: Map<number, PrunedNodeInfo>;
     bindRuntimeState: (session: Session) => void;
-    shadowedSeqsOf: (session: Session) => Set<number>;
+    /** 被遮蔽 seq 集（`recall.ts` 的 `SeqSet` 位图口径；本模块只暖游标，不消费返回值）。 */
+    shadowedSeqsOf: (session: Session) => SeqSet;
     rebuildLedgerFromLog: () => void;
     restoreUsageAnchor: (session: Session) => void;
     bindSession: (session: Session) => void;

@@ -189,7 +189,9 @@ export function pruneIntervals(
   candidateCount: number,
   forced: boolean,
   tombstones: readonly ({ type: 'user'; text: string })[],
-  summaryKind?: 'graph-prune' | 'tombstone-merge' | 'factor-prose' | 'factor-prune' | 'injection-dedupe',
+  /** 回执类型（必填：四个生产调用点各传各的 kind，缺省曾为 1.x 图臂的 'graph-prune'，
+   *  随 factor-only 引擎退役后不可达，故收成必填——不传即编译期报错，优于静默套错句式）。 */
+  summaryKind: Exclude<ReportKind, 'in-place-slim'>,
   /** §G2：LLM 摘要调用的真实账单/信封回填 compaction/summary（宿主字段词典；0-LLM 事务不传）。 */
   summaryMeta?: CompactionSummaryMeta,
 ): CompactionResult | null {
@@ -387,7 +389,7 @@ export function pruneIntervals(
     const charsBefore0 = useIntervals.reduce((sum, iv) => sum + iv.chars, 0)
     // 用户可见回执（2026-11-27）：只说他能懂的三件事——压缩了什么、省了多少、原文还在。
     // 内部术语（§编号/墓碑/surface/原子/历史体量）一律只进下面的 debug 行，不进 UI。
-    const reportKind: ReportKind = summaryKind ?? 'graph-prune'
+    const reportKind: ReportKind = summaryKind
     const reportStats = {
       count: reportKind === 'tombstone-merge'
         ? useIntervals.reduce((s, iv) => s + iv.seqs.length, 0)

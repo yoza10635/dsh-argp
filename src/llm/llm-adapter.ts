@@ -23,6 +23,7 @@ import { createHash } from 'node:crypto'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, Message, ToolSchema } from '@deepseek-ai/dsh-llm'
 import type { Context } from '@deepseek-ai/cordis'
+import { resolvePeratomDebugDir, resolvePeratomDebugFull } from '../env-flags.js'
 
 /** dsh-llm 后端规格：宿主 LlmRuntime 的 provider 路由 + model。 */
 export interface DshLlmSpec {
@@ -313,12 +314,12 @@ export function serializeWireMessages(messages: readonly Message[], logger?: Wir
   // （ARGP_PERATOM_A2_DEBUG 非空）只写**脱敏摘要**——消息数、每条 role+长度、整段
   // wire 的 sha256——不落正文；确需逐字节对齐的完整 wire 须显式开
   // ARGP_PERATOM_A2_DEBUG_FULL=1（数据责任见 SECURITY.md「已知限制」）。
-  const dbgDir = process.env['ARGP_PERATOM_A2_DEBUG']
-  if (dbgDir !== undefined && dbgDir !== '') {
+  const dbgDir = resolvePeratomDebugDir(process.env)
+  if (dbgDir !== undefined) {
     try {
       const stamp = new Date().toISOString().replace(/[:.]/g, '-')
       const file = `${dbgDir}/a-prefix-${stamp}.json`
-      const full = process.env['ARGP_PERATOM_A2_DEBUG_FULL'] === '1'
+      const full = resolvePeratomDebugFull(process.env)
       const payload = full
         ? { messageCount: messages.length, wire }
         : {

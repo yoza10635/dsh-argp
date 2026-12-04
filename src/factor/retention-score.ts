@@ -60,7 +60,7 @@ export function computeScore(i: ScoreInput): PruneScore {
   const regenerable: 0 | 1 = i.regenerable === true && readish && i.tags.files.length > 0 ? 0 : 1
   const superseded: 0 | 1 = i.superseded === true && readish ? 0 : 1
   // 布尔通道（undefined=保守按焦点=1；三值带通道随 T-3 臂退役 2026-11-30）。
-  const focal: 0 | 1 | 2 = i.focal === false ? 0 : 1
+  const focal: 0 | 1 = i.focal === false ? 0 : 1
   return {
     hard: isHard ? 1 : 0,
     regenerable,

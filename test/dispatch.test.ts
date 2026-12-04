@@ -14,7 +14,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { planForm, resolveDispatchMode, resolveDispatchShadowEnabled, resolveDispatchShadowLogPath,
+import { planForm, resolveDispatchMode, resolveDispatchShadowLogPath,
   DEFAULT_PROSE_MIN_TOKENS, DEFAULT_GAP_FLOOR_RATIO, DEFAULT_INSTRUCTION_TOKENS, DEFAULT_MIN_SUMMARY_OUT_TOKENS,
   SEND_FACE_MARGIN_RATIO,
   type DispatchSnapshot } from '../src/factor/dispatch.ts'
@@ -228,8 +228,6 @@ test('分派模式：缺省即接管（2.2.0 裁定）；0=旧世界逃生口；
   assert.equal(resolveDispatchMode({ ARGP_FACTOR_DISPATCH: '0' }), 'off', '显式退回旧双闸世界')
   assert.equal(resolveDispatchMode({ ARGP_FACTOR_DISPATCH: '1' }), 'shadow')
   assert.equal(resolveDispatchMode({ ARGP_FACTOR_DISPATCH: '2' }), 'takeover')
-  assert.equal(resolveDispatchShadowEnabled({ ARGP_FACTOR_DISPATCH: '0' }), false)
-  assert.equal(resolveDispatchShadowEnabled({}), true, '接管也记决策日志（取证面）')
   assert.equal(resolveDispatchShadowLogPath({}), undefined)
   assert.equal(resolveDispatchShadowLogPath({ ARGP_FACTOR_DISPATCH_LOG: '' }), undefined)
   assert.equal(resolveDispatchShadowLogPath({ ARGP_FACTOR_DISPATCH_LOG: 'x.jsonl' }), 'x.jsonl')

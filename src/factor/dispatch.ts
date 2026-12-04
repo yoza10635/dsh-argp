@@ -211,11 +211,6 @@ export function resolveDispatchMode(env: Record<string, string | undefined> = pr
   return 'takeover'
 }
 
-/** 影子分派日志开关（ARGP_FACTOR_DISPATCH=1/2 都记录）：shadow 模式只记录不改发射。 */
-export function resolveDispatchShadowEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  return resolveDispatchMode(env) !== 'off'
-}
-
 /**
  * 影子决策落盘路径（ARGP_FACTOR_DISPATCH_LOG）：DSH CLI 的 logger 不进 harness 的
  * stdout/stderr 采集面，实机三域对照必须走文件 sink（§D 影子同口径）。未设 ⇒

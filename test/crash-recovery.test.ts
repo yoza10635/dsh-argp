@@ -13,6 +13,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { CompactionId } from '@deepseek-ai/dsh-compaction'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { asSeq, asSeqs } from '../src/log-access.ts'
+import type { SeqSet } from '../src/seq-bitset.ts'
 import { ArgpEngine } from '../src/argp-engine.ts'
 
 async function makeEngine(): Promise<{ ctx: Context; engine: ArgpEngine }> {
@@ -115,7 +116,7 @@ test('rebuildLedgerFromLog: complete transaction rebuilds records + prunedNodeIn
       assert.ok(engine.prunedNodeIndex.has(seq), 'seq=' + seq + ' in prunedNodeIndex')
     }
     // shadowed 集合包含被剪节点（recall 能查到）
-    const shadowed = (engine as unknown as { shadowedSeqsOf(s: Session): Set<number> }).shadowedSeqsOf(session)
+    const shadowed = (engine as unknown as { shadowedSeqsOf(s: Session): SeqSet }).shadowedSeqsOf(session)
     for (const seq of shadowedSeqs) assert.ok(shadowed.has(asSeq(seq)), 'seq=' + seq + ' in shadowedSeqs')
   } finally {
     await ctx.fiber.dispose()

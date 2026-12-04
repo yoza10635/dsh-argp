@@ -15,10 +15,12 @@ import type { Session } from '@deepseek-ai/dsh-session'
 import { rawEventFaces } from './log-access.js'
 import { countCjkChars, estTokensFromStats } from './cjk.js'
 
-/** 压缩回执的事务类型（与 prune-tx 的 summaryKind 对齐；graph-prune 为历史兼容保留；
- *  in-place-slim = 大原子原位瘦身独立事务，不删节点只剪中段；原 kind 名
- *  'retention-slim' 随随剪案退役更名，用户文案逐字未动）。 */
-export type ReportKind = 'tombstone-merge' | 'factor-prune' | 'factor-prose' | 'injection-dedupe' | 'graph-prune' | 'in-place-slim'
+/** 压缩回执的事务类型（与 prune-tx 的 summaryKind 逐字对齐；in-place-slim = 大原子
+ *  原位瘦身独立事务，不删节点只剪中段；原 kind 名 'retention-slim' 随随剪案退役更名，
+ *  用户文案逐字未动）。1.x 图臂的 'graph-prune' 已随 factor-only 引擎退役——生产四个
+ *  `pruneIntervals` 调用点全显式传 kind，该缺省不可达，故一并删除（历史日志里已落盘的
+ *  回执是写死文本，无回读路径，不受影响）。 */
+export type ReportKind = 'tombstone-merge' | 'factor-prune' | 'factor-prose' | 'injection-dedupe' | 'in-place-slim'
 
 /** token 数的用户可读格式：>=1 万用「万」，>=1 千用「千」，否则原数。 */
 export function formatTokenCount(n: number): string {
@@ -85,11 +87,13 @@ export function compactionSummaryText(kind: ReportKind, stats: ReportStats): str
       // 看到的东西，否则「旧标记/墓碑」这类词本身又成了新黑话。
       return `已整理压缩记录：把 ${stats.count} 条重复的「已压缩」提示合并成 ${stats.intervals} 条（约再省 ${amount}）。原文仍在日志里，需要时可逐字找回。`
     case 'factor-prose':
-      return `已浓缩 ${stats.count} 段早期对话（约释放 ${amount}）。原文仍在日志里，需要时可逐字找回。`
+      // 找回路径与组剪不同，必须点明：被浓缩的对话正文**没有标签**（贴标只作用于工具结果），
+      // 所以走不了「按标签取回」那条路，只能让模型用 search_history 按内容关键词搜回原文
+      // （命中受扫描上限约束、可续翻）。其余 kind 的「逐字找回」承诺由标签召回兑现，
+      // 两者不是同一条路径——同一句话会让用户以为一样好找。
+      return `已浓缩 ${stats.count} 段早期对话（约释放 ${amount}）。原文仍在日志里，需要时让模型用 search_history 按内容关键词逐字找回。`
     case 'injection-dedupe':
       return `已清理 ${stats.count} 条重复的系统注入内容（约释放 ${amount}）。原文仍在日志里，需要时可逐字找回。`
-    case 'graph-prune':
-      return `已压缩 ${stats.count} 处历史（约释放 ${amount}）。原文仍在日志里，需要时可逐字找回。`
     case 'factor-prune':
       return `已压缩 ${stats.toolCalls ?? stats.count} 次工具调用及其返回内容（约释放 ${amount}）。原文仍在日志里，需要时可逐字找回。`
     case 'in-place-slim':

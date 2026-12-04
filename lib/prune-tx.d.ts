@@ -3,6 +3,7 @@ import type { CompactionResult } from '@deepseek-ai/dsh-compaction';
 import type { CommandId } from '@deepseek-ai/dsh-commands';
 import type { Atom, AtomType } from './argp-types.js';
 import { type SessionRuntimeState } from './session-state.js';
+import { type ReportKind } from './compaction-report.js';
 /**
  * tombstone 可合并判据。
  *
@@ -135,6 +136,9 @@ export declare function pruneIntervals(host: PruneTxHost, session: Session, inte
 }[], candidateCount: number, forced: boolean, tombstones: readonly ({
     type: 'user';
     text: string;
-})[], summaryKind?: 'graph-prune' | 'tombstone-merge' | 'factor-prose' | 'factor-prune' | 'injection-dedupe', 
+})[], 
+/** 回执类型（必填：四个生产调用点各传各的 kind，缺省曾为 1.x 图臂的 'graph-prune'，
+ *  随 factor-only 引擎退役后不可达，故收成必填——不传即编译期报错，优于静默套错句式）。 */
+summaryKind: Exclude<ReportKind, 'in-place-slim'>, 
 /** §G2：LLM 摘要调用的真实账单/信封回填 compaction/summary（宿主字段词典；0-LLM 事务不传）。 */
 summaryMeta?: CompactionSummaryMeta): CompactionResult | null;

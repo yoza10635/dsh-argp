@@ -77,6 +77,12 @@ export declare function resolveSlimMode(env?: NodeJS.ProcessEnv): SlimMode;
  */
 export declare function resolveShadowEnabled(env?: NodeJS.ProcessEnv): boolean;
 /**
+ * §D 影子反事实的落盘路径（与 {@link resolveShadowEnabled} 同源同纪律；env 名不变）。
+ * 未设/空串 ⇒ undefined（只走 `host.log`，不落文件）。此前消费点裸读 `process.env`，
+ * 使 `describeWorld` 不再是 env 的唯一真相源；现收口到 resolver。
+ */
+export declare function resolveShadowLogPath(env?: NodeJS.ProcessEnv): string | undefined;
+/**
  * §9.37 出口闸解析（每次 pre-step 调用，读实时设置——设置页改动免重挂生效）：
  *  - env ARGP_FACTOR_EGRESS=0 = 硬关（对照臂覆盖一切，压缩阈值设置也不开）；
  *  - 设置 compactionThreshold > 0 = 开，线 = 声明窗 × 比例（「压缩阈值」语义，
