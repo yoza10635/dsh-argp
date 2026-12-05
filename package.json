@@ -13,7 +13,6 @@
   "types": "./lib/index.d.ts",
   "files": [
     "lib",
-    "assets",
     "cordis.patch.yml",
     "locale",
     "SECURITY.md"
