@@ -1212,6 +1212,7 @@ export class ArgpEngine extends CompactionEngine {
     // 占用率线（2.3.4 占用率线裁定）= W_eff 本身——无输出预算预留、无提前量
     // （账与三档退役依据见 docblock 头部）。
     const line = lineRatio !== null ? Math.round(declaredWindow * lineRatio) : declaredWindow
+    if (line <= 0) return false // 比例线误配守卫（F7 回迁）：比例过小 round⇒0 时判据恒真 ⇒ 每步恒发，关闸交 400 网；占用率线 declaredWindow>0（:1204 前置保证）恒 >0，按构造不命中（锁 EG-19）
     if (measurement.contextTokens < line) return false
     this.log.info('[argp-factor-egress] 出口闸过线·先剪后发: projected=' + measurement.contextTokens
       + ' ≥ line=' + line + '（有效窗=' + declaredWindow + (lineRatio !== null ? '，压缩阈值=' + lineRatio : '，占用率线') + '）')

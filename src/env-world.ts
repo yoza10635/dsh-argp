@@ -48,7 +48,7 @@ export function describeWorld(
     {
       name: 'egress',
       value: egress.enabled
-        ? (egress.lineRatio === null ? 'on(old-line)' : 'on(' + egress.lineRatio + ')')
+        ? (egress.lineRatio === null ? 'on(occupancy)' : 'on(' + egress.lineRatio + ')')
         : 'off',
       timing: 'live',
     },

@@ -25,6 +25,9 @@
  *  （cand-shadow-fix T13/T18/T2x 4 笔 400 死流）。EG-13/13b 即该病灶的回归锁。
  *  对抗审查（2026-11-13）F1/F2/F5 的修复专锁 EG-9（2.3.4 随探测退役）/F2 闸二（EG-12）
  *  /EG-11；F6（三源取 max）随三源探测退役，由 EG-4 反向锁承接「预算不再入账」。
+ *  2026-12-07 合入前评审批（当日变异实跑，摘除必红已验）：M13 摘比例线 line≤0
+ *  守卫（F7 回迁支路）⇒ EG-19 红（round⇒0 每步恒发）；M14 摘 live session/event
+ *  的 out 真值写入点 ⇒ EG-20 红（本套桥接法只喂冷回填——摘点全绿的洞由该锁封上）。
  */
 import test, { afterEach, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
@@ -469,4 +472,31 @@ test('EG-18 占用率线边界：投影 999 放行、恰等 W_eff（1000）即�
   internals.bindSession(at)
   bridgeDeclaredWindow(ctx, at, 1000)
   assert.equal(await internals.egressGate(makeAgent(at), sig(), 0), true, '投影=W_eff 即过线——face+out 已到窗，下一步必撞墙')
+})
+
+// EG-19/20（2.3.4 合入前评审批）：EG-19 比例线误配守卫（F7 回迁只护比例线支路）；
+// EG-20 live 事件面 out 真值写入生产侧——EG 全套用「注入日志 + bindSession 冷回填」
+// 桥接法，只锁住消费面（变异抽测：摘除 live 写入点全绿，洞在此补针）。
+test('EG-19 比例线 round⇒0 ⇒ 关闸不误剪；同面占用率线照常过线（守卫只在比例支路）', async () => {
+  const { ctx, internals, factor } = await bootFactor()
+  const s = heavyAnchoredSession('eg-ratio-zero', 1000)
+  internals.bindSession(s)
+  bridgeDeclaredWindow(ctx, s, 1000)
+  const spy = spyCompact(factor)
+  assert.equal(await internals.egressGate(makeAgent(s), sig(), 0, 0.0001), false, 'round(1000×0.0001)=0 ⇒ 线≤0 ⇒ 关闸交 400 网（不得每步恒发）')
+  assert.deepEqual(spy.targets, [], '误配守卫下不得发射任何事务')
+  assert.equal(await internals.egressGate(makeAgent(s), sig(), 0), true, '同面占用率线（=1000，估算 1001）照常过线——守卫按构造不命中此支路')
+  assert.ok(spy.targets.length >= 1)
+})
+
+test('EG-20 live session/event 写入 out 真值：不经冷回填，face 900+out 150 ⇒ 1050 过占用率线', async () => {
+  const { ctx, internals, factor } = await bootFactor()
+  const s = heavyAnchoredSession('eg-live-out', 900)
+  bridgeDeclaredWindow(ctx, s, 1000)
+  anchorUsage(s, 4, 900, 150) // 尾锚带 out 真值；只经活流发射，不调 bindSession——锚点三态必须由 live handler 写入
+  const evs = s.snapshotEvents()
+  ;(ctx as unknown as { emit: (n: string, ...a: unknown[]) => void }).emit('session/event', s, evs[evs.length - 1])
+  const spy = spyCompact(factor)
+  assert.equal(await internals.egressGate(makeAgent(s), sig(), 0), true, 'live 写入 out=150 ⇒ 投影 900+150=1050 ≥ 1000（摘除 live 写入点则无锚/或 901 不过线 ⇒ 红）')
+  assert.ok(spy.targets.length >= 1)
 })
