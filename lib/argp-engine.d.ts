@@ -201,6 +201,13 @@ export declare class ArgpEngine extends CompactionEngine {
     set resolvedWindowTokens(v: number);
     /** /compact 手动压缩的发起命令 ID（presentation correlation，透传给事务事件）。 */
     private compactSourceCommandId;
+    /**
+     * 溢出回收出身分账（2.3.3）：两个溢出恢复动作点设置、调用方 finally 清；
+     * prune-tx 读它落 compaction/summary 的 recoveryKind 附加字段。
+     * 'endpoint-400' = agent/request-error 报文驱动；'clamp' = 钳制双闸门驱动
+     * （clamp-gate.ts）。语义契约见 PruneTxHost.compactRecoveryKind 文档。
+     */
+    private compactRecoveryKind;
     /** A7：账本重建后追加的审计警告（供测试断言/诊断；per-session）。 */
     get auditWarnings(): string[];
     /** A7：已重建过的 compactionId 集合（per-session 分桶后天然跨会话隔离，幂等 + 告警不重复）。 */

@@ -127,6 +127,14 @@ export interface PruneTxHost {
   /** 会话态（台账/目录/召回预算/usage 锚点）分桶访问。 */
   stateOf: (session: Session) => SessionRuntimeState
   compactSourceCommandId: CommandId | undefined
+  /**
+   * 溢出回收出身分账（2.3.3，瞬态；同 compactSourceCommandId 的 set→读→finally 清模式）。
+   * `'endpoint-400'` = 端点拒收报文驱动的 context-overflow 恢复；
+   * `'clamp'` = 钳制咬合双闸门（clamp-gate.ts，宿主以钳代拒的事实拒收）驱动的恢复。
+   * undefined ⇒ 非溢出恢复事务（手动/出口闸/压力），summary 不落 recoveryKind 字段，
+   * 事件字节与 2.3.2 及以前逐字节一致。
+   */
+  compactRecoveryKind?: 'endpoint-400' | 'clamp'
   charsPerToken: number
   telemetryCap: number
 }
@@ -415,6 +423,11 @@ export function pruneIntervals(
       ...(summaryMeta?.maxTokens !== undefined ? { maxTokens: summaryMeta.maxTokens } : {}),
       ...(summaryMeta?.rawOutput !== undefined ? { rawOutput: summaryMeta.rawOutput } : {}),
       ...(summaryMeta?.llmStreamCall === true ? { llmStreamCall: true } : {}),
+      // 溢出回收出身分账（2.3.3）：非账单字段（G2 记账不看它），纯审计口径——
+      // 同一批次里"端点拒收驱动的回收"与"钳制咬合驱动的回收"必须可事后区分
+      // （400 臂批次复算的前提）。走 summary 附加字段通道 = usage/maxTokens 同族
+      // 已被生产验证的宿主容忍面；start/end 生命周期形不加字段（宿主校验面最小化）。
+      ...(host.compactRecoveryKind === undefined ? {} : { recoveryKind: host.compactRecoveryKind }),
     } as never)
     // P1-5 校验与 resolvedTombstones（含相邻同文归并）已上移至事务开始**之前**
     // （2026-11-26 桩游程治理）：错配拒发不再留下已落盘的 start+summary 死括号。

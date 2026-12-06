@@ -105,6 +105,16 @@ export interface SessionRuntimeState {
    * 只有首请求的低命中是压缩的**必然代价**；之后的低命中说明还有别的抖前缀源。
    */
   compactionAwaitingReply: boolean
+  /**
+   * 钳制咬合闩（2.3.3 双闸门）：assistant/message 判定 bite 后闩上，
+   * 下一个 pre-step 消费（clamp 回收事务）。事件驱动非重试循环——消费即清，
+   * 不占用 overflowRetries 配额；占用率重新跌破 95% 前不会再闩。
+   */
+  clampLatch: boolean
+  /** 钳制咬合计数（/argp 与日志遥测；护栏降级不计入）。 */
+  clampBites: number
+  /** 护栏降级只警告一次/会话（length 贴墙但 5%·W_eff ≥ budget 或预算未知）。 */
+  clampGuardWarned: boolean
 }
 
 export function createSessionRuntimeState(): SessionRuntimeState {
@@ -134,6 +144,9 @@ export function createSessionRuntimeState(): SessionRuntimeState {
     cacheSamples: [],
     lastCompaction: null,
     compactionAwaitingReply: false,
+    clampLatch: false,
+    clampBites: 0,
+    clampGuardWarned: false,
   }
 }
 
