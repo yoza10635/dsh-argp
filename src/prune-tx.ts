@@ -549,7 +549,7 @@ export function pruneIntervals(
     // 敞口」——不改则压缩换代后 3.5 偏差原样回归）。非 CJK surface = chars/3.5 逐字等价。
     const anchorStats = visibleCharStats(session)
     st.lastRealPromptTokens = Math.ceil(estTokensFromStats(anchorStats.chars, anchorStats.cjk))
-    // 2.3.4 out 精确分量随锚点清零：本重置的 promptTokens 是 surface **全量**估算
+    // 2.3.3 out 精确分量随锚点清零：本重置的 promptTokens 是 surface **全量**估算
     // （已含锚点应答的可见面），残留 out 会被投影二次计入。
     st.lastRealOutTokens = 0
     st.lastRealAnchorSeq = session.seq

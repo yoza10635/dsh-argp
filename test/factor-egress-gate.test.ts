@@ -1,7 +1,7 @@
 /**
  * §9.37 出口闸契约测试（design-2.0；用户裁定 2026-11-13："什么设计都无法接受反复重试
  * 再全量重灌的成本"）。锁四件事：
- *  ①容量算术（2.3.4 占用率线）：anchored 投影（face+out 真值+增量估算）≥ W_eff
+ *  ①容量算术（2.3.3 占用率线）：anchored 投影（face+out 真值+增量估算）≥ W_eff
  *    ⇒ 请求不发先剪（EG-1/2/17/18）；线不随输出预算下移（三源探测退役，EG-4）；
  *  ②确定性纪律：断锚（chars 估）与声明窗未知**永不**驱动（EG-3/5，P6-④"只有确定性
  *    的才可以"+ 宁缺勿错交 400 兜底网）；
@@ -15,7 +15,7 @@
  *  M1 摘 anchored 守卫 ⇒ EG-3 红；M2 声明窗未知退小窗（必然过线；退大窗在 EG-5 夹具
  *  5k 占用下不可判别，台账取判别形态）⇒ EG-5 红；摘剪后二次校验 ⇒ EG-14 红；
  *  M3 摘 `!egressPruned` ⇒ EG-6 红；M4 摘 egressEnabled 门 ⇒ EG-6b 红；
- *  M5–M7/M9（输出预算三源探测档）2.3.4 随占用率线整体退役——替锁 EG-4（预算不动线、
+ *  M5–M7/M9（输出预算三源探测档）2.3.3 随占用率线整体退役——替锁 EG-4（预算不动线、
  *  摘「线=W_eff」改回窗−预算必红）与 EG-17（锚点 out 精确入账）；
  *  M8 摘浓缩闸二补检 ⇒ EG-12 红（线形塌缩后该带由比例线承载）；M10 摘逃生口互斥 ⇒ EG-11 红；
  *  M11 摘 bind 时的 request/context 回填 ⇒ EG-13 红（冷 resume 闸失明）；
@@ -23,7 +23,7 @@
  *  2026-11-13 R2 修后世界实锤：headless 每轮新进程 resume 时历史 request/context 不在
  *  活事件流里，只靠 session/event 写 WeakMap ⇒ declaredWindow=0 ⇒ 出口闸全程放行
  *  （cand-shadow-fix T13/T18/T2x 4 笔 400 死流）。EG-13/13b 即该病灶的回归锁。
- *  对抗审查（2026-11-13）F1/F2/F5 的修复专锁 EG-9（2.3.4 随探测退役）/F2 闸二（EG-12）
+ *  对抗审查（2026-11-13）F1/F2/F5 的修复专锁 EG-9（2.3.3 随探测退役）/F2 闸二（EG-12）
  *  /EG-11；F6（三源取 max）随三源探测退役，由 EG-4 反向锁承接「预算不再入账」。
  *  2026-12-07 合入前评审批（当日变异实跑，摘除必红已验）：M13 摘比例线 line≤0
  *  守卫（F7 回迁支路）⇒ EG-19 红（round⇒0 每步恒发）；M14 摘 live session/event
@@ -152,7 +152,7 @@ afterEach(() => {
   else process.env['ARGP_FACTOR_DISPATCH'] = savedDispatch
 })
 
-// 缺省线（声明窗 1000，2.3.4 占用率线）：line = W_eff = 1000。投影 = 锚点 face + out 真值
+// 缺省线（声明窗 1000，2.3.3 占用率线）：line = W_eff = 1000。投影 = 锚点 face + out 真值
 // （outputTokens>0 时）+ 增量估算；EG 夹具缺省 out=0 ⇒ 增量含锚点文本 'ok'（est≈1 tok）。
 
 test('EG-1 anchored 投影过线 ⇒ 请求不发先剪：compactIfNeeded 进且返回 true', async () => {
@@ -194,7 +194,7 @@ test('EG-3 断锚（chars 估）永不驱动——确定性纪律（M1 锁）', 
   assert.deepEqual(spy.targets, [], '断锚即使 chars 估算远超线也不进')
 })
 
-test('EG-4 占用率线不受输出预算影响：三源观测档全在场线也不下移（2.3.4 退役替锁，替旧 EG-4/8/9/10）', async () => {
+test('EG-4 占用率线不受输出预算影响：三源观测档全在场线也不下移（2.3.3 退役替锁，替旧 EG-4/8/9/10）', async () => {
   const { ctx, internals, factor } = await bootFactor()
   // 旧三源线 = 1000−300−20 = 680 ⇒ face 700 必过线；占用率线 = 1000 ⇒ 三档全喂也不动。
   ;(ctx.get('llm') as unknown as { resolveModelInfo?: (p: string, m: string, s: AbortSignal) => Promise<{ defaultMaxTokens: number }> }).resolveModelInfo =
@@ -229,7 +229,7 @@ test('EG-11 PRESSURE 逃生口与出口闸互斥：hatch 世界 egress 不挂（
 })
 
 // EG-12/12b：egress 驱进的 'pressure' 事务里，§9.36 闸二（ctx ≥ 0.8×声明窗）补检——
-// [线, 0.8×W) 带只准确定性剪、不准 LLM 浓缩自动触达（F2）。2.3.4 线形塌缩后占用率线
+// [线, 0.8×W) 带只准确定性剪、不准 LLM 浓缩自动触达（F2）。2.3.3 线形塌缩后占用率线
 // =W_eff 使补检天然成立，该带由设置比例线（compactionThreshold=0.5 ⇒ 线=500）承载。
 // 本组用无显式窗的引擎（windowTokens=0.8×声明窗）+ prose 桩（真 LLM 不挂）。
 async function bootFactorScaled(): Promise<{ ctx: Context; internals: EgressInternals & { prose: unknown }; factor: FactorEngine }> {
@@ -439,7 +439,7 @@ test('EG-15 takeover ⇒ pre-step 不挂独立浓缩闸（主权归判据表）'
   assert.deepEqual(calls, ['egress'], 'takeover 下 egress 未发剪也不接浓缩闸——summarize 只从判据表核准路径发')
 })
 
-// EG-17/18（2.3.4 占用率线裁定）：撤提前量后投影的精确面 = usage 真值——out 分量
+// EG-17/18（2.3.3 占用率线裁定）：撤提前量后投影的精确面 = usage 真值——out 分量
 // 直接吃 usage.outputTokens（含 reasoning，可见文本字符估算的隐形面；EG-17），线判据
 // 在投影恰等于 W_eff 时即过线（`≥`——下一条 prompt 地板已是 face+out，EG-18）。
 test('EG-17 锚点 out 以 usage 真值入账：face 900 + out 150 ⇒ 投影 1050 过占用率线；同面 out 未知不过', async () => {
@@ -474,7 +474,7 @@ test('EG-18 占用率线边界：投影 999 放行、恰等 W_eff（1000）即�
   assert.equal(await internals.egressGate(makeAgent(at), sig(), 0), true, '投影=W_eff 即过线——face+out 已到窗，下一步必撞墙')
 })
 
-// EG-19/20（2.3.4 合入前评审批）：EG-19 比例线误配守卫（F7 回迁只护比例线支路）；
+// EG-19/20（2.3.3 合入前评审批）：EG-19 比例线误配守卫（F7 回迁只护比例线支路）；
 // EG-20 live 事件面 out 真值写入生产侧——EG 全套用「注入日志 + bindSession 冷回填」
 // 桥接法，只锁住消费面（变异抽测：摘除 live 写入点全绿，洞在此补针）。
 test('EG-19 比例线 round⇒0 ⇒ 关闸不误剪；同面占用率线照常过线（守卫只在比例支路）', async () => {

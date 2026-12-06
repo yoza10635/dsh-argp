@@ -196,7 +196,7 @@ test('A2 describeWorld：缺省世界 = takeover / egress 开（占用率线）/
   const fact = (name: string): { value: string; timing: string } | undefined => w.facts.find(f => f.name === name)
   assert.equal(fact('dispatch')?.value, 'takeover')
   assert.equal(fact('dispatch')?.timing, 'live', '分派每请求活读')
-  assert.equal(fact('egress')?.value, 'on(occupancy)', '接管世界缺省开，缺省线 = 占用率线 line=W_eff（2.3.4 线形塌缩）')
+  assert.equal(fact('egress')?.value, 'on(occupancy)', '接管世界缺省开，缺省线 = 占用率线 line=W_eff（2.3.3 线形塌缩）')
   assert.equal(fact('slim')?.value, 'arrived', 'slim 缺省开（2026-11-30 翻转批，D 两面批定谳）')
   assert.equal(fact('slim')?.timing, 'boot', 'slim 是构造期快照')
   for (const name of ['pressure', 'shadow', 'peratomDebug']) {

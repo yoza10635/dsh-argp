@@ -248,7 +248,7 @@ export function measureTokens(host: BudgetHost, session: Session, extraTokens = 
   const st = host.stateOf(session)
   if (st.lastRealAnchorSeq >= 0 && st.lastRealPromptTokens > 0) {
     // 真实锚点（上轮 provider usage）覆盖的是**锚点事件之前**的 prompt；锚点事件
-    // 本身（assistant/message）属于下一请求，必须计入——2.3.4 占用率线口径（用户
+    // 本身（assistant/message）属于下一请求，必须计入——2.3.3 占用率线口径（用户
     // 裁定「usage 就是 prompt+output，或者再加上工具结果的估算」）：
     //  `usage.outputTokens`（含 reasoning）有真值读数时，output 分量直接以真值入账、
     //  锚点事件文本**不再**字符估算（估算会漏 reasoning——可见文本之外的隐形面）；

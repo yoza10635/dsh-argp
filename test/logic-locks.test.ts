@@ -178,7 +178,7 @@ test('L4 事务后锚点不被日志旧 usage 复活：焦点切回不重剪', a
   assert.equal(st.lastRealPromptTokens, 40_000, '内存锚点必须优先（LL4：回填旧 usage 会让出口闸按压缩前规模重剪）')
 })
 
-test('L5 measureTokens 锚点输出不丢：out 真值直入账（2.3.4），out 未知回退锚点文本估算（`>=`）', async () => {
+test('L5 measureTokens 锚点输出不丢：out 真值直入账（2.3.3），out 未知回退锚点文本估算（`>=`）', async () => {
   const { internals } = await boot()
   const text = 'x'.repeat(700) // 700 chars / 3.5 = 200 tok
   const session = makeSession('lock-anchor-message')
