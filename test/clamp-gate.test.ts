@@ -2,8 +2,9 @@
  * 2.3.3 钳制咬合双闸门契约测试（MC-Clone v4.1 马拉松实证：宿主以钳代拒，
  * 钳后请求 prompt+budget ≡ W 恰好合法 ⇒ 400 永不到场，贴窗 length 无兜底）。
  * 锁四件事：
- *  ①真值表（CG-U1..U8）：合取 `stop='length' ∧ face>95%·W_eff`、未知窗拒入、
- *    护栏不等式 `5%·W_eff ≥ budget`（含预算未知）降级为观测；
+ *  ①真值表（CG-U1..U8 含 U2b/U2c/U4b）：合取 `stop='length' ∧ (face+out)>95%·W_eff`
+ *    （占用率口径：钳制 ⇒ face+out≡W，纯 face 漏 (W−budget,95%W] 带）、
+ *    未知窗拒入、护栏不等式 `5%·W_eff ≥ budget`（含预算未知）降级为观测；
  *  ②停止原因提取位（CG-E1/2）：replayState.response.stopReason 权威位优先、
  *    顶层回兜、异形成分 undefined；
  *  ③接管世界接线（CG-I1/2/3）：bite ⇒ 闩上 + 下一 pre-step 消费发 clamp 回收，
@@ -27,49 +28,76 @@ import type { SessionRuntimeState } from '../src/session-state.ts'
 import type { FactorEngine } from '../src/factor/engine.ts'
 
 // ---------------------------------------------------------------- ① 真值表
+// 线判据 = 占用率 (face+out) > 95%·W_eff（占用率口径裁定 2026-12-06：钳制 ⇒
+// face+out ≡ W，纯 face 口径会漏 face ∈ (W−budget, 95%W] 的钳制带）。
 
-test('CG-U1 bite：262144 窗、face 249037（>95%）、budget 65536 ⇒ bite', () => {
-  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 249_037, windowEff: 262_144, budgetTokens: 65_536 }), 'bite')
+test('CG-U1 bite：262144 窗、face+out 249037（>95%）、budget 65536 ⇒ bite', () => {
+  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 249_037, outTokens: 0, windowEff: 262_144, budgetTokens: 65_536 }), 'bite')
 })
 
-test('CG-U2 武装线边界：face 249036 不过线、249037 过线（0.95×262144=249036.8）', () => {
-  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 249_036, windowEff: 262_144, budgetTokens: 65_536 }), 'no-bite')
-  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 249_037, windowEff: 262_144, budgetTokens: 65_536 }), 'bite')
-  // 整窗比例常量本身即线值（改常量必须同步本测试——定理表述依赖 5% 余量）。
+test('CG-U2 武装线边界：占用 249036 不过线、249037 过线（0.95×262144=249036.8），out 参与过线', () => {
+  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 249_036, outTokens: 0, windowEff: 262_144, budgetTokens: 65_536 }), 'no-bite')
+  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 249_037, outTokens: 0, windowEff: 262_144, budgetTokens: 65_536 }), 'bite')
+  // 差 1 token 由 out 补齐即过线——占用率口径的核心贡献位。
+  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 249_036, outTokens: 1, windowEff: 262_144, budgetTokens: 65_536 }), 'bite')
+  // 整窗比例常量本身即线值（改常量必须同步本测试——5% 余量语义依赖它）。
   assert.equal(CLAMP_ARMS_RATIO, 0.95)
+})
+
+test('CG-U2b 钳制漏检带闭合：face 94.07% + out=W−face（6.93%）占用 ≡ W ⇒ bite；face-only 会漏', () => {
+  // 钳制指纹 face+out ≡ W 但 face ≤ 95% 线（out ≥ 5%W 的长答被钳）——旧口径盲区。
+  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 246_416, outTokens: 0, windowEff: 262_144, budgetTokens: 65_536 }), 'no-bite')
+  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 246_416, outTokens: 15_728, windowEff: 262_144, budgetTokens: 65_536 }), 'bite')
+})
+
+test('CG-U2c 贴墙自打预算同回收（语义修正非误伤）：占用 95.15% ⇒ bite', () => {
+  // face=90.08% + out=13500（未钳、模型自打满预算）：物理占用已过线，
+  // 下一条 prompt 地板 = face+out，本步不回收下一步必撞墙 ⇒ 处置正确。
+  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 235_930, outTokens: 13_500, windowEff: 262_144, budgetTokens: 65_536 }), 'bite')
+  // 低占用退化循环仍在排除面内：占用不过线。
+  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 78_643, outTokens: 13_500, windowEff: 262_144, budgetTokens: 65_536 }), 'no-bite')
 })
 
 test('CG-U3 非 length 一律 no-bite（僵尸 toolUse 盲区即此，头注披露）', () => {
   for (const r of ['toolUse', 'stop', undefined, '']) {
-    assert.equal(clampGateVerdict({ stopReason: r, faceTokens: 262_143, windowEff: 262_144, budgetTokens: 65_536 }), 'no-bite', `stopReason=${String(r)}`)
+    assert.equal(clampGateVerdict({ stopReason: r, faceTokens: 262_143, outTokens: 9_999, windowEff: 262_144, budgetTokens: 65_536 }), 'no-bite', `stopReason=${String(r)}`)
   }
 })
 
-test('CG-U4 窗未知（windowEff=0）拒入：0.95×0=0 不得让 face>0 白过', () => {
-  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 999_999, windowEff: 0, budgetTokens: 65_536 }), 'no-bite')
-  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 999_999, windowEff: -1, budgetTokens: 65_536 }), 'no-bite')
+test('CG-U4 窗未知（windowEff=0）拒入：0.95×0=0 不得让占用>0 白过', () => {
+  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 999_999, outTokens: 1_000, windowEff: 0, budgetTokens: 65_536 }), 'no-bite')
+  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 999_999, outTokens: undefined, windowEff: -1, budgetTokens: 65_536 }), 'no-bite')
+})
+
+test('CG-U4b out 未知/非正按 0 计入（不放大占用、不 NaN）', () => {
+  for (const o of [undefined, 0, -7, NaN]) {
+    assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 249_037, outTokens: o, windowEff: 262_144, budgetTokens: 65_536 }), 'bite', `out=${String(o)}`)
+    assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 249_036, outTokens: o, windowEff: 262_144, budgetTokens: 65_536 }), 'no-bite', `out=${String(o)}`)
+  }
 })
 
 test('CG-U5 护栏边界：budget 13107（=5%W）降级、13108 起 bite', () => {
-  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 249_037, windowEff: 262_144, budgetTokens: 13_107 }), 'guard-advisory')
-  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 249_037, windowEff: 262_144, budgetTokens: 13_108 }), 'bite')
+  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 249_037, outTokens: 0, windowEff: 262_144, budgetTokens: 13_107 }), 'guard-advisory')
+  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 249_037, outTokens: 0, windowEff: 262_144, budgetTokens: 13_108 }), 'bite')
 })
 
-test('CG-U6 预算未知/非正 ⇒ guard-advisory（定理前提断裂，只观测）', () => {
+test('CG-U6 预算未知/非正 ⇒ guard-advisory（低预算保留契约断裂，只观测）', () => {
   for (const b of [undefined, 0, -5]) {
-    assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 249_037, windowEff: 262_144, budgetTokens: b }), 'guard-advisory', `budget=${String(b)}`)
+    assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 249_037, outTokens: 400, windowEff: 262_144, budgetTokens: b }), 'guard-advisory', `budget=${String(b)}`)
   }
 })
 
 test('CG-U7 1M 窗 + 32K 输出预算 ⇒ guard-advisory（5%·1M=50000 ≥ 32768）', () => {
-  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 950_001, windowEff: 1_000_000, budgetTokens: 32_768 }), 'guard-advisory')
-  // 同窗下 64K 预算则定理成立（50000 < 65536）。
-  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 950_001, windowEff: 1_000_000, budgetTokens: 65_536 }), 'bite')
+  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 950_001, outTokens: 0, windowEff: 1_000_000, budgetTokens: 32_768 }), 'guard-advisory')
+  // 同窗下 64K 预算则护栏成立（50000 < 65536）。
+  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 950_001, outTokens: 0, windowEff: 1_000_000, budgetTokens: 65_536 }), 'bite')
 })
 
-test('CG-U8 face 恰等于 W（钳满）仍判 bite；face 为 0 不过线', () => {
-  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 262_144, windowEff: 262_144, budgetTokens: 65_536 }), 'bite')
-  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 0, windowEff: 262_144, budgetTokens: 65_536 }), 'no-bite')
+test('CG-U8 占用恰等于 W（钳满）仍判 bite；双零不过线', () => {
+  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 262_144, outTokens: 0, windowEff: 262_144, budgetTokens: 65_536 }), 'bite')
+  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 0, outTokens: 0, windowEff: 262_144, budgetTokens: 65_536 }), 'no-bite')
+  // face 不足但 out 把占用推过线（face 60% + out 36%）：过线即判，护栏成立 ⇒ bite。
+  assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 157_286, outTokens: 94_372, windowEff: 262_144, budgetTokens: 100_000 }), 'bite')
 })
 
 // ------------------------------------------------------------ ② 停止原因提取

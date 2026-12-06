@@ -449,7 +449,7 @@ export class ArgpEngine extends CompactionEngine {
       // pressure check 优先用它，避免 tokenMeter chars/4 低估导致的迟触发。
       // 与 UI ContextMeter 分子同口径（connection client contextPressureOf）。
       if (event.type === 'assistant/message') {
-        const usage = (event as { data?: { usage?: { inputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number } } }).data?.usage
+        const usage = (event as { data?: { usage?: { inputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number; outputTokens?: number } } }).data?.usage
         const seq = (event as { seq?: unknown }).seq
         if (usage !== undefined && typeof usage.inputTokens === 'number') {
           const usageSt = this.stateOf(session)
@@ -461,9 +461,11 @@ export class ArgpEngine extends CompactionEngine {
           // 焦点桶可被换装）。世界门控：off/shadow 是旧世界字节级复现契约
           // （审查 F5），不评估、不闩。判据与护栏定理见 clamp-gate.ts 头注。
           if (resolveDispatchMode(process.env) === 'takeover') {
+            const clampOut = usage.outputTokens ?? 0
             const clampVerdict = clampGateVerdict({
               stopReason: clampStopReasonOf((event as { data?: { message?: unknown } }).data?.message),
               faceTokens: usageSt.lastRealPromptTokens,
+              outTokens: clampOut,
               windowEff: this.effectiveWindowFor(session),
               budgetTokens: this.requestMaxTokens.get(session),
             })
@@ -471,6 +473,8 @@ export class ArgpEngine extends CompactionEngine {
               usageSt.clampLatch = true
               usageSt.clampBites += 1
               this.log.info('[argp-clamp-gate] bite: face=' + usageSt.lastRealPromptTokens
+                + ' +out=' + clampOut
+                + ' (occupancy=' + (usageSt.lastRealPromptTokens + clampOut) + ')'
                 + ' winEff=' + this.effectiveWindowFor(session)
                 + ' budget=' + String(this.requestMaxTokens.get(session))
                 + ' → clamp recovery latched（下一 pre-step 处置）')
