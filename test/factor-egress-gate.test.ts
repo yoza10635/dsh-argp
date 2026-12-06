@@ -1,7 +1,8 @@
 /**
  * §9.37 出口闸契约测试（design-2.0；用户裁定 2026-11-13："什么设计都无法接受反复重试
  * 再全量重灌的成本"）。锁四件事：
- *  ①容量算术：anchored 投影 ≥ 声明窗 − 输出预算 − 提前量 ⇒ 请求不发先剪（EG-1/2/4）；
+ *  ①容量算术（2.3.4 占用率线）：anchored 投影（face+out 真值+增量估算）≥ W_eff
+ *    ⇒ 请求不发先剪（EG-1/2/17/18）；线不随输出预算下移（三源探测退役，EG-4）；
  *  ②确定性纪律：断锚（chars 估）与声明窗未知**永不**驱动（EG-3/5，P6-④"只有确定性
  *    的才可以"+ 宁缺勿错交 400 兜底网）；
  *  ③pre-step 接线：开闸（env=1）且过线剪 ⇒ 同 step 浓缩闸顺延（EG-6/6c，防同步双重重铸）；
@@ -14,15 +15,16 @@
  *  M1 摘 anchored 守卫 ⇒ EG-3 红；M2 声明窗未知退小窗（必然过线；退大窗在 EG-5 夹具
  *  5k 占用下不可判别，台账取判别形态）⇒ EG-5 红；摘剪后二次校验 ⇒ EG-14 红；
  *  M3 摘 `!egressPruned` ⇒ EG-6 红；M4 摘 egressEnabled 门 ⇒ EG-6b 红；
- *  M5 输出预算忽略 requestMaxTokens ⇒ EG-4 红；M6 摘 options.maxTokens 档 ⇒ EG-8 红；
- *  M7 摘 modelDefaultMaxTokens 探测档 ⇒ EG-9 红；M8 摘浓缩闸二补检 ⇒ EG-12 红；
- *  M9 预算档改 options 优先（非 max）⇒ EG-10 红；M10 摘逃生口互斥 ⇒ EG-11 红；
+ *  M5–M7/M9（输出预算三源探测档）2.3.4 随占用率线整体退役——替锁 EG-4（预算不动线、
+ *  摘「线=W_eff」改回窗−预算必红）与 EG-17（锚点 out 精确入账）；
+ *  M8 摘浓缩闸二补检 ⇒ EG-12 红（线形塌缩后该带由比例线承载）；M10 摘逃生口互斥 ⇒ EG-11 红；
  *  M11 摘 bind 时的 request/context 回填 ⇒ EG-13 红（冷 resume 闸失明）；
  *  M12 摘 egressGate 的 requestContext() 兜底 ⇒ EG-13b 红。
  *  2026-11-13 R2 修后世界实锤：headless 每轮新进程 resume 时历史 request/context 不在
  *  活事件流里，只靠 session/event 写 WeakMap ⇒ declaredWindow=0 ⇒ 出口闸全程放行
  *  （cand-shadow-fix T13/T18/T2x 4 笔 400 死流）。EG-13/13b 即该病灶的回归锁。
- *  对抗审查（2026-11-13）F1/F2/F5/F6 的修复各配专锁（EG-9/F2 闸二/EG-11/EG-10）。
+ *  对抗审查（2026-11-13）F1/F2/F5 的修复专锁 EG-9（2.3.4 随探测退役）/F2 闸二（EG-12）
+ *  /EG-11；F6（三源取 max）随三源探测退役，由 EG-4 反向锁承接「预算不再入账」。
  */
 import test, { afterEach, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
@@ -37,7 +39,7 @@ import { resolveEgress, type FactorEngine } from '../src/factor/engine.ts'
 interface EgressInternals {
   factor: FactorEngine | null
   bindSession(session: Session): void
-  egressGate(agent: unknown, signal: AbortSignal, incomingTokens: number): Promise<boolean | 'blocked'>
+  egressGate(agent: unknown, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null): Promise<boolean | 'blocked'>
   condenseGate(agent: unknown, signal: AbortSignal, incomingTokens: number): Promise<void>
   requestMaxTokens: WeakMap<Session, number>
 }
@@ -78,11 +80,11 @@ function appendGroup(session: Session, turn: number, callId: string, args: strin
 
 /** 会话末尾压一枚带 usage 的 assistant：bindSession 从日志回填 ⇒ measureTokens=anchored，
  *  锚点后无新增事件 ⇒ 投影 = 锚点值（算术可控）。 */
-function anchorUsage(session: Session, turn: number, inputTokens: number): void {
+function anchorUsage(session: Session, turn: number, inputTokens: number, outputTokens = 0): void {
   session.append('assistant/message', {
     stream: [], turn, step: 1,
     message: createAssistantMessage({ source: { provider: 'test', model: 'test' }, content: [{ type: 'text', text: 'ok' }] }),
-    usage: { inputTokens, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    usage: { inputTokens, outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0 },
   } as never, { surfaceOp: 'append' })
 }
 
@@ -147,11 +149,12 @@ afterEach(() => {
   else process.env['ARGP_FACTOR_DISPATCH'] = savedDispatch
 })
 
-// 缺省线（声明窗 1000）：outputBudget=floor(1000×0.25)=250，margin=round(1000×0.02)=20 ⇒ line=730。
+// 缺省线（声明窗 1000，2.3.4 占用率线）：line = W_eff = 1000。投影 = 锚点 face + out 真值
+// （outputTokens>0 时）+ 增量估算；EG 夹具缺省 out=0 ⇒ 增量含锚点文本 'ok'（est≈1 tok）。
 
 test('EG-1 anchored 投影过线 ⇒ 请求不发先剪：compactIfNeeded 进且返回 true', async () => {
   const { ctx, internals, factor } = await bootFactor()
-  const session = heavyAnchoredSession('eg-fire', 900) // 900 ≥ 780
+  const session = heavyAnchoredSession('eg-fire', 1000) // 1000+1 ≥ 1000（占用率线）
   internals.bindSession(session)
   bridgeDeclaredWindow(ctx, session, 1000)
   const spy = spyCompact(factor)
@@ -163,7 +166,7 @@ test('EG-1 anchored 投影过线 ⇒ 请求不发先剪：compactIfNeeded 进且
 
 test('EG-2 投影在线下 ⇒ 静默放行（不剪不记账）', async () => {
   const { ctx, internals, factor } = await bootFactor()
-  const session = heavyAnchoredSession('eg-below', 100) // 100 < 780
+  const session = heavyAnchoredSession('eg-below', 100) // 101 < 1000
   internals.bindSession(session)
   bridgeDeclaredWindow(ctx, session, 1000)
   const spy = spyCompact(factor)
@@ -175,7 +178,7 @@ test('EG-2 投影在线下 ⇒ 静默放行（不剪不记账）', async () => {
 test('EG-3 断锚（chars 估）永不驱动——确定性纪律（M1 锁）', async () => {
   const { ctx, internals, factor } = await bootFactor()
   // 无任何 usage 事件 ⇒ measureTokens 退 chars 口径；内容体量足以越过线（估算口径
-  // ≈4400/3.5≈1250 ≥ 780）——若 anchored 守卫被摘，本测必红。
+  // ≈4400/3.5≈1250 ≥ 1000 占用率线）——若 anchored 守卫被摘，本测必红。
   const bare = makeSession('eg-unanchored')
   bare.append('user/message', { ...createUserMessage({ content: [{ type: 'text', text: '开始任务' }], source: { kind: 'user' } }), turn: 1 } as never, { surfaceOp: 'append' })
   appendGroup(bare, 1, 'c1', '{}', 'OLD CONTENT'.repeat(200))
@@ -188,54 +191,19 @@ test('EG-3 断锚（chars 估）永不驱动——确定性纪律（M1 锁）', 
   assert.deepEqual(spy.targets, [], '断锚即使 chars 估算远超线也不进')
 })
 
-test('EG-4 输出预算=观测 request maxTokens：线随预算下移（M5 锁）', async () => {
+test('EG-4 占用率线不受输出预算影响：三源观测档全在场线也不下移（2.3.4 退役替锁，替旧 EG-4/8/9/10）', async () => {
   const { ctx, internals, factor } = await bootFactor()
-  const session = heavyAnchoredSession('eg-budget', 700) // ∈ [680, 730)
-  internals.bindSession(session)
-  bridgeDeclaredWindow(ctx, session, 1000)
-  const spy = spyCompact(factor)
-  assert.equal(await internals.egressGate(makeAgent(session), sig(), 0), false, '未观测 maxTokens ⇒ 预算=25%×窗 ⇒ line=730 ⇒ 700 不过线')
-  internals.requestMaxTokens.set(session, 300) // 观测到大输出预算 ⇒ line=1000−300−20=680
-  const fired = await internals.egressGate(makeAgent(session), sig(), 0)
-  assert.equal(fired, true, '输出预算必须吃真实观测值（R2: mct=65536 > 缺省档会晚压贴墙）')
-  assert.ok(spy.targets.length >= 1)
-})
-
-test('EG-8 输出预算优先吃 agent.options.maxTokens（新进程首轮唯一可得档，M6 锁）', async () => {
-  const { ctx, internals, factor } = await bootFactor()
-  const session = heavyAnchoredSession('eg-options', 700)
-  internals.bindSession(session)
-  bridgeDeclaredWindow(ctx, session, 1000)
-  // headless 每轮新进程：requestMaxTokens（WeakMap）冷启为空，只有 options 声明档拿得到 maxTokens。
-  const spy = spyCompact(factor)
-  const fired = await internals.egressGate(makeAgent(session, { maxTokens: 300 }), sig(), 0)
-  assert.equal(fired, true, 'options.maxTokens=300 ⇒ line=680 ⇒ 700 过线（WeakMap 空也认声明档）')
-  assert.ok(spy.targets.length >= 1)
-})
-
-test('EG-9 输出预算档③=模型注册面 defaultMaxTokens（M7 锁：llm 在瀑布后注入，观测档失明）', async () => {
-  const { ctx, internals, factor } = await bootFactor()
+  // 旧三源线 = 1000−300−20 = 680 ⇒ face 700 必过线；占用率线 = 1000 ⇒ 三档全喂也不动。
   ;(ctx.get('llm') as unknown as { resolveModelInfo?: (p: string, m: string, s: AbortSignal) => Promise<{ defaultMaxTokens: number }> }).resolveModelInfo =
     async () => ({ defaultMaxTokens: 300 })
-  const session = heavyAnchoredSession('eg-probe', 700) // 探测缺位 ⇒ line=730 不过线；探得 300 ⇒ line=680 过线
+  const session = heavyAnchoredSession('eg-budget-retired', 700) // 700+1 < 1000
   internals.bindSession(session)
   bridgeDeclaredWindow(ctx, session, 1000)
+  internals.requestMaxTokens.set(session, 300) // 原档②（现双闸门护栏专用）
   const spy = spyCompact(factor)
-  const fired = await internals.egressGate(makeAgent(session, { provider: 'test', model: 'test' }), sig(), 0)
-  assert.equal(fired, true, '注册面声明的缺省输出预算必须入账（R2 型端点：请求不带 mct，观测档永远空）')
-  assert.ok(spy.targets.length >= 1)
-})
-
-test('EG-10 输出预算跨源取 max：mid-session 调大 mct 不得欠火（F6 锁）', async () => {
-  const { ctx, internals, factor } = await bootFactor()
-  const session = heavyAnchoredSession('eg-max', 700)
-  internals.bindSession(session)
-  bridgeDeclaredWindow(ctx, session, 1000)
-  internals.requestMaxTokens.set(session, 300) // 观测档 300 > options 档 200
-  const spy = spyCompact(factor)
-  const fired = await internals.egressGate(makeAgent(session, { maxTokens: 200 }), sig(), 0)
-  assert.equal(fired, true, 'options 优先 ⇒ line=780 欠火；取 max(200,300)=300 ⇒ line=680 ⇒ 过线')
-  assert.ok(spy.targets.length >= 1)
+  const fired = await internals.egressGate(makeAgent(session, { maxTokens: 300, provider: 'test', model: 'test' }), sig(), 0)
+  assert.equal(fired, false, '输出预算三源（options/观测/注册面探测）一律不得移动占用率线')
+  assert.deepEqual(spy.targets, [])
 })
 
 test('EG-11 PRESSURE 逃生口与出口闸互斥：hatch 世界 egress 不挂（F5 锁）', async () => {
@@ -258,12 +226,13 @@ test('EG-11 PRESSURE 逃生口与出口闸互斥：hatch 世界 egress 不挂（
 })
 
 // EG-12/12b：egress 驱进的 'pressure' 事务里，§9.36 闸二（ctx ≥ 0.8×声明窗）补检——
-// 线（≈0.73×W）与闸二线（0.8×W）之间的带只准确定性剪、不准 LLM 浓缩自动触达（F2）。
+// [线, 0.8×W) 带只准确定性剪、不准 LLM 浓缩自动触达（F2）。2.3.4 线形塌缩后占用率线
+// =W_eff 使补检天然成立，该带由设置比例线（compactionThreshold=0.5 ⇒ 线=500）承载。
 // 本组用无显式窗的引擎（windowTokens=0.8×声明窗）+ prose 桩（真 LLM 不挂）。
 async function bootFactorScaled(): Promise<{ ctx: Context; internals: EgressInternals & { prose: unknown }; factor: FactorEngine }> {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx, { systemPrompt: { personaPrefix: 'egress persona' } })
-  await ctx.plugin(ArgpEngine, { engine: 'factor', recencyGuard: 0 })
+  await ctx.plugin(ArgpEngine, { engine: 'factor', recencyGuard: 0, compactionThreshold: 0.5 } as never)
   const internals = ctx.compaction as unknown as EgressInternals & { prose: unknown }
   return { ctx, internals, factor: internals.factor as FactorEngine }
 }
@@ -274,27 +243,27 @@ function stubProse(internals: { prose: unknown }): { calls: number } {
   return box
 }
 
-test('EG-12 [线, 0.8×窗) 带：剪照常、LLM 浓缩不发（M8 锁）', async () => {
-  const { ctx, internals, factor } = await bootFactorScaled() // windowTokens=800=0.8×1000
-  const session = heavyAnchoredSession('eg-gate2', 760) // line=730 ≤ 760 < 800
+test('EG-12 [比例线, 0.8×窗) 带：剪照常、LLM 浓缩不发（M8 锁）', async () => {
+  const { ctx, internals, factor } = await bootFactorScaled() // windowTokens=800=0.8×1000；比例线=500
+  const session = heavyAnchoredSession('eg-gate2', 760) // 500 ≤ 760+1 < 800（占用率线 1000 此处不触发，带只走比例线）
   internals.bindSession(session)
   bridgeDeclaredWindow(ctx, session, 1000)
   const prose = stubProse(internals)
   const spy = spyCompact(factor)
-  const fired = await internals.egressGate(makeAgent(session), sig(), 0)
+  const fired = await internals.egressGate(makeAgent(session), sig(), 0, 0.5) // 直调显式带比例线（pre-step 由 resolveEgress 供）
   assert.equal(fired, true, '确定性 R 剪照常发（pruned 非空）')
-  assert.equal(prose.calls, 0, '闸二契约"由调用点保证"——egress 调用点自补检，0.73~0.8 带不触达 LLM')
+  assert.equal(prose.calls, 0, '闸二契约"由调用点保证"——egress 调用点自补检，0.5~0.8 带不触达 LLM')
   assert.ok(spy.targets.length >= 1)
 })
 
 test('EG-12b 越过 0.8×窗：浓缩照旧跟发（闸二不是禁浓缩，是准入门）', async () => {
   const { ctx, internals, factor } = await bootFactorScaled()
-  const session = heavyAnchoredSession('eg-gate2b', 900) // ≥ 800
+  const session = heavyAnchoredSession('eg-gate2b', 900) // 比例线 500 ≤ 900+1 且 ≥ 800 ⇒ 浓缩准入
   internals.bindSession(session)
   bridgeDeclaredWindow(ctx, session, 1000)
   const prose = stubProse(internals)
   const spy = spyCompact(factor)
-  const fired = await internals.egressGate(makeAgent(session), sig(), 0)
+  const fired = await internals.egressGate(makeAgent(session), sig(), 0, 0.5)
   assert.equal(fired, true)
   assert.equal(prose.calls, 1, '事务内浓缩通路保留：≥0.8×窗 与 overflow 一样准入（§9.36 语义原样）')
   assert.ok(spy.targets.length >= 1)
@@ -361,7 +330,7 @@ test('EG-7 resolveEgress：env=0 硬关 > 设置比例线 > env=1 开 > 全无=�
 // 直接放行（cand-shadow-fix T13/T18/T2x 400 死流根因）。13b 锁 requestContext() 第二道兜底。
 test('EG-13 冷 resume：历史 request/context 在 bind 时回填 ⇒ 闸照常过线（M11 锁）', async () => {
   const { internals, factor } = await bootFactor()
-  const session = heavyAnchoredSession('eg-cold-resume', 900) // 900 ≥ 730
+  const session = heavyAnchoredSession('eg-cold-resume', 1000) // 1000+1 ≥ 1000 占用率线
   session.append('request/context', { contextWindow: 1000 } as never) // 只落日志，不回放活事件
   // 关掉宿主 requestContext() 兜底面：本测只准 bind 的日志回填救场（M11 隔离）。
   Object.defineProperty(session, 'requestContext', { value: () => undefined, configurable: true })
@@ -374,7 +343,7 @@ test('EG-13 冷 resume：历史 request/context 在 bind 时回填 ⇒ 闸照常
 
 test('EG-13b 日志无 request/context 时走 requestContext() 兜底（M12 锁）', async () => {
   const { internals, factor } = await bootFactor()
-  const session = heavyAnchoredSession('eg-request-context', 900)
+  const session = heavyAnchoredSession('eg-request-context', 1000)
   Object.defineProperty(session, 'requestContext', { value: () => ({ contextWindow: 1000 }), configurable: true })
   internals.bindSession(session)
   const spy = spyCompact(factor)
@@ -386,19 +355,19 @@ test('EG-13b 日志无 request/context 时走 requestContext() 兜底（M12 锁�
 // EG-15/16（2026-11-15 压缩阈值设置）：compactionThreshold>0 → 比例线（线 = 窗 × 比例），
 // 优先于 env=1 的旧公式线；env=0 仍为对照硬覆盖（设置也不开）。
 test('EG-15 压缩阈值比例线：compactionThreshold=0.5 → 线=窗×0.5（env=1 也让位设置）', async () => {
-  // 钩子已置 env=1（旧公式线 730）：设置 0.5 必须优先 → 线 500。
+  // 钩子已置 env=1（占用率线 1000）：设置 0.5 必须优先 → 线 500。
   // 走 emitPreStep 全调用点（resolveEgress 接线 + 真闸），520 只吃比例线。
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx, { systemPrompt: { personaPrefix: 'egress persona' } })
   await ctx.plugin(ArgpEngine, { engine: 'factor', windowTokens: 100, retainTokens: 50, recencyGuard: 0, compactionThreshold: 0.5 } as never)
   const internals = ctx.compaction as unknown as EgressInternals
   const factor = internals.factor as FactorEngine
-  const session = heavyAnchoredSession('eg-threshold', 520) // 520 ∈ [500, 730)：只吃比例线
+  const session = heavyAnchoredSession('eg-threshold', 520) // 520 ∈ [500, 1000)：只吃比例线
   internals.bindSession(session)
   bridgeDeclaredWindow(ctx, session, 1000)
   const spy = spyCompact(factor)
   await emitPreStep(ctx, makeAgent(session))
-  assert.ok(spy.targets.length >= 1, 'pre-step 过设置比例线 500 发剪（旧公式线 730 不会在此触发）')
+  assert.ok(spy.targets.length >= 1, 'pre-step 过设置比例线 500 发剪（占用率线 1000 不会在此触发）')
 })
 
 test('EG-16 env=0 硬覆盖：设置 compactionThreshold=0.5 也不开（对照臂优先于设置）', async () => {
@@ -465,4 +434,39 @@ test('EG-15 takeover ⇒ pre-step 不挂独立浓缩闸（主权归判据表）'
   internals.condenseGate = async () => { calls.push('condense') }
   await emitPreStep(ctx, makeAgent(session))
   assert.deepEqual(calls, ['egress'], 'takeover 下 egress 未发剪也不接浓缩闸——summarize 只从判据表核准路径发')
+})
+
+// EG-17/18（2.3.4 占用率线裁定）：撤提前量后投影的精确面 = usage 真值——out 分量
+// 直接吃 usage.outputTokens（含 reasoning，可见文本字符估算的隐形面；EG-17），线判据
+// 在投影恰等于 W_eff 时即过线（`≥`——下一条 prompt 地板已是 face+out，EG-18）。
+test('EG-17 锚点 out 以 usage 真值入账：face 900 + out 150 ⇒ 投影 1050 过占用率线；同面 out 未知不过', async () => {
+  const { ctx, internals, factor } = await bootFactor()
+  const withOut = heavyAnchoredSession('eg-out-precise', 900)
+  anchorUsage(withOut, 4, 900, 150) // 尾锚覆盖：out=150 真值；锚点文本 'ok' 字符估算 ≈1 tok——若 out 走估算则总量 ~901 漏检
+  internals.bindSession(withOut)
+  bridgeDeclaredWindow(ctx, withOut, 1000)
+  const spy = spyCompact(factor)
+  assert.equal(await internals.egressGate(makeAgent(withOut), sig(), 0), true, '900+150=1050 ≥ 1000：out 真值必须入账')
+  assert.ok(spy.targets.length >= 1)
+  const noOut = heavyAnchoredSession('eg-out-zero', 900)
+  anchorUsage(noOut, 4, 900, 0)
+  internals.bindSession(noOut)
+  bridgeDeclaredWindow(ctx, noOut, 1000)
+  const spy2 = spyCompact(factor)
+  assert.equal(await internals.egressGate(makeAgent(noOut), sig(), 0), false, 'out 未知按 0 计入 + 锚点文本估算回退（901 < 1000）——旧行为原样')
+  assert.deepEqual(spy2.targets, [])
+})
+
+test('EG-18 占用率线边界：投影 999 放行、恰等 W_eff（1000）即剪（判据 ≥）', async () => {
+  const { ctx, internals, factor } = await bootFactor()
+  const below = heavyAnchoredSession('eg-occupancy-below', 998) // 998+1('ok')=999 < 1000
+  internals.bindSession(below)
+  bridgeDeclaredWindow(ctx, below, 1000)
+  const spy = spyCompact(factor)
+  assert.equal(await internals.egressGate(makeAgent(below), sig(), 0), false, '差 1 tok 不过线')
+  assert.equal(await internals.egressGate(makeAgent(below), sig(), 0), false)
+  const at = heavyAnchoredSession('eg-occupancy-at', 999) // 999+1=1000 ≥ 1000 ⇒ 剪（占用恰满即回收）
+  internals.bindSession(at)
+  bridgeDeclaredWindow(ctx, at, 1000)
+  assert.equal(await internals.egressGate(makeAgent(at), sig(), 0), true, '投影=W_eff 即过线——face+out 已到窗，下一步必撞墙')
 })

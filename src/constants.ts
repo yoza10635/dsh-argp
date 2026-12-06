@@ -159,26 +159,11 @@ export const FOCUS_QUOTA_GROUPS = 20
  *  分母 W_eff（ρ·W_eff 先例）。窗未知（manual/无快照）回退 N={@link FOCUS_QUOTA_GROUPS}。 */
 export const FOCUS_QUOTA_BUDGET_RATIO = 0.3
 
-/**
- * §9.37 出口闸：输出预算三档源的最后一档——`agent.options.maxTokens`（装配期声明，
- * 宿主 buildRequest 正是拿它发请求，新进程首轮也可读）与 requestMaxTokens 观测
- * （agent/request 瀑布）皆缺位时，按声明窗 × 本比例预留生成空间。
- * 0.25 的依据：请求省略 maxTokens 时**服务端自己的默认 mct** 仍占生成预算
- * （R2 端点缺省 65536=0.25×262144；2026-11-14 撞墙探针勘误：400 计数是 prompt
- * 单独、钳位在窗−prompt 精确发生——预留 mct 的依据是严格 provider 强制
- * prompt+mct≤窗与钳位静默截断区，非「本端点按 prompt+mct 拒收」）。这一档在
- * 请求面完全隐形——观测档永远抓不到它。宁多留：漏留=撞墙 400/钳位静默截断，
- * 多留=早一点剪（可召回），代价不对称。
- */
-export const DEFAULT_EGRESS_OUTPUT_RATIO = 0.25
-
-/**
- * §9.37 出口闸提前量（**旧式公式线的组成部分**，非「线上再减一段」）：旧线定义即
- * `线 = 声明窗 − 输出预算 − round(声明窗×本比例)`（argp-engine.ts 出口闸线，本常量
- * 唯一消费者），提前量已折进线内；设置项「压缩阈值」派生的比例线（线 = 声明窗×比例）
- * **不含**本项。用途：容 anchored 后增量估值失真。
- */
-export const DEFAULT_EGRESS_MARGIN_RATIO = 0.02
+// 2.3.4 出口闸占用率线退役位（原 DEFAULT_EGRESS_OUTPUT_RATIO=0.25 输出预算兜底档、
+// DEFAULT_EGRESS_MARGIN_RATIO=0.02 提前量）：线形塌缩为占用率线 line=W_eff，
+// 输出预算预留与提前量一并退场——三出口（400/双闸门/出口闸）或门分账，
+// 贴线饿死带由双闸门接 length 变体、出口闸在投影 ≥ W_eff 处先剪，依据与
+// 论证见 argp-engine.ts egressGate docblock 与 CHANGELOG [2.3.4]。
 
 /**
  * search_history 输出协议档位（design-prose-keyword-recall §1.2/D5/D9/D11 单点；

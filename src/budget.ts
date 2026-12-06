@@ -129,7 +129,7 @@ export interface BudgetHost {
   /** 会话分桶访问（D2，beta.1 评审）：resolvedWindowTokens / usage 锚点都落到
    *  **调用方会话**的桶——await 探测窗口内焦点桶可能已被其他会话换装，经 host 字段
    *  读/写会串台（/argp 曾用焦点锚点测非焦点会话）。 */
-  stateOf: (session: Session) => { resolvedWindowTokens: number; lastRealAnchorSeq: number; lastRealPromptTokens: number }
+  stateOf: (session: Session) => { resolvedWindowTokens: number; lastRealAnchorSeq: number; lastRealPromptTokens: number; lastRealOutTokens: number }
   charsPerToken: number
   tokenMeter: TokenMeter | undefined
   tokenMeterFn?: (session: Session) => { contextTokens: number; surfaceTokens: number }
@@ -248,15 +248,22 @@ export function measureTokens(host: BudgetHost, session: Session, extraTokens = 
   const st = host.stateOf(session)
   if (st.lastRealAnchorSeq >= 0 && st.lastRealPromptTokens > 0) {
     // 真实锚点（上轮 provider usage）覆盖的是**锚点事件之前**的 prompt；锚点事件
-    // 本身（assistant/message）属于下一请求，必须计入增量——故比较用 `>=`。
+    // 本身（assistant/message）属于下一请求，必须计入——2.3.4 占用率线口径（用户
+    // 裁定「usage 就是 prompt+output，或者再加上工具结果的估算」）：
+    //  `usage.outputTokens`（含 reasoning）有真值读数时，output 分量直接以真值入账、
+    //  锚点事件文本**不再**字符估算（估算会漏 reasoning——可见文本之外的隐形面）；
+    //  增量循环相应收窄为 `>`。out 未知（无 outputTokens/非正）回退 `>=` 锚点文本
+    //  字符估算，旧行为逐字节原样。legacyPlain（逃生口字节复现契约 2026-11-17）
+    //  冻结本改进：估算分量与 out 真值都不生效，两种模式的旧路径逐字保留。
     // 增量通常远小于全量，估算偏差只作用于增量 → 总误差从 ±30% 降到几个百分点。
     // 已知局限（保守或单步窗口）：压缩换代后锚点重置为纯 surface 估算（不含
     // system+tools）→ 低估一个 step，下一次 assistant/message usage 回到精确锚定。
     // 增量估算同样换加权（Issue5）：锚点基数=usage 真值零动，仅增量分量加权。
+    const outPrecise = !legacyPlain && st.lastRealOutTokens > 0
     let deltaChars = 0
     let deltaCjk = 0
     for (const seq of session.surface.nodes) {
-      if (seq >= st.lastRealAnchorSeq) {
+      if (outPrecise ? seq > st.lastRealAnchorSeq : seq >= st.lastRealAnchorSeq) {
         const t = eventText(session, seq)
         deltaChars += t.length
         deltaCjk += countCjkChars(t)
@@ -265,7 +272,11 @@ export function measureTokens(host: BudgetHost, session: Session, extraTokens = 
     const deltaTokens = legacyPlain
       ? Math.ceil(deltaChars / host.charsPerToken)
       : Math.ceil(estTokensFromStats(deltaChars, deltaCjk))
-    return { contextTokens: st.lastRealPromptTokens + deltaTokens + extraTokens, surfaceTokens, source: 'anchored' }
+    return {
+      contextTokens: st.lastRealPromptTokens + (outPrecise ? st.lastRealOutTokens : 0) + deltaTokens + extraTokens,
+      surfaceTokens,
+      source: 'anchored',
+    }
   }
   if (host.tokenMeter !== undefined) {
     try {

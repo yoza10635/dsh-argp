@@ -178,10 +178,10 @@ test('L4 事务后锚点不被日志旧 usage 复活：焦点切回不重剪', a
   assert.equal(st.lastRealPromptTokens, 40_000, '内存锚点必须优先（LL4：回填旧 usage 会让出口闸按压缩前规模重剪）')
 })
 
-test('L5 measureTokens 计入锚点事件本身（assistant 消息属于下一请求）', async () => {
+test('L5 measureTokens 锚点输出不丢：out 真值直入账（2.3.4），out 未知回退锚点文本估算（`>=`）', async () => {
   const { internals } = await boot()
-  const session = makeSession('lock-anchor-message')
   const text = 'x'.repeat(700) // 700 chars / 3.5 = 200 tok
+  const session = makeSession('lock-anchor-message')
   session.append('assistant/message', {
     stream: [], turn: 1, step: 1,
     usage: { inputTokens: 1000, outputTokens: 10 },
@@ -190,7 +190,17 @@ test('L5 measureTokens 计入锚点事件本身（assistant 消息属于下一�
   internals.bindSession(session)
   const m = internals.measureTokens(session)
   assert.equal(m.source, 'anchored')
-  assert.equal(m.contextTokens, 1200, '1000 usage + 锚点 assistant 的 200 tok（LL5：`>` 会漏掉这 200）')
+  assert.equal(m.contextTokens, 1010, '1000 usage + out 真值 10：out 有读数时锚点文本不再字符估算（真值含 reasoning，比 200 tok 文本估算更准）')
+  // LL5 原始病灶仍锁死：out 未知（无 outputTokens）⇒ 回退 `>=` 锚文本字符估算，
+  // 若实现误用 `>` 会漏掉这 200 tok（assistant 消息属于下一请求）。
+  const noOut = makeSession('lock-anchor-message-noout')
+  noOut.append('assistant/message', {
+    stream: [], turn: 1, step: 1,
+    usage: { inputTokens: 1000 },
+    message: createAssistantMessage({ source: { provider: 'test', model: 'test' }, content: [{ type: 'text', text }] }),
+  } as never, { surfaceOp: 'append' })
+  internals.bindSession(noOut)
+  assert.equal(internals.measureTokens(noOut).contextTokens, 1200, 'out 未知回退字符估算，旧行为逐字节原样')
 })
 
 test('L6 skipPresets 在 pre-step 三通道前生效：minimal 下 pre-step 不得改写 surface', async () => {

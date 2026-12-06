@@ -63,6 +63,9 @@ export interface SessionRuntimeState {
   recallBudgetTurn: number
   /** 最近一次请求的真实 prompt token（provider usage 锚点）。 */
   lastRealPromptTokens: number
+  /** 锚点应答的 output 真值（usage.outputTokens，含 reasoning；2.3.4 占用率线口径。
+   *  0=未知/无 ⇒ measureTokens 回退锚点文本字符估算；事务重置随锚点清零）。 */
+  lastRealOutTokens: number
   /** 锚点已覆盖的 surface 最大 seq。 */
   lastRealAnchorSeq: number
   /**
@@ -128,6 +131,7 @@ export function createSessionRuntimeState(): SessionRuntimeState {
     recallCharsUsed: 0,
     recallBudgetTurn: -1,
     lastRealPromptTokens: 0,
+    lastRealOutTokens: 0,
     lastRealAnchorSeq: -1,
     resolvedWindowTokens: DEFAULT_WINDOW_TOKENS,
     auditWarnings: [],

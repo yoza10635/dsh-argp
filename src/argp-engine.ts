@@ -33,7 +33,7 @@ export { eventText } from './log-access.js'
 // 通用类型在叶子 argp-types：Atom 本地使用；ArgpUserSettings 仅下行转发维持公共 API。
 import type { Atom } from './argp-types.js'
 export type { Atom, AtomType, ArgpUserSettings } from './argp-types.js'
-import { DEFAULT_CHARS_PER_TOKEN, DEFAULT_EGRESS_MARGIN_RATIO, DEFAULT_EGRESS_OUTPUT_RATIO, DEFAULT_FOCAL_TURNS, DEFAULT_RETAIN_RATIO, DEFAULT_VOCAB_TOP_N, DEFAULT_WINDOW_RATIO, DEFAULT_WINDOW_TOKENS } from './constants.js'
+import { DEFAULT_CHARS_PER_TOKEN, DEFAULT_FOCAL_TURNS, DEFAULT_RETAIN_RATIO, DEFAULT_VOCAB_TOP_N, DEFAULT_WINDOW_RATIO, DEFAULT_WINDOW_TOKENS } from './constants.js'
 import { createSessionRuntimeState, type PrunedNodeInfo, type SessionRuntimeState } from './session-state.js'
 export type { PrunedNodeInfo } from './session-state.js'
 import { pushBounded } from './telemetry.js'
@@ -321,12 +321,10 @@ export class ArgpEngine extends CompactionEngine {
   get auditWarnings(): string[] { return this.rt.auditWarnings }
   /** A7：已重建过的 compactionId 集合（per-session 分桶后天然跨会话隔离，幂等 + 告警不重复）。 */
   get rebuiltCompactionIds(): Set<string> { return this.rt.rebuiltCompactionIds }
-  /** 本次请求声明的输出预算（`agent/request` 捕获；适配器的钳制发生在其后，故这里拿到的是请求值）。 */
+  /** 本次请求声明的输出预算（`agent/request` 捕获；适配器的钳制发生在其后，故这里拿到的是请求值）。
+   *  2.3.3 起唯一消费者 = 钳制双闸门护栏判据；2.3.4 出口闸占用率线不再探测输出预算
+   *  （原三源档②）。 */
   private readonly requestMaxTokens = new WeakMap<Session, number>()
-  /** §9.37 出口闸·输出预算档③：llm `resolveModelInfo().defaultMaxTokens` 探测缓存
-   *  （请求缺 maxTokens 时 llm 服务在 agent/request 瀑布**之后**注入它——观测档盲区，
-   *  宿主 llm/src/index.ts resolveCallWithInfo 实证）。0 = 已探无（不重探）；缺键 = 未探。 */
-  private readonly modelDefaultMaxTokensCache = new WeakMap<Session, number>()
 
   private session: Session | null = null
   /** 会话运行时状态分桶（1-1）：stateOf 懒建；rt = 当前焦点会话的桶（bindRuntimeState 换装）。 */
@@ -454,9 +452,13 @@ export class ArgpEngine extends CompactionEngine {
         if (usage !== undefined && typeof usage.inputTokens === 'number') {
           const usageSt = this.stateOf(session)
           usageSt.lastRealPromptTokens = (usage.inputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
+          // 2.3.4 锚点 out 精确入账（占用率线口径）：本条应答的 output（含 reasoning）
+          // 以 usage.outputTokens 真值计入投影，锚点事件文本不再字符估算
+          // （measureTokens anchored 支路，budget.ts）；未知/非正 ⇒ 0，回退字符估算。
+          usageSt.lastRealOutTokens = typeof usage.outputTokens === 'number' && usage.outputTokens > 0 ? usage.outputTokens : 0
           if (typeof seq === 'number') usageSt.lastRealAnchorSeq = seq
           this.recordCacheSample(session, event, usage)
-          // 钳制咬合双闸门（2.3.3）：stop='length' ∧ face>95%·W_eff ⇒ 闩上，
+          // 钳制咬合双闸门（2.3.3）：stop='length' ∧ (face+out)>95%·W_eff ⇒ 闩上，
           // 本 handler 只写标志（sync 纯读，无 await——此处曾有的教训是异步路径
           // 焦点桶可被换装）。世界门控：off/shadow 是旧世界字节级复现契约
           // （审查 F5），不评估、不闩。判据与护栏定理见 clamp-gate.ts 头注。
@@ -649,7 +651,8 @@ export class ArgpEngine extends CompactionEngine {
           this.log.warn('[argp-factor] pre-step 压力剪失败（不阻断本步）: ' + (e instanceof Error ? e.message : String(e)))
         }
       }
-      // §9.37 出口闸（2026-11-25 起：接管世界缺省开=旧公式线；off/shadow 缺省关，
+      // §9.37 出口闸（2026-11-25 起：接管世界缺省开；2.3.4 起线形=占用率线 line=W_eff；
+      // off/shadow 缺省关，
       // ARGP_FACTOR_EGRESS=1 或设置「压缩阈值」>0 恒开）：必然超窗的请求根本不发——
       // 先剪后发，根除撞墙 400/钳位→重试→全量重灌链，并封死「宿主 max_tokens 钳制线
       // 低于 pressure 线」的贴线饿死带（大固定面会话，g7f58/g7e58 对照实锤）。
@@ -748,11 +751,13 @@ export class ArgpEngine extends CompactionEngine {
       for (let i = events.length - 1; i >= 0; i -= 1) {
         const event = events[i]
         if (event?.type !== 'assistant/message') continue
-        const usage = (event.data as { usage?: { inputTokens?: unknown; cacheReadTokens?: unknown; cacheWriteTokens?: unknown } } | undefined)?.usage
+        const usage = (event.data as { usage?: { inputTokens?: unknown; cacheReadTokens?: unknown; cacheWriteTokens?: unknown; outputTokens?: unknown } } | undefined)?.usage
         if (usage === undefined || typeof usage.inputTokens !== 'number') continue
         const read = typeof usage.cacheReadTokens === 'number' ? usage.cacheReadTokens : 0
         const write = typeof usage.cacheWriteTokens === 'number' ? usage.cacheWriteTokens : 0
         st.lastRealPromptTokens = usage.inputTokens + read + write
+        // 2.3.4 冷扫描同口径：out 精确读数随锚点一并回填。
+        st.lastRealOutTokens = typeof usage.outputTokens === 'number' && usage.outputTokens > 0 ? usage.outputTokens : 0
         st.lastRealAnchorSeq = typeof event.seq === 'number' ? event.seq : -1
         restored = true
         break
@@ -761,6 +766,7 @@ export class ArgpEngine extends CompactionEngine {
     if (!restored) {
       // 新会话 / 日志无 usage：清掉可能属于上一个 session 的失效锚点。
       st.lastRealPromptTokens = 0
+      st.lastRealOutTokens = 0
       st.lastRealAnchorSeq = -1
       return
     }
@@ -1078,7 +1084,7 @@ export class ArgpEngine extends CompactionEngine {
   }
 
   /**
-   * §9.37 出口闸（接管世界缺省开=旧公式线；off/shadow 缺省关；env=1 或设置
+   * §9.37 出口闸（接管世界缺省开=占用率线；off/shadow 缺省关；env=1 或设置
    * 「压缩阈值」>0 恒开；env=0 对照硬覆盖）——2026-11-15 裁定「关为缺省」的前提
    * （旧双闸误触发风险 + 真实墙≈声明窗时 400 兜底可达）已被接管判据表实机 +
    * 真实墙≫声明窗端点的钳制饿死证据推翻，2026-11-25 翻转。它根除的链见 P6-④
@@ -1088,7 +1094,8 @@ export class ArgpEngine extends CompactionEngine {
    * 轮一发，这串 prefill 在 usage 账里完全隐形）→ 拒收后剪 → 重试再全量重灌；端点窗边
    * 行为还分叉：有时静默把 max_tokens 钳到 窗−prompt 再打满（T23 out=1,617，marker 丢轮）。
    * 出口闸 = pre-step 位（上一请求 usage 已锚、下一请求未发）做确定性容量算术：
-   *   anchored 实测（含本步增量估值）≥ 声明窗 − 输出预算 − 提前量 ⇒ 请求根本不发，
+   *   anchored 实测（prompt+output 均 usage 真值 + 工具结果增量估算）≥ W_eff
+   *   （占用率线，2.3.4）⇒ 请求根本不发，
    *   先走标准压缩事务（compactIfNeeded('pressure') factor 分发：R 剪 0-LLM 在前，
    *   散文浓缩按 §9.36 双闸跟后）再发。剪的目标位是 retain（既有 deficit 口径）而非
    *   贴线微剪——首笔过线的驱逐深度=窗×(触发线−retain)量级，账（审查 F3）：方向与
@@ -1096,21 +1103,23 @@ export class ArgpEngine extends CompactionEngine {
    *   "只有确定性的才可以"原样保留）。anchored 标签≠真锚：事务后 prune-tx 把锚重置为
    *   chars 估算仍标 'anchored'（审查 F4）——敞口有界：事务后上下文已回落 retain 位，
    *   且下一笔成功请求即重锚真 usage；根治=锚 provenance 位（挂后）。
-   * 输出预算三源取 **max**（保守侧：多留早剪，漏留撞墙）：①`agent.options.maxTokens`
-   * ——宿主 buildRequest 正是拿它发请求（agent-loop agent.ts 组装段实证），headless
-   * 每轮新进程时首轮唯一可得；②requestMaxTokens 观测（agent/request 瀑布，本进程
-   * step≥2 才有）；③`llm.resolveModelInfo().defaultMaxTokens`——请求缺 maxTokens 时
-   * llm 服务在瀑布**之后**注入（resolveCallWithInfo 实证），②对它失明、①会被
-   * adapterDefaults 剥除。三源全缺（端点缺省 mct 在请求面不可见）才退
-   * DEFAULT_EGRESS_OUTPUT_RATIO×声明窗。2026-11-14 撞墙探针勘误：本端点 400 计数是
-   * prompt 单独（288,292 与显式 max_tokens=1024 同数），prompt+65,536 联合超窗**照跑**
-   * 并被服务端钳位到窗−prompt（精确到 token）——R2「273,639=prompt+65,536」系误读；
-   * 预留 mct 的依据改为「严格 provider 强制 prompt+mct≤窗 + 钳位区是静默截断区
-   * （T23）」，不再是「本端点按 prompt+mct 拒收」。
+   * 线形（占用率线裁定 2026-12-07，用户口径「usage 就是 prompt+output，再加上
+   * 工具结果的估算」）：占用率线 **line = W_eff**——输出预算预留（三源 max +
+   * 25% 兜底档）与 2% 提前量一并退役。账：贴线病态区实测只在窗最后 ~1.5%
+   * （马拉松 20/20 length 起步于 face ≥ 99.4%·W），按 max_tokens=64K 预留是
+   * 40 倍超配；三出口（400 / 钳制双闸门 / 本闸）为**或门**——钳死区的 length
+   * 变体由双闸门咬合自收，僵尸小步最多爬一两步即被「投影 ≥ W_eff」先剪截住，
+   * 爬行有界；投影精确面已由锚点 out 真值钉死（measureTokens，reasoning 不再
+   * 隐形），估算只剩工具结果增量——提前量撤除后欠估的代价 = 一次 400 回收，
+   * 正确性由或门兜底，不再靠保守预留买保险。声明>真实窗：线够不着真墙，
+   * 由首次 400 + observedCap 重锚 W_eff（§A）；真实>声明窗：端点宽容，
+   * 声明线即工作墙，贴线一两步被钳步同由双闸门/本闸接住。历史三源探测与
+   * 提前量论证（2026-11-14 撞墙探针勘误、mct 钳位=静默截断区）存 audit §10
+   * 历史行；三源探测的档位③探测方法随本裁定整体退役。
    * 逃生口互斥（审查 F5）：ARGP_FACTOR_PRESSURE=1 的"旧世界字节级复现"契约要求本闸
    * 不挂（调用点门控）——两 env 各管各的对照世界，不叠乘。
    * 400 overflow 通路在缺省关形态下是主自动触发（网即通路）；开闸时它退为最后兜底
-   * （网不拆：声明窗未知/断锚/剪空/线≤0 → 照发，由 overflow 链接管——严格不差于现状）。
+   * （网不拆：声明窗未知/断锚/剪空 → 照发，由 overflow 链接管——严格不差于现状）。
    * @returns true = 本步已发剪事务（调用方把同 step 的浓缩闸顺延，不吃二次重铸）。
    */
   /** 压缩阈值实时值（volatile thunk / 裸值两态兼容；0 或缺省 = 关）。 */
@@ -1199,26 +1208,13 @@ export class ArgpEngine extends CompactionEngine {
     if (observedEgress > 0) declaredWindow = Math.min(declaredWindow, observedEgress)
     const measurement = this.measureTokens(session, incomingTokens)
     if (measurement.source !== 'anchored') return false
-    // 两种线形（resolveEgress）：设置「压缩阈值」比例线（lineRatio 非空）直接取窗×比例，
-    // 不做输出预算三源探测；env=1 旧公式线保留三源取 max（预算语义见 docblock 头部）。
-    let outputBudget = 0
-    let line: number
-    if (lineRatio !== null) {
-      line = Math.round(declaredWindow * lineRatio)
-    } else {
-      const knownBudgets = [
-        (agent.options as { maxTokens?: number }).maxTokens,
-        this.requestMaxTokens.get(session),
-        await this.modelDefaultMaxTokens(agent), // await 后无 this.rt 裸读（measurement 已定格；compactIfNeeded 自回绑）
-      ].filter((n): n is number => typeof n === 'number' && n > 0)
-      outputBudget = knownBudgets.length > 0
-        ? Math.max(...knownBudgets)
-        : Math.floor(declaredWindow * DEFAULT_EGRESS_OUTPUT_RATIO)
-      line = declaredWindow - outputBudget - Math.round(declaredWindow * DEFAULT_EGRESS_MARGIN_RATIO)
-    }
-    if (line <= 0 || measurement.contextTokens < line) return false // 线≤0=输出预算吃满窗：闸自缚，400 网接（审查 F7 入账）
+    // 两种线形（resolveEgress）：设置「压缩阈值」比例线（lineRatio 非空）取窗×比例；
+    // 占用率线（2.3.4 占用率线裁定）= W_eff 本身——无输出预算预留、无提前量
+    // （账与三档退役依据见 docblock 头部）。
+    const line = lineRatio !== null ? Math.round(declaredWindow * lineRatio) : declaredWindow
+    if (measurement.contextTokens < line) return false
     this.log.info('[argp-factor-egress] 出口闸过线·先剪后发: projected=' + measurement.contextTokens
-      + ' ≥ line=' + line + '（声明窗=' + declaredWindow + (lineRatio !== null ? '，压缩阈值=' + lineRatio : '，输出预算=' + outputBudget) + '）')
+      + ' ≥ line=' + line + '（有效窗=' + declaredWindow + (lineRatio !== null ? '，压缩阈值=' + lineRatio : '，占用率线') + '）')
     const result = await this.compactIfNeeded(agent, 'pressure', signal, incomingTokens)
     // 2026-11-13 硬校验（长跑 T34 实锤）：事务后二次测量；仍 ≥ 声明窗 ⇒ 拒绝发送
     // （pre-step 返回 {kind:'reject'}），绝不把注定 400 的请求发出去。组剪正常时应远低于窗。
@@ -1233,36 +1229,6 @@ export class ArgpEngine extends CompactionEngine {
         + ' ≥ line=' + line + '（估计误差；本步放行，下轮再剪）')
     }
     return result !== null
-  }
-
-  /** §9.37 出口闸·输出预算档③：模型注册面的缺省输出预算（每会话探一次，0=已探无）。 */
-  private async modelDefaultMaxTokens(agent: CompactionAgentContext): Promise<number | undefined> {
-    const session = agent.session
-    const cached = this.modelDefaultMaxTokensCache.get(session)
-    if (cached !== undefined) return cached > 0 ? cached : undefined
-    const provider = agent.options.provider
-    const model = agent.options.model
-    if (provider === undefined || model === undefined) return undefined // 无路由信息：不探也不缓存（拿到路由的会话再探）
-    const llm = this.ctx.get('llm') as
-      | { resolveModelInfo?: (p: string, m: string, s: AbortSignal) => Promise<{ defaultMaxTokens?: number }> }
-      | undefined
-    if (llm?.resolveModelInfo === undefined) {
-      this.modelDefaultMaxTokensCache.set(session, 0)
-      return undefined
-    }
-    const ac = new AbortController()
-    const timer = setTimeout(() => { ac.abort() }, 5000) // P1.3 同口径：hang 转 rejection，pre-step 绝不被探测卡死
-    try {
-      const info = await llm.resolveModelInfo(provider, model, ac.signal)
-      const declared = info?.defaultMaxTokens
-      this.modelDefaultMaxTokensCache.set(session, typeof declared === 'number' && declared > 0 ? declared : 0)
-    } catch {
-      this.modelDefaultMaxTokensCache.set(session, 0)
-    } finally {
-      clearTimeout(timer)
-    }
-    const v = this.modelDefaultMaxTokensCache.get(session)
-    return v !== undefined && v > 0 ? v : undefined
   }
 
   /**
@@ -1418,8 +1384,8 @@ export class ArgpEngine extends CompactionEngine {
       let proseResult: CompactionResult | null = null
       // §9.36 闸二（ctx ≥ windowRatio×声明窗）契约="由调用点保证"：overflow 天然满足
       // （provider 已拒收）；'pressure' 现由 §9.37 出口闸驱进且线可低至任意 >0（设置
-      // 压缩阈值比例线）或 ≈0.73×窗（env=1 旧公式线）——闸二必须在此补检，LLM 浓缩链
-      // 不得被自动通路提前触达（审查 F2；手动 compactNow 免闸二不受影响）。
+      // 压缩阈值比例线；占用率线=W_eff 时补检天然成立，2.3.4）——闸二必须在此补检，
+      // LLM 浓缩链不得被自动通路提前触达（审查 F2；手动 compactNow 免闸二不受影响）。
       const proseGateOk = trigger === 'context-overflow' || measurement.contextTokens >= windowTokens
       if (declaredKnown && proseGateOk) {
         try {

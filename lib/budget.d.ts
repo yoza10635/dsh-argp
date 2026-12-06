@@ -96,6 +96,7 @@ export interface BudgetHost {
         resolvedWindowTokens: number;
         lastRealAnchorSeq: number;
         lastRealPromptTokens: number;
+        lastRealOutTokens: number;
     };
     charsPerToken: number;
     tokenMeter: TokenMeter | undefined;
