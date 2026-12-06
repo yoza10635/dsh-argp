@@ -6,7 +6,10 @@
 
 > **2.0.0 说明**：1.x 图引擎已退役，老方案冻结在 npm `1.11.2`（tag `v1.11.2`）。2.x 只维护 factor 引擎；老 profile 的 graph 旋钮宽容读 + 告警忽略。
 
-## [Unreleased]
+## [2.3.3] - 2026-12-06（patch 直发：钳制咬合双闸门——400 臂兜底，宿主以钳代拒不再漏网；随批含设计债清理批；无新增配置面）
+
+### Added
+- **钳制咬合双闸门（400 臂兜底，`clamp-gate.ts`）**：马拉松实测（MC-Clone v4.1，400 拒收触发形态）实锤**以钳代拒**死区——宿主把 `max_tokens` 钳到 `W − prompt`，钳完的请求 prompt+budget ≡ W **恰好合法**，端点拒收（400）永远不来；贴窗 76 步中 20 步可见腰斩（`stop='length'`：13 步预算被 reasoning 吃光、7 步句子切半），56 步僵尸小步（预算只够一枚小工具调用，**形态上完全清白**）。本闸门为合取判据 **`stop='length' ∧ face > 95%·W_eff`**：在护栏不等式 `5%·W_eff < budget` 成立时，95% 线以上的 length **必然**出自宿主钳制（`face > 95%W ⇒ 预算 = W−face < 5%W < budget` ⇒ 必被钳 ⇒ `face + out ≡ W`），占位线自动完成「钳制截断 vs 模型自打预算（退化循环，不该由本闸门处置）」的消歧，无需 usage 加法。`5%·W_eff ≥ budget`、预算未知或窗未知时**降级为只观测不触发**（定理前提断裂——这是声明的契约而非缺陷）。判定在 `assistant/message` 事件处理器内（sync 纯写标志；仅接管形态评估——off/shadow 是旧世界字节级复现契约，连护栏警告都不发），消费点在 pre-step **一切计划通道之前**：闩上即消费一次 `context-overflow` 回收事务（宿主 `CompactionTrigger` 类型钉死两值、语义成立——钳制即事实拒收；不占溢出重试配额、消费即清、再触发须再截一次；事务异常仅 warn 不阻断本步，400 网仍在、严格不差于现状）。**分账**：`compaction/summary` 新增 `recoveryKind` 字段（`'endpoint-400'` / `'clamp'`），两条回收通道身分可分账（审计口径非计费口径；宿主字段词典宽容通道有 `compactSourceCommandId` 先例）。**已知盲区如实披露**：僵尸小步 `stop='toolUse'` 形态清白、本闸门对其失明（实测贴窗步 56/76 属此类）；零伤害识别只有发送前预算算术（τ 线，未实现）。停止原因取实测权威位 `message.source.replayState.response.stopReason`（1946/1946 样本在场、顶层恒缺），保留顶层回兜。锁 `test/clamp-gate.test.ts` 十四例（真值表 CG-U1..U8 / 提取位 CG-E1..E2 / 接线 CG-I1..I4）；tests 445→459。
 
 ### Fixed
 - **窄接口的类型谎言修复（`shadowedSeqsOf`）**：两个窄宿主接口（`factor/recall-labels.ts`、`session-lifecycle.ts`）把被遮蔽 seq 集声明成 `Set<number>`，而实现返回的是位图 `SeqSet`（只有 `size`/`has`/`add`）——把 `SeqBitset` 赋给 `Set<number>` 实际报 `TS2740`（缺 `clear`/`delete`/`forEach`/`entries` 等），只因 `as unknown as` 才编译通过。改为如实声明 `SeqSet`：全部消费点只用 `.has`、零 Set 专有方法依赖，无夹具受影响。这是一处**编译期可验证**的漂移（其余 `as unknown as` 窄接口强转仍无机器看守）。
