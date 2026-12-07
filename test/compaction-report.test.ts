@@ -6,7 +6,7 @@
  * 与「压缩了多少历史」无关。
  *
  * 本锁保证 UI 摘要满足：① 无内部术语（§/墓碑/surface/原子/0-LLM/sourceEventSeqs）；
- * ② 释放量估算不进 UI（2026-12-08 裁定——原「万/千」呈现批随之撤除，formatTokenCount 同删）；
+ * ② 释放量估算不进 UI（2026-12-07 裁定——原「万/千」呈现批随之撤除，formatTokenCount 同删）；
  * ③ 必带「原文还在、可逐字找回」。
  *
  * 变异映射：
@@ -50,7 +50,7 @@ test('estimateSurfaceRelease：CJK 内容不按 4 字/token 低估', () => {
   assert.ok(tokens > 250, `中文 500 字应估 >250 tok，实测 ${tokens}`)
 })
 
-// ── 手动份额回执（2026-12-08 裁定）：前导句逐字节 + 自动回执不受染指 ──────────────
+// ── 手动份额回执（2026-12-07 裁定）：前导句逐字节 + 自动回执不受染指 ──────────────
 
 test('CR-M1 手动 factor-prune 回执：份额前导 + 已剪 N/TOTAL', () => {
   const text = compactionSummaryText('factor-prune', { count: 7, intervals: 3, toolCalls: 3, toolCallsVisible: 7, releaseTokens: 4200, toolShare: 0.61 })

@@ -181,7 +181,7 @@ export interface CondenseDispatch {
   form?: 'host'
   /** 仅 approved 时有意义：分派器核定的输出预算。 */
   maxOutputTokens?: number
-  /** 手动份额闸（2026-12-08 裁定）：compactNow 剪枝前快照的工具面占比（0-1）。
+  /** 手动份额闸（2026-12-07 裁定）：compactNow 剪枝前快照的工具面占比（0-1）。
    *  有值 = 手动世界：闸一改读份额——在线下且 < θ 放行摘要、≥ θ 拒摘要（拒因进文案）；
    *  同时进 factor-prose 回执前导句。缺省 = 自动/直调：旧闸一逐字节不变。 */
   manualToolShare?: number
@@ -390,7 +390,7 @@ export class ProseCondenser {
    * `dispatch`（§B-2/§C 接管）：分派器已按 F/缺口地板/transcript 判据核准浓缩——
    * 闸一双闸主权移交判据表，本方法跳过闸一；输出预算用分派器给的
    * `maxOutputTokens`（W_eff−transcript−指令 的剩余空间，可能小于 H5 标准式）。
-   * 手动份额闸（2026-12-08 裁定）：`manualToolShare` 由手动 compactNow 传入（剪枝前
+   * 手动份额闸（2026-12-07 裁定）：`manualToolShare` 由手动 compactNow 传入（剪枝前
    * 一次性快照的工具面占比，字符域 toolFaceChars/faceChars，与分派器 token 域
    * toolFaceTokens/contextTokens 同构近似）。闸一改读份额语义——散文在线下且
    * share < θ 立即摘要（旧行为：手动死等 50% 线，用户按了没反应）；share ≥ θ 拒摘要
@@ -452,7 +452,7 @@ export class ProseCondenser {
     if (needChars <= 0 && !approved) {
       const prosePct = Math.round(((sysChars + proseCharsAll) / Math.max(windowChars, 1)) * 100)
       const manualShare = dispatch?.manualToolShare
-      // 手动份额闸（2026-12-08 裁定）：摘要腿与自动分派器同源（dispatch.ts planForm 第
+      // 手动份额闸（2026-12-07 裁定）：摘要腿与自动分派器同源（dispatch.ts planForm 第
       // 3.5 步）——工具面主导（≥ θ）时剪枝扛杠杆、摘要被拒；工具面不主导时散文在线下
       // 也立即摘要。判据在 compactNow 剪枝前快照的面上做（剪完工具面自然回落，若在
       // 剪后重算，「拒摘要」会被自己的剪枝腿旁路）。不传 manualToolShare ⇒ 旧闸一原句。
@@ -600,7 +600,7 @@ export class ProseCondenser {
     tombstones.push({ type: 'user', text: proseCheckpointText(summary) })
     this.host.log.info('[argp-factor-prose] 浓缩 ' + plan.spanSeqs.length + ' 整轮节点（' + spanChars
       + ' chars）→ 单检查点；散点 ' + plan.partialSeqs.length + ' 个原样保留（无指针）；stop=' + plan.stopReason)
-    // 手动回执前导句（2026-12-08）：份额存在 ⇒ factor-prose 句带「工具内容占比 X%」前导；
+    // 手动回执前导句（2026-12-07）：份额存在 ⇒ factor-prose 句带「工具内容占比 X%」前导；
     // 自动路径不传 ⇒ 回执逐字节不变。
     return pruneIntervals(this.host, session, intervals, intervals.length, false, tombstones, 'factor-prose', summaryMeta,
       dispatch?.manualToolShare !== undefined ? { toolShare: dispatch.manualToolShare } : undefined)
@@ -646,7 +646,7 @@ export class ProseCondenser {
     // 份额闸工具面（design-2.2.x §1.3 口径定案）：toolCallA（含 args）+ rPair 文本和。
     // 两向偏差入档：toolCallA 含 final-A 散文=高估；带附件 R 落 barrier 类=低估
     //（附件密集时份额闸更易触发抑制——方向安全：宁多剪不早摘）。
-    // faceChars（2026-12-08 手动份额闸分母）= sysChars + 全原子文本和（含检查点/桩/注入
+    // faceChars（2026-12-07 手动份额闸分母）= sysChars + 全原子文本和（含检查点/桩/注入
     // 副本）——字符域近似自动路径的 contextTokens（token 域真值面），只作比值不作绝对量。
     let toolFaceChars = 0
     let faceChars = sysChars

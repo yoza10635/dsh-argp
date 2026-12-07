@@ -76,7 +76,7 @@ export function proseTextOf(event: ProseEventLike): string | null {
 /**
  * 纯块形投影（proseTextOf 的逐字节同源实现，atomize 侧直接喂 content 块数组）：
  * 只收 text 块、'\n' 连接、无 text 块返回 null。prose-keep 的 `Atom.proseText`
- * 由此生产，保证与扫描面的散文口径单源（2026-12-08）。
+ * 由此生产，保证与扫描面的散文口径单源（2026-12-07）。
  */
 export function proseTextFromBlocks(raw: readonly unknown[]): string | null {
   const parts: string[] = []

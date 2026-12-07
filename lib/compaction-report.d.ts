@@ -5,7 +5,7 @@
  * 是「装了插件的普通用户」，不是插件开发者。所以这里**只说人话**：
  *  - 不出现 §编号、墓碑、surface、原子、sourceEventSeqs、0-LLM 之类内部术语；
  *  - 进 UI 的数字只有**用户可自证的量**（条/次/段计数、N/TOTAL、占比 %）；**释放量估算
- *    不进 UI**（2026-12-08 裁定）：`estimateSurfaceRelease` 与下一次真实请求的 prompt
+ *    不进 UI**（2026-12-07 裁定）：`estimateSurfaceRelease` 与下一次真实请求的 prompt
  *    降幅同阶，却与宿主 token-meter 的即时降幅不同阶（÷4 口径、下一发 usage 才回锚）——
  *    用户对照 UI 读数必「对不上」，一句不准连累找回承诺句的信任面；精确账目只进 debug 行；
  *  - 永远带上「原文还在、可以逐字找回」这句——这是用户真正关心的安全感。
@@ -43,7 +43,7 @@ export interface ReportStats {
     toolCalls?: number;
     /** 本次释放的 token 净估算（estimateSurfaceRelease）。 */
     releaseTokens: number;
-    /** 手动 /compact 份额上下文（2026-12-08 裁定）：剪枝前一次性快照的工具面占比（0-1）。
+    /** 手动 /compact 份额上下文（2026-12-07 裁定）：剪枝前一次性快照的工具面占比（0-1）。
      *  有值 = 手动回执，前导「工具内容占比 X%（低于/不低于 50%）」；缺省 = 自动路径，
      *  factor-prune/factor-prose 回执逐字节不变（份额判据是手动语义，自动文案不附会归因）。 */
     toolShare?: number;
@@ -52,7 +52,7 @@ export interface ReportStats {
     toolCallsVisible?: number;
 }
 /**
- * 压缩回执的用户文案。句式统一为「做了什么 + 原文还在」——释放量估算从句 2026-12-08 整体撤出 UI
+ * 压缩回执的用户文案。句式统一为「做了什么 + 原文还在」——释放量估算从句 2026-12-07 整体撤出 UI
  * （估算与宿主 token-meter 即时降幅不同阶，见文首原则；精确账目在 debug 行的 surface_release_est）。
  *
  * 计数口径纪律（2026-11-27 rev-search 复核）：用户读到的"次/段/条"必须与他的心智模型同量纲

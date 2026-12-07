@@ -97,7 +97,7 @@ export declare const FACTOR_COMPACTED_MARKER = "\u5DF2\u538B\u7F29\u526A\u679D\u
  */
 export declare const FACTOR_STUB_RUN_MIN = 2;
 /**
- * prose-keep 资格线（2026-12-08 用户裁定）：A 原子纯散文（`Atom.proseText`，不含
+ * prose-keep 资格线（2026-12-07 用户裁定）：A 原子纯散文（`Atom.proseText`，不含
  * tool-call args）≥ 该值 ⇒ 组剪/forced-A 检查点携其原文尾行——轮中混合消息
  * （text+tool-call）的重要正文随组死亡是实测痛点（161 会话语料：378 条 qualifying，
  * 组剪候选的 64% 已被现机制吃掉）。阈值在真实语料上定谳。

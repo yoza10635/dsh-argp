@@ -569,7 +569,7 @@ export function planProtocolGroups(
 }
 
 /**
- * prose-keep 携散文尾行（2026-12-08 用户裁定）：组剪/forced-A 检查点在 base 之后
+ * prose-keep 携散文尾行（2026-12-07 用户裁定）：组剪/forced-A 检查点在 base 之后
  * 追加 qualifying A（纯散文 ≥ {@link FACTOR_PROSE_KEEP_MIN_CHARS}）的原文——轮中
  * 混合消息的重要正文不再随组死亡；args 随 A 同死不进引文，超上限截断加省略号。
  * base 原样在**前**：全部前缀判据（swallowableX 标记回溯、resume 指针找回、
@@ -1053,7 +1053,7 @@ export class FactorEngine {
       const hasR = atom.toolCallIds.some(cid => rCalls.has(cid))
       if (hasR) continue
       intervals.push({ seqs: [seq], chars: atom.text.length, atoms: [atom] })
-      // forced-A 单节点检查点同走 prose-keep（2026-12-08）：无 R 在面的 A 散文字格同带。
+      // forced-A 单节点检查点同走 prose-keep（2026-12-07）：无 R 在面的 A 散文字格同带。
       tombstones.push({ type: 'user', text: appendProseKeep(FACTOR_COMPACTED_MARKER, atom.proseText) })
       consumed.add(seq)
     }
@@ -1102,7 +1102,7 @@ export class FactorEngine {
       this.slimWall(session)
       return null
     }
-    // 手动回执份额上下文（2026-12-08 compactNow 接线）：分母 = 事务开始在面的非桩 R 原子数
+    // 手动回执份额上下文（2026-12-07 compactNow 接线）：分母 = 事务开始在面的非桩 R 原子数
     //（桩是已压缩占位，用户心智里不是「在面工具」）。自动路径不传 ⇒ 回执逐字节不变。
     const reportShare = opts?.reportShare !== undefined
       ? { toolShare: opts.reportShare.toolShare, toolCallsVisible: atoms.filter(a => a.type === 'R' && !stubSeqs.has(a.seq)).length }
@@ -1635,7 +1635,7 @@ export class FactorEngine {
       if (INTERACTIVE_PREVIEW_TOOLS.has(tool) && !interactiveTools.includes(tool)) interactiveTools.push(tool)
     }
     const base = interactiveTools.length > 0 ? interactiveCheckpointText(interactiveTools) : FACTOR_COMPACTED_MARKER
-    // prose-keep（2026-12-08）：组头 A 的纯散文够格 ⇒ 检查点携原文（见 appendProseKeep）。
+    // prose-keep（2026-12-07）：组头 A 的纯散文够格 ⇒ 检查点携原文（见 appendProseKeep）。
     const aAtom = group.atoms.find(x => x.seq === group.aSeq)
     return appendProseKeep(base, aAtom?.proseText)
   }

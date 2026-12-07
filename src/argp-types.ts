@@ -24,7 +24,7 @@ export interface Atom {
   sourceSeq?: number
   /**
    * 仅 A 原子有值：text 块逐字投影（'\n' 连接，proseTextOf 同源口径；P4★：不含
-   * tool-call args、不含 reasoning）。prose-keep（2026-12-08 裁定）组检查点携散文
+   * tool-call args、不含 reasoning）。prose-keep（2026-12-07 裁定）组检查点携散文
    * 的资格判据与引文源；缺省 = 无 text 块。
    */
   proseText?: string

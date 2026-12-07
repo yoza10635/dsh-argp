@@ -259,7 +259,7 @@ export declare function planProtocolGroups(atoms: readonly Atom[], surfaceSeqs: 
     demotedSeqs?: ReadonlySet<number> | null;
 }): ProtocolGroupPlan;
 /**
- * prose-keep 携散文尾行（2026-12-08 用户裁定）：组剪/forced-A 检查点在 base 之后
+ * prose-keep 携散文尾行（2026-12-07 用户裁定）：组剪/forced-A 检查点在 base 之后
  * 追加 qualifying A（纯散文 ≥ {@link FACTOR_PROSE_KEEP_MIN_CHARS}）的原文——轮中
  * 混合消息的重要正文不再随组死亡；args 随 A 同死不进引文，超上限截断加省略号。
  * base 原样在**前**：全部前缀判据（swallowableX 标记回溯、resume 指针找回、

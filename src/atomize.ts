@@ -98,7 +98,7 @@ export function atomize(host: GraphBuildHost, session: Session): Atom[] {
       const content = Array.isArray(msg?.content) ? (msg?.content as { type: string; id?: string }[]) : []
       const toolCallIds = content.filter(b => b.type === 'tool-call' && typeof b.id === 'string').map(b => b.id as string)
       const atom: Atom = { id: atoms.length, seq, type: 'A', turn, text, toolCallIds }
-      // prose-keep 投影（2026-12-08）：纯 text 块逐字投影（proseTextOf 同源口径，
+      // prose-keep 投影（2026-12-07）：纯 text 块逐字投影（proseTextOf 同源口径，
       // 不含 args），组剪/forced-A 检查点携散文的资格判据与引文源。
       const prose = proseTextFromBlocks(content)
       if (prose !== null) atom.proseText = prose

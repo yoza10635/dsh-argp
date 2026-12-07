@@ -1,5 +1,5 @@
 /**
- * prose-keep 回归锁（2026-12-08 用户裁定，「组检查点携散文」路线）：
+ * prose-keep 回归锁（2026-12-07 用户裁定，「组检查点携散文」路线）：
  *   PK-U1..U3 appendProseKeep 纯函数：资格线 149/150 边界与 undefined、逐字尾行
  *      （base 在前——前缀判据面护住）、超 QUOTE_MAX 截断省略号；
  *   PK-I1 引擎级：qualifying 旧组检查点携散文（逐字形状锁 + marker 前缀不破）、

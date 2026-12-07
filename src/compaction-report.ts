@@ -5,7 +5,7 @@
  * 是「装了插件的普通用户」，不是插件开发者。所以这里**只说人话**：
  *  - 不出现 §编号、墓碑、surface、原子、sourceEventSeqs、0-LLM 之类内部术语；
  *  - 进 UI 的数字只有**用户可自证的量**（条/次/段计数、N/TOTAL、占比 %）；**释放量估算
- *    不进 UI**（2026-12-08 裁定）：`estimateSurfaceRelease` 与下一次真实请求的 prompt
+ *    不进 UI**（2026-12-07 裁定）：`estimateSurfaceRelease` 与下一次真实请求的 prompt
  *    降幅同阶，却与宿主 token-meter 的即时降幅不同阶（÷4 口径、下一发 usage 才回锚）——
  *    用户对照 UI 读数必「对不上」，一句不准连累找回承诺句的信任面；精确账目只进 debug 行；
  *  - 永远带上「原文还在、可以逐字找回」这句——这是用户真正关心的安全感。
@@ -66,7 +66,7 @@ export interface ReportStats {
   toolCalls?: number
   /** 本次释放的 token 净估算（estimateSurfaceRelease）。 */
   releaseTokens: number
-  /** 手动 /compact 份额上下文（2026-12-08 裁定）：剪枝前一次性快照的工具面占比（0-1）。
+  /** 手动 /compact 份额上下文（2026-12-07 裁定）：剪枝前一次性快照的工具面占比（0-1）。
    *  有值 = 手动回执，前导「工具内容占比 X%（低于/不低于 50%）」；缺省 = 自动路径，
    *  factor-prune/factor-prose 回执逐字节不变（份额判据是手动语义，自动文案不附会归因）。 */
   toolShare?: number
@@ -75,7 +75,7 @@ export interface ReportStats {
   toolCallsVisible?: number
 }
 
-/** 手动回执前导句（2026-12-08，用户裁定文案）：无份额上下文（自动路径）返回空串。
+/** 手动回执前导句（2026-12-07，用户裁定文案）：无份额上下文（自动路径）返回空串。
  *  比较词按**原值**判、显示位一位小数——49.6% 四舍五入成 50% 时不得渲染成「不低于」，
  *  θ=0.5 边界按 ≥ 归「不低于」（与 dispatch.ts 份额闸同判据）。 */
 function shareLead(stats: ReportStats): string {
@@ -86,7 +86,7 @@ function shareLead(stats: ReportStats): string {
 }
 
 /**
- * 压缩回执的用户文案。句式统一为「做了什么 + 原文还在」——释放量估算从句 2026-12-08 整体撤出 UI
+ * 压缩回执的用户文案。句式统一为「做了什么 + 原文还在」——释放量估算从句 2026-12-07 整体撤出 UI
  * （估算与宿主 token-meter 即时降幅不同阶，见文首原则；精确账目在 debug 行的 surface_release_est）。
  *
  * 计数口径纪律（2026-11-27 rev-search 复核）：用户读到的"次/段/条"必须与他的心智模型同量纲
@@ -104,14 +104,14 @@ export function compactionSummaryText(kind: ReportKind, stats: ReportStats): str
       // 所以走不了「按标签取回」那条路，只能让模型用 search_history 按内容关键词搜回原文
       // （命中受扫描上限约束、可续翻）。其余 kind 的「逐字找回」承诺由标签召回兑现，
       // 两者不是同一条路径——同一句话会让用户以为一样好找。
-      // 手动（带份额，2026-12-08 用户裁定文案）：前导占比 + 「上下文已摘要」；安全感句不动。
+      // 手动（带份额，2026-12-07 用户裁定文案）：前导占比 + 「上下文已摘要」；安全感句不动。
       return stats.toolShare === undefined
         ? `已浓缩 ${stats.count} 段早期对话。原文仍在日志里，需要时让模型用 search_history 按内容关键词逐字找回。`
         : shareLead(stats) + `上下文已摘要：浓缩 ${stats.count} 段早期对话。原文仍在日志里，需要时让模型用 search_history 按内容关键词逐字找回。`
     case 'injection-dedupe':
       return `已清理 ${stats.count} 条重复的系统注入内容。原文仍在日志里，需要时可逐字找回。`
     case 'factor-prune':
-      // 手动（带份额，2026-12-08）：前导占比 + 「已剪 N/TOTAL」——份额 ≥50% 时这一句
+      // 手动（带份额，2026-12-07）：前导占比 + 「已剪 N/TOTAL」——份额 ≥50% 时这一句
       // 就是「没做摘要」的拒因（用户按了 /compact 只见剪工具，前导给出为什么）。
       // TOTAL=事务开始在面工具数（焦点/附件/硬保护仍在分母里，顺带回答「才剪这么点」）；
       // Math.max 防桩克隆把 N 顶过 TOTAL 的口径毛刺。
