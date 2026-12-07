@@ -6,27 +6,21 @@
  * 与「压缩了多少历史」无关。
  *
  * 本锁保证 UI 摘要满足：① 无内部术语（§/墓碑/surface/原子/0-LLM/sourceEventSeqs）；
- * ② 数字走「万/千」可读格式；③ 必带「原文还在、可逐字找回」。
+ * ② 释放量估算不进 UI（2026-12-08 裁定——原「万/千」呈现批随之撤除，formatTokenCount 同删）；
+ * ③ 必带「原文还在、可逐字找回」。
  *
  * 变异映射：
  *  - 有人把 §/墓碑 之类的黑话加回 compactionSummaryText ⇒ 用例 2 红；
  *  - 去掉「原文还在」这句 ⇒ 用例 3 红；
- *  - formatTokenCount 退回裸数字 ⇒ 用例 1 红。
+ *  - 把「约释放 X」估算从句加回任一支 ⇒ 对应精确串用例（CR-M1/M2/M4 等）红。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
-import { formatTokenCount, compactionSummaryText, estimateSurfaceRelease, type ReportKind } from '../src/compaction-report.ts'
+import { compactionSummaryText, estimateSurfaceRelease, type ReportKind } from '../src/compaction-report.ts'
 
 const KINDS: ReportKind[] = ['tombstone-merge', 'factor-prune', 'factor-prose']
 const JARGON = ['§', '墓碑', 'surface', '原子', '0-LLM', 'sourceEventSeqs', 'tok ', '聚合占位', '协议组剪']
-
-test('formatTokenCount：万/千/个 三档可读格式', () => {
-  assert.equal(formatTokenCount(327), '327 token')
-  assert.equal(formatTokenCount(1500), '1.5 千 token')
-  assert.equal(formatTokenCount(79_122), '7.9 万 token')
-  assert.equal(formatTokenCount(194_285), '19.4 万 token')
-})
 
 test('compactionSummaryText：四种事务均无内部术语', () => {
   for (const kind of KINDS) {
@@ -60,12 +54,12 @@ test('estimateSurfaceRelease：CJK 内容不按 4 字/token 低估', () => {
 
 test('CR-M1 手动 factor-prune 回执：份额前导 + 已剪 N/TOTAL', () => {
   const text = compactionSummaryText('factor-prune', { count: 7, intervals: 3, toolCalls: 3, toolCallsVisible: 7, releaseTokens: 4200, toolShare: 0.61 })
-  assert.equal(text, '工具内容占比 61.0%（不低于 50%），已剪 3/7 次工具调用及其返回内容（约释放 4.2 千 token）。原文仍在日志里，需要时可逐字找回。')
+  assert.equal(text, '工具内容占比 61.0%（不低于 50%），已剪 3/7 次工具调用及其返回内容。原文仍在日志里，需要时可逐字找回。')
 })
 
 test('CR-M2 手动 factor-prose 回执：份额前导 + 上下文已摘要', () => {
   const text = compactionSummaryText('factor-prose', { count: 12, intervals: 1, releaseTokens: 31_000, toolShare: 0.408 })
-  assert.equal(text, '工具内容占比 40.8%（低于 50%），上下文已摘要：浓缩 12 段早期对话（约释放 3.1 万 token）。原文仍在日志里，需要时让模型用 search_history 按内容关键词逐字找回。')
+  assert.equal(text, '工具内容占比 40.8%（低于 50%），上下文已摘要：浓缩 12 段早期对话。原文仍在日志里，需要时让模型用 search_history 按内容关键词逐字找回。')
 })
 
 test('CR-M3 比较词按原值判：49.6% 仍是「低于」、50.0% 归「不低于」（θ 边界同份额闸）', () => {
@@ -77,7 +71,7 @@ test('CR-M3 比较词按原值判：49.6% 仍是「低于」、50.0% 归「不�
 test('CR-M4 自动回执不带前导（前导闸门=toolShare；toolCallsVisible 单独在场不触发）', () => {
   assert.equal(
     compactionSummaryText('factor-prune', { count: 5, intervals: 2, toolCalls: 5, toolCallsVisible: 9, releaseTokens: 900 }),
-    '已压缩 5 次工具调用及其返回内容（约释放 900 token）。原文仍在日志里，需要时可逐字找回。',
+    '已压缩 5 次工具调用及其返回内容。原文仍在日志里，需要时可逐字找回。',
   )
   const autoProse = compactionSummaryText('factor-prose', { count: 4, intervals: 1, releaseTokens: 800 })
   assert.ok(!autoProse.startsWith('工具内容占比'), '自动摘要句不得附会份额归因：' + autoProse)

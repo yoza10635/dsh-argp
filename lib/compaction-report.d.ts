@@ -4,7 +4,10 @@
  * 原则：`compaction/summary.summary[].text` 会直接显示在会话 UI 的压缩节点上，读它的人
  * 是「装了插件的普通用户」，不是插件开发者。所以这里**只说人话**：
  *  - 不出现 §编号、墓碑、surface、原子、sourceEventSeqs、0-LLM 之类内部术语；
- *  - 数字统一走「万 / 千 / 个 token」，不给人看裸的 5-6 位数；
+ *  - 进 UI 的数字只有**用户可自证的量**（条/次/段计数、N/TOTAL、占比 %）；**释放量估算
+ *    不进 UI**（2026-12-08 裁定）：`estimateSurfaceRelease` 与下一次真实请求的 prompt
+ *    降幅同阶，却与宿主 token-meter 的即时降幅不同阶（÷4 口径、下一发 usage 才回锚）——
+ *    用户对照 UI 读数必「对不上」，一句不准连累找回承诺句的信任面；精确账目只进 debug 行；
  *  - 永远带上「原文还在、可以逐字找回」这句——这是用户真正关心的安全感。
  *
  * 开发者要的精确口径（surface 记账 / 历史体量 / 区间数）留在 `host.log.info` 的 debug 行，
@@ -17,8 +20,6 @@ import type { Session } from '@deepseek-ai/dsh-session';
  *  `pruneIntervals` 调用点全显式传 kind，该缺省不可达，故一并删除（历史日志里已落盘的
  *  回执是写死文本，无回读路径，不受影响）。 */
 export type ReportKind = 'tombstone-merge' | 'factor-prune' | 'factor-prose' | 'injection-dedupe' | 'in-place-slim';
-/** token 数的用户可读格式：>=1 万用「万」，>=1 千用「千」，否则原数。 */
-export declare function formatTokenCount(n: number): string;
 /**
  * 本次从可见上下文里拿掉的 token 量（**净释放**，CJK 自适应估算）。
  *
@@ -51,7 +52,8 @@ export interface ReportStats {
     toolCallsVisible?: number;
 }
 /**
- * 压缩回执的用户文案。句式统一为「做了什么 + 省了多少 + 原文还在」。
+ * 压缩回执的用户文案。句式统一为「做了什么 + 原文还在」——释放量估算从句 2026-12-08 整体撤出 UI
+ * （估算与宿主 token-meter 即时降幅不同阶，见文首原则；精确账目在 debug 行的 surface_release_est）。
  *
  * 计数口径纪律（2026-11-27 rev-search 复核）：用户读到的"次/段/条"必须与他的心智模型同量纲
  * ——组剪的 atoms 含 1 枚 A + n 枚 R，直接报 atoms 会把一次调用说成"2 处工具调用"（约 2× 虚高），
