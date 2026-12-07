@@ -232,7 +232,9 @@ export declare function planFocusTail(atoms: readonly Atom[], surfaceSeqs: reado
  * A+R 组剪选择（2026-11-13 用户裁定，design-group-prune）：
  *  - R 入选（或已是因子桩）且 A 的全部 callId 闭包成立 ⇒ A+R 整组驱逐；
  *  - 旧 A+桩组（K pack）即使 R 未入选也驱逐（死重 GC，回收 K 面 args）；
- *  - A 有 live R（未入选）⇒ A 保留，selected R 走空 tool 桩；
+ *  - selected R 的 A 未被组吸收（附件/位置/连续性门跳过）⇒ rOnly；旧「空 tool 桩」
+ *    形态已随 2026-11-26 存档毒裁定废止——发射端 issuer 在世 ⇒ held（计入真实缺口），
+ *    离场 ⇒ 压缩检查点（见 decide 的 rOnly 环）；
  *  - 缺失 R 的 A（中断轮）只有在 forced（in selected）时才整组驱逐；
    *  - 焦点/open 保护：默认（focusSeqs=null）非 forced 组必须 turn < protectFromTurn
    *    且不在 open turn；焦点尾窗降级（focusSeqs≠null）时改按焦点原子集保护，焦点外
@@ -255,6 +257,14 @@ export declare function planProtocolGroups(atoms: readonly Atom[], surfaceSeqs: 
      */
     demotedSeqs?: ReadonlySet<number> | null;
 }): ProtocolGroupPlan;
+/**
+ * prose-keep 携散文尾行（2026-12-08 用户裁定）：组剪/forced-A 检查点在 base 之后
+ * 追加 qualifying A（纯散文 ≥ {@link FACTOR_PROSE_KEEP_MIN_CHARS}）的原文——轮中
+ * 混合消息的重要正文不再随组死亡；args 随 A 同死不进引文，超上限截断加省略号。
+ * base 原样在**前**：全部前缀判据（swallowableX 标记回溯、resume 指针找回、
+ * 桩游程同文归并）不受影响；引文不同的检查点天然不并条（同文判据）。
+ */
+export declare function appendProseKeep(base: string, prose: string | undefined): string;
 export declare class FactorEngine {
     /**
      * 被剪账本**按会话分桶**：账本键是 rootSeq（会话内 seq），引擎却是宿主进程级单例。

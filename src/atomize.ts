@@ -11,6 +11,7 @@ import type { Session } from '@deepseek-ai/dsh-session'
 import type { Atom } from './argp-types.js'
 import { sessionEvents, eventText } from './log-access.js'
 import { ARG_NS, isArgpUserInfo, isOwnSourceKind } from './llm/types.js'
+import { proseTextFromBlocks } from './factor/prose-scan.js'
 
 /**
  * 原子化访问引擎状态所需的窄接口。
@@ -96,7 +97,12 @@ export function atomize(host: GraphBuildHost, session: Session): Atom[] {
       const msg = (data as { message?: { content?: unknown[] } })?.message
       const content = Array.isArray(msg?.content) ? (msg?.content as { type: string; id?: string }[]) : []
       const toolCallIds = content.filter(b => b.type === 'tool-call' && typeof b.id === 'string').map(b => b.id as string)
-      atoms.push({ id: atoms.length, seq, type: 'A', turn, text, toolCallIds })
+      const atom: Atom = { id: atoms.length, seq, type: 'A', turn, text, toolCallIds }
+      // prose-keep 投影（2026-12-08）：纯 text 块逐字投影（proseTextOf 同源口径，
+      // 不含 args），组剪/forced-A 检查点携散文的资格判据与引文源。
+      const prose = proseTextFromBlocks(content)
+      if (prose !== null) atom.proseText = prose
+      atoms.push(atom)
       continue
     }
     if (event.type === 'tool/result') {

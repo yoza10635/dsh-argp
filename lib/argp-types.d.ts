@@ -20,6 +20,12 @@ export interface Atom {
      * `sourceSeq !== undefined` 即 U-info 识别判据（dialog 副本与普通 user 消息无此字段）。
      */
     sourceSeq?: number;
+    /**
+     * 仅 A 原子有值：text 块逐字投影（'\n' 连接，proseTextOf 同源口径；P4★：不含
+     * tool-call args、不含 reasoning）。prose-keep（2026-12-08 裁定）组检查点携散文
+     * 的资格判据与引文源；缺省 = 无 text 块。
+     */
+    proseText?: string;
 }
 /**
  * UI 设置页名册（2.0.1 起**单旋钮**）：唯一活键 `compactionThreshold`（压缩阈值）

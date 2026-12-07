@@ -97,6 +97,19 @@ export declare const FACTOR_COMPACTED_MARKER = "\u5DF2\u538B\u7F29\u526A\u679D\u
  */
 export declare const FACTOR_STUB_RUN_MIN = 2;
 /**
+ * prose-keep 资格线（2026-12-08 用户裁定）：A 原子纯散文（`Atom.proseText`，不含
+ * tool-call args）≥ 该值 ⇒ 组剪/forced-A 检查点携其原文尾行——轮中混合消息
+ * （text+tool-call）的重要正文随组死亡是实测痛点（161 会话语料：378 条 qualifying，
+ * 组剪候选的 64% 已被现机制吃掉）。阈值在真实语料上定谳。
+ */
+export declare const FACTOR_PROSE_KEEP_MIN_CHARS = 150;
+/**
+ * prose-keep 引文上限：检查点内散文引文超长截断加省略号（检查点是常驻面文本，
+ * 尾部长文不值驻留成本）。语料分位 p50=211 / p90=471 / p99=1797 / max=4036，
+ * 2000 覆盖 99.2%（378 条中截 3）。
+ */
+export declare const FACTOR_PROSE_KEEP_QUOTE_MAX = 2000;
+/**
  * 焦点尾窗组数上限（2026-11-13 用户裁定）：最新轮 A/R 字节占当前 A/R 面
  * ≥ {@link FOCUS_TURN_SHARE_THRESHOLD} 时，焦点从"整轮"降级为该轮最新的
  * 至多 10 个 A+R 协议组——最后一轮本身过大时，整轮保护会让可剪面归零。

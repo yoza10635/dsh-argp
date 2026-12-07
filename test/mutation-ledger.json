@@ -63,5 +63,13 @@
     "to": "        pushForced(a.seq)",
     "expectTest": "test/factor-eviction-p6iii.test.ts",
     "expectCase": "T4 半截 A 的已应答 R 同行驱逐"
+  },
+  {
+    "id": "EV-PK 摘检查点携散文（appendProseKeep 组端退化透传）",
+    "file": "src/factor/engine.ts",
+    "from": "    return appendProseKeep(base, aAtom?.proseText)",
+    "to": "    return base",
+    "expectTest": "test/prose-keep.test.ts",
+    "expectCase": "PK-I1"
   }
 ]
