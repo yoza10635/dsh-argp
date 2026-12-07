@@ -45,7 +45,7 @@ Full-session replay on 2026-11-23: the host's native compaction **never fired on
 - The three recall tools `recall_history` / `search_history` / `list_labels` are automatically available to the model (shared character budget: 5% per call / 10% cumulative of the window; exhaustion is stated explicitly).
 
 ```text
-ARGP 2.3.3 · engine: factor · preset: standard
+ARGP 2.4.0 · engine: factor · preset: standard
 world: dispatch=takeover@live egress=on(occupancy)@live slim=arrived@boot pressure=off@boot shadow=off@boot peratomDebug=off@live
 budget: trigger 209.7k / retain 41.9k · now 88.4k (source=anchored)
 prunes: 7 · last 3 ranges / 41 items / 12.8k→3.1k · pruned index 156
