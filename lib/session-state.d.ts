@@ -107,6 +107,18 @@ export interface SessionRuntimeState {
     clampBites: number;
     /** 护栏降级只警告一次/会话（length 贴墙但 5%·W_eff ≥ budget 或预算未知）。 */
     clampGuardWarned: boolean;
+    /**
+     * 隐思考待发闩（2026-12-07 事件触发隐思考批）：任何压缩事务的 `compaction/end`
+     * 无 error 落账 ⇒ 闩上；下一个 pre-step 消费（发 `argp/thinking-hide` marker）。
+     * 与 clampLatch 同纪律：事件驱动非循环、消费即清。不在 end 监听器里直发——
+     * 落账 publish 边界内再 append 会被宿主按 reentry 拒（append docstring 明文）。
+     */
+    hidePending: boolean;
+    /**
+     * 隐思考桩模式（400 签名自愈，2026-12-07）：跨轮删块若吃到官方
+     * 「reasoning_content 必须回传」执法报文 ⇒ 翻桩模式并重发。会话级单调，不回翻。
+     */
+    hideStubMode: boolean;
 }
 export declare function createSessionRuntimeState(): SessionRuntimeState;
 /**

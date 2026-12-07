@@ -521,6 +521,19 @@ export declare class ArgpEngine extends CompactionEngine {
      */
     private noteCompactionEnd;
     /**
+     * 隐思考消费点（2026-12-07 批）：闩上 ⇒ 在安全写上下文里重算计划 ⇒ marker 落笔。
+     * 四个消费面共用（pre-step 头/尾、400 溢出恢复重发前、手动 compactNow 事务尾）；
+     * compaction/end 监听器里禁发（宿主 publish 边界内再 append 按 reentry 拒）。
+     * 幂等由计划侧保证（覆盖账从日志 marker 重建），重复消费 = 空手而归。
+     */
+    private consumeThinkingHide;
+    /**
+     * marker 落笔 + debug 行（零 UI 回执——用户裁定：普通摘要也不提 thinking，计数
+     * 只进日志）。`force` = 400 签名自愈翻档直发（不等闩）。异常只 warn——隐思考是
+     * 表示层增益，任何失败不阻断主流程（计划侧对畸形日志返回空计划）。
+     */
+    private emitThinkingHide;
+    /**
      * 每请求缓存采样（2.2.3，见 cache-audit.ts）。
      *
      * 观测点选在 `assistant/message` 的 usage 上：`cacheReadTokens` 与 `inputTokens`

@@ -79,5 +79,29 @@
     "to": "manualShare > DEFAULT_TOOLFACE_SHARE_THETA",
     "expectTest": "test/dispatch-takeover.test.ts",
     "expectCase": "MG-2 线下 + share 60% ≥ θ：拒摘要（null、零 LLM），剪枝腿接棒"
+  },
+  {
+    "id": "EV-TH1 投影 del 支路语义翻转（删块删成「只留 reasoning」）",
+    "file": "src/thinking-hide.ts",
+    "from": "next = content.filter(b => !isReasoningBlock(b))",
+    "to": "next = content.filter(b => isReasoningBlock(b))",
+    "expectTest": "test/thinking-hide.test.ts",
+    "expectCase": "TH2 投影字节序：del 去块保真、stub 逐字节、槽内逐字、marker 非 compaction"
+  },
+  {
+    "id": "EV-TH2 开轮红线守卫摘除（开轮组 fall-through 进跨轮 del 支路）",
+    "file": "src/factor/engine.ts",
+    "from": "if (openTurn !== null && turn >= openTurn) {",
+    "to": "if (openTurn !== null && false) {",
+    "expectTest": "test/thinking-hide.test.ts",
+    "expectCase": "TH4 红线不变量：targets 不存在「del ∧ 开轮」（开轮 reasoning_content 义务）"
+  },
+  {
+    "id": "EV-TH3 覆盖账键错位（marker 扫了但记错账 ⇒ 重发洪泛/400 自愈空转）",
+    "file": "src/factor/engine.ts",
+    "from": "covered.set(row.seq, row.mode)",
+    "to": "covered.set(row.seq + 100000, row.mode)",
+    "expectTest": "test/thinking-hide.test.ts",
+    "expectCase": "TH5 覆盖幂等：同模式空手；stubMode 翻档只重点名历史 del"
   }
 ]

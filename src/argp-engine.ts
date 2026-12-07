@@ -44,6 +44,9 @@ import { resolvePresetGuardEnabled } from './env-flags.js'
 // 每请求缓存审计：压缩是否打断前缀缓存的直接读数（纯观测，不参与决策）。
 import { buildRequestCacheSample, classifyCacheSample, isLowCacheHit } from './cache-audit.js'
 import { clampGateVerdict, clampStopReasonOf } from './clamp-gate.js'
+// 事件触发隐思考批（2026-12-07）：marker 事件 + 纯消息投影（头注含写通道裁定）；
+// 注册/消费/400 自愈在本类，计划面在 factor/engine.planThinkingHide。
+import { isThinkingObligation400, THINKING_HIDE_EVENT, thinkingHideDebugLine, thinkingHideProjection } from './thinking-hide.js'
 // 原子化模块：atomize 本地使用；classifyUserMessage/looksAskText 仅下行转发。
 import { atomize, type GraphBuildHost } from './atomize.js'
 export { looksAskText, classifyUserMessage } from './atomize.js'
@@ -390,6 +393,16 @@ export class ArgpEngine extends CompactionEngine {
     this.prose = new ProseCondenser(ctx, this as unknown as PruneTxHost, {
       focalTurns: () => DEFAULT_FOCAL_TURNS,
     })
+    // 隐思考投影注册（2026-12-07 批）：`argp/thinking-hide` marker 的纯消息投影挂在
+    // sessions 服务上（dsh-compaction-image-offload 同族通道）。sessions 缺失（测试
+    // 最小组合）或类型已被占 ⇒ warn 降级：marker 是 log-only，无投影则隐思之不生效、
+    // 其余功能零影响（fail-open，绝不因装配环境卡死引擎）。
+    try {
+      ctx.sessions.registerMessageProjection(thinkingHideProjection)
+    } catch (e: unknown) {
+      this.log.warn('[argp-hide-thinking] 投影注册失败（隐思考不生效，其余功能不受影响）：'
+        + (e instanceof Error ? e.message : String(e)))
+    }
     // 动态词表目录：走 systemPrompt.context（不是 system section）。
     // 宿主在 pre-step 之后、真正发请求前会 refreshContext；压缩事务在 pre-step 内
     // 收尾刷新快照，因此本次压缩后的请求就能看到新目录，而 system 头部保持不变。
@@ -440,6 +453,12 @@ export class ArgpEngine extends CompactionEngine {
       // 「保留段是否整条重灌」的观测点（见 cache-audit.ts）。
       if (event.type === 'compaction/end') {
         this.noteCompactionEnd(session, event)
+        // 隐思考触发（2026-12-07）：任何成功压缩事务（含宿主原生摘要——前缀反正已破）
+        // 闩上待发；marker 落笔推迟到消费点（publish 边界内直发 append 会被宿主按
+        // reentry 拒，本监听器只写标志——clampLatch 同纪律）。
+        if ((event as { data?: { error?: unknown } }).data?.error === undefined) {
+          this.stateOf(session).hidePending = true
+        }
       }
       // 真实 token 锚点（2026-08-23）：assistant/message 携带 provider 回报的 usage，
       // inputTokens（未命中）+ cacheReadTokens（命中）+ cacheWriteTokens（写缓存，
@@ -505,6 +524,20 @@ export class ArgpEngine extends CompactionEngine {
       { agent, failure, signal },
       next,
     ): Promise<RequestErrorAction> => {
+      // 思考义务自愈（2026-12-07 批）：官方文档要求跨轮 reasoning_content 必须回传，
+      // 当前实测不执法（P/R/Q/T/N 探针组全 200）；若端点改天执法 ⇒ 认签名 ⇒ 本会话翻
+      // **桩模式**并重发（桩非空且逐枚唯一，非空判据 Q1-Q4 实锤够用；开轮侧本就只出
+      // 桩，红线不动）。一次性由 hideStubMode 单调性保证：桩世界里同签名不再自愈。
+      if (!signal.aborted && isThinkingObligation400(failure.message)) {
+        const hideSt = this.stateOf(agent.session)
+        if (!hideSt.hideStubMode) {
+          hideSt.hideStubMode = true
+          this.log.warn('[argp-hide-thinking] 400 报文执法「reasoning_content 必须回传」⇒ 翻桩模式重发（msg: '
+            + (failure.message ?? '').slice(0, 140) + '）')
+          this.emitThinkingHide(agent.session, hideSt, true)
+          return { kind: 'retry' }
+        }
+      }
       // P6-④ 报错事件核验补强（2026-11-12，17+20 真实样本核验结论）：两报错类在生产
       // 已归一 CONTEXT_WINDOW_EXCEEDED——t24v 21 死轮实锤走 pi-ai usage-based
       // isContextOverflow 分支（模板消息 "pi-ai detected context overflow" 本身不过
@@ -580,6 +613,9 @@ export class ArgpEngine extends CompactionEngine {
           return next()
         }
       }
+      // 溢出事务已换代 surface ⇒ 闩必已置；重发前消费（retry 不再经 pre-step，
+      // 重发的请求必须带隐面）。异常自兜于方法内。
+      this.consumeThinkingHide(session)
       this.overflowRetries.set(agent, retries + 1)
       return { kind: 'retry' }
     })
@@ -638,6 +674,9 @@ export class ArgpEngine extends CompactionEngine {
           this.log.warn('[argp-slim] 落地瘦身钩子失败（不阻断本步）：' + (e instanceof Error ? e.message : String(e)))
         }
       }
+      // 隐思考消费·头侧（2026-12-07）：上一步/外部/手动世界已落账的事务（compaction/end
+      // 置的闩）——破坏性路径之前先隐面；前缀已破，面顺带换，下一发不再带 thinking。
+      this.consumeThinkingHide(agent.session)
       // factor 分发（P6-④ 触发收敛）：pre-step 估算驱动退役——破坏性改写只认
       // 手动 compact + context 报错两信号，外加 §9.37 出口闸（anchored 确定性容量算术，
       // 非估算驱动）。词表目录同步迁出 pre-step（变化时机 = 压缩时机，事务收尾冻结
@@ -694,6 +733,9 @@ export class ArgpEngine extends CompactionEngine {
           this.log.warn('[argp-factor-prose] pre-step ctx 闸异常（不阻断本步）: ' + (e instanceof Error ? e.message : String(e)))
         }
       }
+      // 隐思考消费·尾侧（2026-12-07）：本步出口闸/压力/浓缩刚落账的事务。请求在
+      // pre-step 之后组装 ⇒ marker 先落日志，本发即见隐面（§G「事务尾顺带全隐」）。
+      this.consumeThinkingHide(agent.session)
       void step
       return next()
     })
@@ -1576,7 +1618,12 @@ export class ArgpEngine extends CompactionEngine {
           }
         }
         const result = proseResult ?? pruned
-        if (result !== null) await this.refreshFactorNoteSafe(agent)
+        if (result !== null) {
+          await this.refreshFactorNoteSafe(agent)
+          // 手动 /compact 同样触发隐思考（用户裁定：无论剪枝还是摘要）——当步即隐，
+          // 下一发请求不再带 thinking。
+          this.consumeThinkingHide(agent.session)
+        }
         return result
       }
       return typeof agent.runMaintenance === 'function'
@@ -1665,6 +1712,50 @@ export class ArgpEngine extends CompactionEngine {
     const st = this.stateOf(session)
     st.lastCompaction = { id: cid, at: Date.now(), turn: turnOf(event as never) ?? null }
     st.compactionAwaitingReply = true
+  }
+
+  /**
+   * 隐思考消费点（2026-12-07 批）：闩上 ⇒ 在安全写上下文里重算计划 ⇒ marker 落笔。
+   * 四个消费面共用（pre-step 头/尾、400 溢出恢复重发前、手动 compactNow 事务尾）；
+   * compaction/end 监听器里禁发（宿主 publish 边界内再 append 按 reentry 拒）。
+   * 幂等由计划侧保证（覆盖账从日志 marker 重建），重复消费 = 空手而归。
+   */
+  private consumeThinkingHide(session: Session): void {
+    const st = this.stateOf(session)
+    if (!st.hidePending) return
+    st.hidePending = false
+    this.emitThinkingHide(session, st)
+  }
+
+  /**
+   * marker 落笔 + debug 行（零 UI 回执——用户裁定：普通摘要也不提 thinking，计数
+   * 只进日志）。`force` = 400 签名自愈翻档直发（不等闩）。异常只 warn——隐思考是
+   * 表示层增益，任何失败不阻断主流程（计划侧对畸形日志返回空计划）。
+   */
+  private emitThinkingHide(session: Session, st: SessionRuntimeState, force = false): void {
+    try {
+      const plan = this.factor.planThinkingHide(session, {
+        windowEffTokens: this.effectiveWindowFor(session),
+        stubMode: st.hideStubMode,
+      })
+      if (plan.targets.length === 0) {
+        if (force) {
+          this.log.info(thinkingHideDebugLine({
+            del: 0, stub: 0, slot: plan.stats.slot, skipped: plan.stats.skipped,
+            stubMode: st.hideStubMode, markerSeq: null,
+          }))
+        }
+        return
+      }
+      const marker = session.append(THINKING_HIDE_EVENT, { targets: plan.targets } as never)
+      this.log.info(thinkingHideDebugLine({
+        del: plan.stats.del, stub: plan.stats.stub, slot: plan.stats.slot,
+        skipped: plan.stats.skipped, stubMode: st.hideStubMode, markerSeq: marker.seq,
+      }))
+    } catch (e: unknown) {
+      this.log.warn('[argp-hide-thinking] marker 落笔失败（不阻断主流程）：'
+        + (e instanceof Error ? e.message : String(e)))
+    }
   }
 
   /**

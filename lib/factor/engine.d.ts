@@ -4,6 +4,7 @@ import { VOCAB_NOTE_MARKER } from '../constants.ts';
 import { type PruneTxHost } from '../prune-tx.ts';
 import type { Atom } from '../argp-types.ts';
 import { type RTagInput } from './factor-atoms.ts';
+import { type ThinkHideTarget } from '../thinking-hide.ts';
 import { FactorLedger, type RenderVocabularyResult } from './factor-ledger.ts';
 import { type PrunePlan } from './retention-score.ts';
 import type { FileSnapshot } from './types.ts';
@@ -383,6 +384,34 @@ export declare class FactorEngine {
      * 模式字样不得进任何模型可见面。
      */
     private emitSlimTx;
+    /**
+     * 事件触发隐思考·计划面（2026-12-07 批；发射与投影见 src/thinking-hide.ts，
+     * 触发接线在 ArgpEngine——本方法是纯计划，供锁直测）。
+     *
+     * 裁决（用户 2026-12-07 定稿）：
+     *  - **跨轮**在面 assistant（含 reasoning 块者）⇒ `del`（零仿写面）；`stubMode`
+     *    （400 签名翻档后）⇒ `stub`；
+     *  - **开轮焦点槽**内 ⇒ 逐字保留（工作台）。槽=复用 planFocusTail 的裁决形：
+     *    升级态=最新 FOCUS_GROUP_CAP 组（focusSeqs 并入）；非升级态=开区按位置的
+     *    最新 quotaUsed 组（名额=min(20, ⌊0.3·W_eff·cpt÷组均字符⌋)，窗未知回退 20）；
+     *  - **开轮出槽**（含无组的裸 A）⇒ `stub`（红线：开轮永不删块，wire 义务实锤）；
+     *  - 覆盖账从日志里既有 `argp/thinking-hide` marker 按序重建（del/stub 幂等跳过；
+     *    `stubMode` 翻档 ⇒ 历史 del 覆盖者重新点名补桩，stub 为终形不再回翻）；
+     *  - 畸形日志（openTurn=-1 号读不出）⇒ 空计划拒发（宁缺勿错，prune-tx 同纪律）。
+     */
+    planThinkingHide(session: Session, opts: {
+        windowEffTokens?: number;
+        stubMode?: boolean;
+    }): {
+        targets: ThinkHideTarget[];
+        stats: {
+            del: number;
+            stub: number;
+            slot: number;
+            skipped: number;
+            openTurn: number | null;
+        };
+    };
     /**
      * 表面桩游程随剪回收（2026-11-26 审计：桩 kind=compact-checkpoint ⇒ atomize 判 X，
      * 永不进 A+R 剪枝面；prose 三桶带按 own-kind 排除 ⇒ 双盲不可回收；§11.8 归并通道
