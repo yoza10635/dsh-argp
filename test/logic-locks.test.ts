@@ -31,7 +31,7 @@ import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { CompactionId } from '@deepseek-ai/dsh-compaction'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
-import { asSeq, asSeqs, scanShadowedSeqs } from '../src/log-access.ts'
+import { asSeq, asSeqs, scanShadowedSeqs, sessionEvents } from '../src/log-access.ts'
 import { createSessionRuntimeState, notePrunedNode } from '../src/session-state.ts'
 import { shadowedSeqsOf } from '../src/recall.ts'
 import { ArgpEngine } from '../src/argp-engine.ts'
@@ -259,6 +259,27 @@ test('L8 手动 compactNow 走 runMaintenance（活跃 turn 不得交错）+ 事
   assert.equal(maintained, 1, 'runMaintenance 必须被调用（宿主 idle 契约）')
   assert.ok(r !== null, '全量剪有可剪面')
   assert.ok(session.surface.replaceGeneration > before, 'surface 已换代')
+})
+
+test('L8b 手动 compactNow 回执带份额前导（工具主导 ⇒「不低于 50%」+ 已剪 N/TOTAL）', async () => {
+  const { ctx, internals } = await boot()
+  const session = makeSession('lock-manual-share')
+  internals.bindSession(session)
+  appendUser(session, '任务')
+  appendGroup(session, 1, 'c1', 'C:/Proj/a.ts', 'OLD '.repeat(200))
+  appendGroup(session, 2, 'c2', 'C:/Proj/b.ts', 'OLD '.repeat(200))
+  const agent = {
+    session,
+    options: {},
+    runMaintenance: async <T>(task: (signal: AbortSignal) => Promise<T>): Promise<T> => await task(new AbortController().signal),
+  }
+  const engine = ctx.compaction as unknown as { compactNow(a: unknown, s: AbortSignal): Promise<unknown> }
+  const r = await engine.compactNow(agent, new AbortController().signal)
+  assert.ok(r !== null, '全量剪有可剪面')
+  const events = sessionEvents(session) as unknown as Array<{ type: string; data?: { summary?: Array<{ text?: string }> } }>
+  const text = events.filter(e => e.type === 'compaction/summary').pop()?.data?.summary?.[0]?.text ?? ''
+  // 工具主导面（两枚大 R）⇒ 前导「不低于 50%」；分母 2 = 事务开始在面 R 数（含被焦点保护的那枚）。
+  assert.match(text, /^工具内容占比 \d+\.\d%（不低于 50%），已剪 \d+\/2 次工具调用/, '★手动剪枝回执必须带份额前导与 N/TOTAL：' + text)
 })
 
 test('L9 error-end 事务的 prune 声称不入 shadowed 账（live 节点不得被谎报已剪）', () => {

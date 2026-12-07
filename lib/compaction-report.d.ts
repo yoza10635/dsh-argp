@@ -42,6 +42,13 @@ export interface ReportStats {
     toolCalls?: number;
     /** 本次释放的 token 净估算（estimateSurfaceRelease）。 */
     releaseTokens: number;
+    /** 手动 /compact 份额上下文（2026-12-08 裁定）：剪枝前一次性快照的工具面占比（0-1）。
+     *  有值 = 手动回执，前导「工具内容占比 X%（低于/不低于 50%）」；缺省 = 自动路径，
+     *  factor-prune/factor-prose 回执逐字节不变（份额判据是手动语义，自动文案不附会归因）。 */
+    toolShare?: number;
+    /** 手动剪枝分母：事务开始时在面（非桩）工具调用总数，与 toolCalls 组成「已剪 N/TOTAL」
+     *  ——回答「为什么才剪这些」（焦点/附件/硬保护仍在分母里）。 */
+    toolCallsVisible?: number;
 }
 /**
  * 压缩回执的用户文案。句式统一为「做了什么 + 省了多少 + 原文还在」。

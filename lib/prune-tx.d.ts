@@ -149,4 +149,10 @@ export declare function pruneIntervals(host: PruneTxHost, session: Session, inte
  *  随 factor-only 引擎退役后不可达，故收成必填——不传即编译期报错，优于静默套错句式）。 */
 summaryKind: Exclude<ReportKind, 'in-place-slim'>, 
 /** §G2：LLM 摘要调用的真实账单/信封回填 compaction/summary（宿主字段词典；0-LLM 事务不传）。 */
-summaryMeta?: CompactionSummaryMeta): CompactionResult | null;
+summaryMeta?: CompactionSummaryMeta, 
+/** 手动 /compact 份额上下文（2026-12-08 裁定）：透传进 compactionSummaryText 前导句
+ *  （手动剪枝腿「已剪 N/TOTAL」与摘要腿占比前导）；缺省 = 自动路径，回执逐字节不变。 */
+reportShare?: {
+    toolShare: number;
+    toolCallsVisible?: number;
+}): CompactionResult | null;

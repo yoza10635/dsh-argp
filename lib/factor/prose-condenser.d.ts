@@ -56,6 +56,10 @@ export interface CondenseDispatch {
     form?: 'host';
     /** 仅 approved 时有意义：分派器核定的输出预算。 */
     maxOutputTokens?: number;
+    /** 手动份额闸（2026-12-08 裁定）：compactNow 剪枝前快照的工具面占比（0-1）。
+     *  有值 = 手动世界：闸一改读份额——在线下且 < θ 放行摘要、≥ θ 拒摘要（拒因进文案）；
+     *  同时进 factor-prose 回执前导句。缺省 = 自动/直调：旧闸一逐字节不变。 */
+    manualToolShare?: number;
 }
 /** 轮级贪心计划（纯函数输出；发射在 ProseCondenser.condense）。 */
 export interface ProseEvictPlan {
@@ -118,6 +122,12 @@ export declare class ProseCondenser {
      * `dispatch`（§B-2/§C 接管）：分派器已按 F/缺口地板/transcript 判据核准浓缩——
      * 闸一双闸主权移交判据表，本方法跳过闸一；输出预算用分派器给的
      * `maxOutputTokens`（W_eff−transcript−指令 的剩余空间，可能小于 H5 标准式）。
+     * 手动份额闸（2026-12-08 裁定）：`manualToolShare` 由手动 compactNow 传入（剪枝前
+     * 一次性快照的工具面占比，字符域 toolFaceChars/faceChars，与分派器 token 域
+     * toolFaceTokens/contextTokens 同构近似）。闸一改读份额语义——散文在线下且
+     * share < θ 立即摘要（旧行为：手动死等 50% 线，用户按了没反应）；share ≥ θ 拒摘要
+     * （剪枝腿扛杠杆，拒因进日志与回执前导句）；散文在线上摘要照旧、占比只进回执。
+     * 不传 = 自动/直调旧闸一逐字节不变。不借 approved：淘汰口径（hrMode）不动。
      */
     condense(session: Session, route: AgentRouteHint, windowTokens: number, signal?: AbortSignal, declaredWindow?: number, dispatch?: CondenseDispatch): Promise<CompactionResult | null>;
     /** 焦点轮数活读：宿主侧旋钮与 FactorEngine 同源（引擎构造期传 getter 到本类）。 */
@@ -139,6 +149,7 @@ export declare class ProseCondenser {
         agedChars: number;
         freshChars: number;
         toolFaceChars: number;
+        faceChars: number;
     };
     private buildProbes;
     /** open turn 首节点 seq（detectOpenTurn 的位置版：日志尾向前找最近 turn/start）。 */

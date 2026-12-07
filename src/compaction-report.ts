@@ -14,6 +14,7 @@
 import type { Session } from '@deepseek-ai/dsh-session'
 import { rawEventFaces } from './log-access.js'
 import { countCjkChars, estTokensFromStats } from './cjk.js'
+import { DEFAULT_TOOLFACE_SHARE_THETA } from './factor/dispatch.js'
 
 /** 压缩回执的事务类型（与 prune-tx 的 summaryKind 逐字对齐；in-place-slim = 大原子
  *  原位瘦身独立事务，不删节点只剪中段；原 kind 名 'retention-slim' 随随剪案退役更名，
@@ -70,6 +71,23 @@ export interface ReportStats {
   toolCalls?: number
   /** 本次释放的 token 净估算（estimateSurfaceRelease）。 */
   releaseTokens: number
+  /** 手动 /compact 份额上下文（2026-12-08 裁定）：剪枝前一次性快照的工具面占比（0-1）。
+   *  有值 = 手动回执，前导「工具内容占比 X%（低于/不低于 50%）」；缺省 = 自动路径，
+   *  factor-prune/factor-prose 回执逐字节不变（份额判据是手动语义，自动文案不附会归因）。 */
+  toolShare?: number
+  /** 手动剪枝分母：事务开始时在面（非桩）工具调用总数，与 toolCalls 组成「已剪 N/TOTAL」
+   *  ——回答「为什么才剪这些」（焦点/附件/硬保护仍在分母里）。 */
+  toolCallsVisible?: number
+}
+
+/** 手动回执前导句（2026-12-08，用户裁定文案）：无份额上下文（自动路径）返回空串。
+ *  比较词按**原值**判、显示位一位小数——49.6% 四舍五入成 50% 时不得渲染成「不低于」，
+ *  θ=0.5 边界按 ≥ 归「不低于」（与 dispatch.ts 份额闸同判据）。 */
+function shareLead(stats: ReportStats): string {
+  if (stats.toolShare === undefined) return ''
+  const cmp = stats.toolShare >= DEFAULT_TOOLFACE_SHARE_THETA ? '不低于' : '低于'
+  return '工具内容占比 ' + (stats.toolShare * 100).toFixed(1) + '%（' + cmp + ' '
+    + Math.round(DEFAULT_TOOLFACE_SHARE_THETA * 100) + '%），'
 }
 
 /**
@@ -91,10 +109,21 @@ export function compactionSummaryText(kind: ReportKind, stats: ReportStats): str
       // 所以走不了「按标签取回」那条路，只能让模型用 search_history 按内容关键词搜回原文
       // （命中受扫描上限约束、可续翻）。其余 kind 的「逐字找回」承诺由标签召回兑现，
       // 两者不是同一条路径——同一句话会让用户以为一样好找。
-      return `已浓缩 ${stats.count} 段早期对话（约释放 ${amount}）。原文仍在日志里，需要时让模型用 search_history 按内容关键词逐字找回。`
+      // 手动（带份额，2026-12-08 用户裁定文案）：前导占比 + 「上下文已摘要」；安全感句不动。
+      return stats.toolShare === undefined
+        ? `已浓缩 ${stats.count} 段早期对话（约释放 ${amount}）。原文仍在日志里，需要时让模型用 search_history 按内容关键词逐字找回。`
+        : shareLead(stats) + `上下文已摘要：浓缩 ${stats.count} 段早期对话（约释放 ${amount}）。原文仍在日志里，需要时让模型用 search_history 按内容关键词逐字找回。`
     case 'injection-dedupe':
       return `已清理 ${stats.count} 条重复的系统注入内容（约释放 ${amount}）。原文仍在日志里，需要时可逐字找回。`
     case 'factor-prune':
+      // 手动（带份额，2026-12-08）：前导占比 + 「已剪 N/TOTAL」——份额 ≥50% 时这一句
+      // 就是「没做摘要」的拒因（用户按了 /compact 只见剪工具，前导给出为什么）。
+      // TOTAL=事务开始在面工具数（焦点/附件/硬保护仍在分母里，顺带回答「才剪这么点」）；
+      // Math.max 防桩克隆把 N 顶过 TOTAL 的口径毛刺。
+      if (stats.toolShare !== undefined) {
+        const total = Math.max(stats.toolCallsVisible ?? 0, stats.toolCalls ?? 0)
+        return shareLead(stats) + `已剪 ${stats.toolCalls ?? 0}/${total} 次工具调用及其返回内容（约释放 ${amount}）。原文仍在日志里，需要时可逐字找回。`
+      }
       return `已压缩 ${stats.toolCalls ?? stats.count} 次工具调用及其返回内容（约释放 ${amount}）。原文仍在日志里，需要时可逐字找回。`
     case 'in-place-slim':
       // 原位瘦身=保留内容只剪中段：用户读到的必须与「离场压缩」区分开——内容还在原位，

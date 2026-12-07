@@ -964,7 +964,7 @@ export class FactorEngine {
    * 检查点自此只有 交互/中性 两态文本；本段保留作教训锚——requireTurn 纪律由
    * slim 的开轮门控（detectOpenTurn 拒发）现役执行。
    */
-  compactIfNeeded(session: Session, targetReleaseChars: number, opts?: { windowEffTokens?: number }): CompactionResult | null {
+  compactIfNeeded(session: Session, targetReleaseChars: number, opts?: { windowEffTokens?: number; reportShare?: { toolShare: number } }): CompactionResult | null {
     if (targetReleaseChars <= 0) return null
     const decision = this.decide(session, targetReleaseChars, opts)
     const { plan, tagsBySeq } = decision
@@ -1101,7 +1101,12 @@ export class FactorEngine {
       this.slimWall(session)
       return null
     }
-    const result = pruneIntervals(this.host, session, intervals, intervals.length, false, tombstones, 'factor-prune')
+    // 手动回执份额上下文（2026-12-08 compactNow 接线）：分母 = 事务开始在面的非桩 R 原子数
+    //（桩是已压缩占位，用户心智里不是「在面工具」）。自动路径不传 ⇒ 回执逐字节不变。
+    const reportShare = opts?.reportShare !== undefined
+      ? { toolShare: opts.reportShare.toolShare, toolCallsVisible: atoms.filter(a => a.type === 'R' && !stubSeqs.has(a.seq)).length }
+      : undefined
+    const result = pruneIntervals(this.host, session, intervals, intervals.length, false, tombstones, 'factor-prune', undefined, reportShare)
     if (result !== null) {
       // 发射成功立即入账（词表零轮延迟）；组区间逐个 R 记账，A 不入账。逐条以真实
       // shadowed 复核——未被 shadow 的区间（事务预检剔除等）不得误记。

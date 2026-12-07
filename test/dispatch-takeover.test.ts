@@ -539,3 +539,55 @@ test("§G form:'host' 不绕过散文闸一（未过线仍不浓缩、零 LLM）
   assert.equal(result, null, '★form 只换输入形态，不继承 approved 的闸一豁免')
   assert.equal(captured.length, 0, '未过闸一不得发生任何 LLM 调用')
 })
+
+// ── 手动份额闸（2026-12-08 裁定）：摘要腿与自动分派器同源（θ=0.5）──────────────────
+// 闸一改读份额：散文在线下时 share < θ 立即摘要、share ≥ θ 拒摘要（剪枝腿接棒）；
+// 散文在线上摘要照旧、占比只进回执前导句。不传 manualToolShare ⇒ 上一用例锁的旧闸一。
+
+/** MG 共用夹具：3 轮散文 + llm 桩；declaredWindow 由用例决定线上/线下。 */
+async function mgFixture(id: string) {
+  const { ctx, engine } = await boot({ windowTokens: 100_000, retainTokens: 50 })
+  const captured: Record<string, unknown>[] = []
+  const llmStub = {
+    stream: (opts: Record<string, unknown>) => {
+      captured.push(opts)
+      return (async function* () { yield { type: 'text-delta', text: '## Primary Request and Intent\n- mg summary' } })()
+    },
+  }
+  const shimCtx = { logger: ctx.logger, get: (n: string) => n === 'llm' ? llmStub : undefined } as never
+  const session = Session.create(SessionId(id))
+  session.append('system/message', { message: { role: 'system', content: [{ type: 'text', text: 'persona prefix' }] } } as never, { surfaceOp: 'append' })
+  ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
+  const prose = new ProseCondenser(shimCtx, engine as never, { focalTurns: 1 })
+  const summaryText = () => {
+    const events = sessionEvents(session) as unknown as Array<{ type: string; data?: { summary?: Array<{ text?: string }> } }>
+    return events.filter(e => e.type === 'compaction/summary').pop()?.data?.summary?.[0]?.text ?? ''
+  }
+  return { engine, prose, session, captured, summaryText }
+}
+
+test('MG-1 线下 + share 40% < θ：手动份额闸放行，立即摘要且回执带占比前导', async () => {
+  const { prose, session, captured, summaryText } = await mgFixture('ctx-mg-share-allow')
+  for (let t = 1; t <= 3; t++) appendUser(session, '轮次 ' + t + ' 的散文内容 ' + 'x'.repeat(200), t)
+  const result = await prose.condense(session, { provider: 'agent-p', model: 'agent-m' }, 100, undefined, 10_000_000, { form: 'host', manualToolShare: 0.4 })
+  assert.ok(result !== null, '★工具面不主导时散文在线下也必须摘要（旧行为死等 50% 线=用户按了没反应）')
+  assert.equal(captured.length, 1, '放行路径必须真调 LLM')
+  assert.ok(summaryText().startsWith('工具内容占比 40.0%（低于 50%），上下文已摘要：'), '摘要回执前导句：' + summaryText())
+})
+
+test('MG-2 线下 + share 60% ≥ θ：拒摘要（null、零 LLM），剪枝腿接棒', async () => {
+  const { prose, session, captured } = await mgFixture('ctx-mg-share-deny')
+  for (let t = 1; t <= 3; t++) appendUser(session, '轮次 ' + t + ' 的散文内容 ' + 'x'.repeat(200), t)
+  const result = await prose.condense(session, { provider: 'agent-p', model: 'agent-m' }, 100, undefined, 10_000_000, { form: 'host', manualToolShare: 0.6 })
+  assert.equal(result, null, '★工具面主导时摘要被份额闸拒绝（剪扛杠杆）')
+  assert.equal(captured.length, 0, '拒摘要不得发生任何 LLM 调用')
+})
+
+test('MG-3 线上 + share 61% ≥ θ：摘要照做，前导句诚实标「不低于」', async () => {
+  const { prose, session, captured, summaryText } = await mgFixture('ctx-mg-share-overline')
+  for (let t = 1; t <= 3; t++) appendUser(session, '轮次 ' + t + ' 的散文内容 ' + 'x'.repeat(400), t)
+  const result = await prose.condense(session, { provider: 'agent-p', model: 'agent-m' }, 100, undefined, 100, { form: 'host', manualToolShare: 0.61 })
+  assert.ok(result !== null, '散文在线上摘要照旧（份额只作线下拒因与回执前导，不劫持线上摘要）')
+  assert.equal(captured.length, 1)
+  assert.ok(summaryText().startsWith('工具内容占比 61.0%（不低于 50%），上下文已摘要：'), '线上+高份额的前导诚实渲染「不低于」：' + summaryText())
+})

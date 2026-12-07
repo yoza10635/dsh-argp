@@ -330,6 +330,9 @@ export declare class FactorEngine {
      */
     compactIfNeeded(session: Session, targetReleaseChars: number, opts?: {
         windowEffTokens?: number;
+        reportShare?: {
+            toolShare: number;
+        };
     }): CompactionResult | null;
     /**
      * 落地精简（arrived 态；调用方 = argp-engine pre-step，钩位 = bindSession/

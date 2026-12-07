@@ -71,5 +71,13 @@
     "to": "    return base",
     "expectTest": "test/prose-keep.test.ts",
     "expectCase": "PK-I1"
+  },
+  {
+    "id": "EV-MSG 手动份额闸条件反向（摘要腿把工具主导误判为放行、把放行误判为拒）",
+    "file": "src/factor/prose-condenser.ts",
+    "from": "manualShare < DEFAULT_TOOLFACE_SHARE_THETA",
+    "to": "manualShare > DEFAULT_TOOLFACE_SHARE_THETA",
+    "expectTest": "test/dispatch-takeover.test.ts",
+    "expectCase": "MG-2 线下 + share 60% ≥ θ：拒摘要（null、零 LLM），剪枝腿接棒"
   }
 ]

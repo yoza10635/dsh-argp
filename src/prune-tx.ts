@@ -202,6 +202,9 @@ export function pruneIntervals(
   summaryKind: Exclude<ReportKind, 'in-place-slim'>,
   /** §G2：LLM 摘要调用的真实账单/信封回填 compaction/summary（宿主字段词典；0-LLM 事务不传）。 */
   summaryMeta?: CompactionSummaryMeta,
+  /** 手动 /compact 份额上下文（2026-12-08 裁定）：透传进 compactionSummaryText 前导句
+   *  （手动剪枝腿「已剪 N/TOTAL」与摘要腿占比前导）；缺省 = 自动路径，回执逐字节不变。 */
+  reportShare?: { toolShare: number; toolCallsVisible?: number },
 ): CompactionResult | null {
   const st = host.stateOf(session)
   // 运行时结构锁：TS 层已收窄为 user-only，这里防历史 JS 调用方/setup 绕过注入毒形态。
@@ -406,6 +409,10 @@ export function pruneIntervals(
       intervals: useIntervals.length,
       // 净释放：扣掉本次写回的检查点文本（归并 145→31 时回填仍占位，毛值会把省下的算多）。
       releaseTokens: estimateSurfaceRelease(session, allSeqs, resolvedTombstones.map(ts => ts.text).join('')),
+      // 手动份额前导（2026-12-08）：只有 compactNow 两腿传；自动调用点不传 ⇒ 回执不变。
+      ...(reportShare !== undefined
+        ? { toolShare: reportShare.toolShare, ...(reportShare.toolCallsVisible !== undefined ? { toolCallsVisible: reportShare.toolCallsVisible } : {}) }
+        : {}),
     }
     session.append('compaction/summary', {
       ...lifecycle,
