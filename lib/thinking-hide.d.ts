@@ -35,7 +35,7 @@
  * 会话，若插件被卸载，恢复时会抛 "session message projection … restore the session
  * with its owning plugin"（宿主对投影缺失的一贯纪律）。
  */
-import type { SessionMessageProjection } from '@deepseek-ai/dsh-session/surface';
+import type { SessionMessageProjection } from '@deepseek-ai/dsh-session';
 declare module '@deepseek-ai/dsh-session/types' {
     interface SessionEventMap {
         /** 隐思考决定（log-only）：targets 逐枚点名当时的在面 assistant seq 与其隐法。 */

@@ -129,9 +129,12 @@ function findSemver(dshRoot) {
 //   ARGP 是同步引擎（decide() 不能 await），全部日志读取收口在 src/log-access.ts；
 //   这条探针在升级宿主后回答「这个唯一接缝还能不能用」。只读宿主声明文件，不加载代码。
 // ---------------------------------------------------------------------------
+// 0.2.3-alpha 线：session 声明自 index 拆出到 session.d.ts（index 变为纯 re-export，
+// A1 门控正则在 index 上恒不命中）——installed 布局候选以 session.d.ts 优先。
 const LOG_READ_DECL_CANDIDATES = [
   'packages/session/src/index.ts',
   'packages/session/lib/types/index.d.ts',
+  'node_modules/@deepseek-ai/dsh-session/lib/types/session.d.ts',
   'node_modules/@deepseek-ai/dsh-session/lib/types/index.d.ts',
   'node_modules/@deepseek-ai/dsh-session/lib/index.d.ts',
   'node_modules/@deepseek-ai/dsh-session/dist/index.d.ts',
