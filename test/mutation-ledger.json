@@ -183,5 +183,21 @@
     "to": "' — labels exist but MUT no-intersection'",
     "expectTest": "test/recall-labels.test.ts",
     "expectCase": "AR1 allResolved 零行文句锁"
+  },
+  {
+    "id": "EV-TT1 放宽墓碑前缀邻接字符类（charAt 判据恒真 ⇒ '[elidedFoo…' 邻接串被认作墓碑，误判面扩至用户正文）",
+    "file": "src/tombstone-text.ts",
+    "from": "  return next === ' ' || next === ':'",
+    "to": "  return true // MUT",
+    "expectTest": "test/tombstone-text.test.ts",
+    "expectCase": "TT3 前缀相邻防误判"
+  },
+  {
+    "id": "EV-TT2 摘冒号族不可并门（'[elided:…]' 工具占位符带 recall_pruned 即并入摘要段 ⇒ 原位头尾语义被摘要吞）",
+    "file": "src/tombstone-text.ts",
+    "from": "  if (t.startsWith(TOOL_TOMBSTONE_PREFIX)) return false",
+    "to": "  // MUT: 冒号门摘除",
+    "expectTest": "test/tombstone-text.test.ts",
+    "expectCase": "TT2 冒号族负例"
   }
 ]

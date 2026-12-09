@@ -179,6 +179,23 @@ test('planProseEviction ③：turn=0 墓碑 run 可吞（可并文法 + [散文�
   assert.deepStrictEqual(plan.partialSeqs, [], '不可吞官方 checkpoint 破段但无 textA ⇒ 无指针')
 })
 
+test('planProseEviction ③b（S10）：冒号族/邻接串墓碑不可吞——破段不桥接（EV-TT2 消费侧判红位）', () => {
+  const atoms = [
+    atom(1, 1, 'U', 'U1-'.padEnd(60, '文')),
+    atom(2, 0, 'X', '[elided:read seq=9; recall_pruned(read)]'), // 冒号族：含 recall_pruned 也不豁免
+    atom(3, 0, 'X', '[elidedFoo seq=9; recall_pruned(9)]'), // 前缀相邻串：非墓碑文法
+    atom(4, 2, 'U', 'U2-'.padEnd(60, '文')),
+  ]
+  const plan = planProseEviction(atoms, noProbe, [1, 2, 3, 4], {
+    needChars: 500, protectFromTurn: 99, openTurnFromPos: null,
+  })
+  assert.ok(!plan.spanSeqs.includes(2) && !plan.partialSeqs.includes(2),
+    '冒号族不得吞进摘要段——原位占位符被摘要吞即破头尾原位语义（变异 EV-TT2 判红）')
+  assert.ok(!plan.spanSeqs.includes(3) && !plan.partialSeqs.includes(3),
+    '前缀相邻串不得当墓碑吞（判据本体在 TT3 直锁）')
+  assert.ok(!plan.spanSeqs.includes(4), '不可吞 X 破段 ⇒ 贪心停，turn2 不桥接')
+})
+
 test('planProseEviction ④：open 轮位置守卫（run 起点 ≥ open 首位即停）+ 0 散文段不领头', () => {
   const atoms = [
     atom(1, 1, 'U', 'U1-'.padEnd(60, '文')),
