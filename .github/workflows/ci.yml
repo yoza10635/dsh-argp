@@ -32,6 +32,10 @@ jobs:
       - name: Import graph ratchet 9 (no new value-edge cycles)
         run: npm run graph
 
+      # ratchet 10（B1，2026-12-09）：SessionRuntimeState 字段集与闩注册表双向相等（新位必登记）
+      - name: Latch registry ratchet 10 (every state bit registered)
+        run: npm run latches
+
       - name: Unit tests
         run: npm test
 

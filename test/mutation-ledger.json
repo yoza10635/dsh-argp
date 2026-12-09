@@ -239,5 +239,29 @@
     "to": "  const valueCycles: string[] = [] // MUT: 值环检测恒空",
     "expectTest": "test/import-graph.test.ts",
     "expectCase": "IG2 值环判红 + 白名单豁免 + 死条目 WARN"
+  },
+  {
+    "id": "EV-LL1 字段枚举恒空（ratchet 10 失去测量面 ⇒ 状态位增删全员隐身）",
+    "file": "scripts/latch-registry.ts",
+    "from": "  const end = body.indexOf('\\n}')",
+    "to": "  const end = -1 // MUT: 字段枚举恒空（接口体不出面）",
+    "expectTest": "test/latch-registry.test.ts",
+    "expectCase": "LL1 字段枚举：夹具三形态、无接口出空、真 src 恰 31 位全名册"
+  },
+  {
+    "id": "EV-LL2 未登记闸摘除（新状态位不入注册表恒绿 ⇒ ratchet 10 名存实亡）",
+    "file": "scripts/latch-registry.ts",
+    "from": "  for (const f of fields) if (!names.has(f)) reds.push('UNREGISTERED：状态位 ' + f + ' 未入注册表（ratchet 10：新位必登记）')",
+    "to": "  void fields // MUT: 未登记判据摘除（恒绿）",
+    "expectTest": "test/latch-registry.test.ts",
+    "expectCase": "LL2 ratchet 10 双向相等 + 六字段完备：真 src 零红；未登记/未销账/枚举非法/空字段各自判红"
+  },
+  {
+    "id": "EV-LL3 矩阵新鲜度比对摘除（stale 恒过 ⇒ 注册表改了矩阵不跟）",
+    "file": "scripts/latch-registry.ts",
+    "from": "  const fresh = diskText === body",
+    "to": "  const fresh = true // MUT: 新鲜度比对摘除（stale 恒过）",
+    "expectTest": "test/latch-registry.test.ts",
+    "expectCase": "LL4 矩阵投影确定性 + 新鲜度：同输入两次渲染逐字节等；篡改即 MATRIX-STALE"
   }
 ]
