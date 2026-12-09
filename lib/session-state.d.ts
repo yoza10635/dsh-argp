@@ -109,7 +109,7 @@ export interface SessionRuntimeState {
     clampGuardWarned: boolean;
     /**
      * 隐思考待发闩（2026-12-07 事件触发隐思考批）：任何压缩事务的 `compaction/end`
-     * 无 error 落账 ⇒ 闩上；下一个 pre-step 消费（发 `argp/thinking-hide` marker）。
+     * 无 error 落账 ⇒ 闩上；下一个 pre-step 消费（发 `plugin:argp/thinking-hide` marker）。
      * 与 clampLatch 同纪律：事件驱动非循环、消费即清。不在 end 监听器里直发——
      * 落账 publish 边界内再 append 会被宿主按 reentry 拒（append docstring 明文）。
      */

@@ -106,6 +106,8 @@ export declare class ArgpEngine extends CompactionEngine {
      * 字节串。用 WeakMap 而非引擎字段，避免多会话目录串台。
      */
     private readonly vocabSnapshots;
+    /** issue #5 降级单次警示旗标（缺 ignorable 写入通道时只 warn 一次，不逐事务刷日志）。 */
+    private hideWriterMissingWarned;
     /** 是否已成功注册 systemPrompt.context（注册后 note 只作为无该服务时的回退）。 */
     private vocabContextRegistered;
     /** P6-④ 触发收敛逃生口（构造期快照，ARGP_FACTOR_SLIM 同款 boot 纪律）：env 置 1 恢复旧估算驱动压力剪。 */

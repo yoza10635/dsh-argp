@@ -23,6 +23,7 @@ import type {
   ManualCompactAgentContext,
 } from '@deepseek-ai/dsh-compaction'
 import { CONTEXT_WINDOW_EXCEEDED_CODE, createUserMessage, isContextWindowExceededError } from '@deepseek-ai/dsh-llm'
+import * as dshSession from '@deepseek-ai/dsh-session'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { Agent, PreStepDecision, RequestErrorAction } from '@deepseek-ai/dsh-agent'
 import type { CommandId } from '@deepseek-ai/dsh-commands'
@@ -138,6 +139,19 @@ export interface ArgpConfig {
 const DEFAULT_SKIP_PRESETS: readonly string[] = ['minimal']
 
 /**
+ * 隐思考 marker 的 ignorable 写入通道（issue #5）。宿主 `session.append()` 的 opts 只
+ * 透传 sourceEventSeqs/surfaceOp，写不进 `ignorable`；未知类型不带 ignorable ⇒ 宿主格式
+ * 校验整件拒收（触发过隐思考的会话永久拒载，见 CHANGELOG）。唯一公开通道是
+ * `appendPluginRecord`（硬写 ignorable、强制 `plugin:` 前缀）。它在 peer 地板 0.2.0-rc.1
+ * 与 0.2.3-alpha 线缺席（0.2.2-rc.1 起在位），故走命名空间 import 运行时探测——缺席时
+ * 返回 undefined，emitThinkingHide 据此拒写（宁可不隐、绝不写毒），绝不用具名 import
+ * （缺导出的宿主上 ESM 链接即崩，整个插件失联，61f93a5 oldest 臂同谱系教训）。
+ */
+type PluginRecordWriter = (session: Session, type: string, data: { targets: unknown[] }) => number
+const appendPluginRecordSafe: PluginRecordWriter | undefined =
+  (dshSession as unknown as { appendPluginRecord?: PluginRecordWriter }).appendPluginRecord
+
+/**
  * factor 压缩的模型侧引导：2.2.3 起动态目录由宿主 `systemPrompt.context` 承担
  * （事务成功收尾时冻结快照，`step()` 的 refreshContext 在本次请求即可见）；
  * 无 systemPrompt 服务时退回旧的词表 note（见 factor/engine.ts）。
@@ -216,6 +230,8 @@ export class ArgpEngine extends CompactionEngine {
    * 字节串。用 WeakMap 而非引擎字段，避免多会话目录串台。
    */
   private readonly vocabSnapshots = new WeakMap<Session, { text: string; epoch: number }>()
+  /** issue #5 降级单次警示旗标（缺 ignorable 写入通道时只 warn 一次，不逐事务刷日志）。 */
+  private hideWriterMissingWarned = false
   /** 是否已成功注册 systemPrompt.context（注册后 note 只作为无该服务时的回退）。 */
   private vocabContextRegistered = false
   /** P6-④ 触发收敛逃生口（构造期快照，ARGP_FACTOR_SLIM 同款 boot 纪律）：env 置 1 恢复旧估算驱动压力剪。 */
@@ -393,7 +409,7 @@ export class ArgpEngine extends CompactionEngine {
     this.prose = new ProseCondenser(ctx, this as unknown as PruneTxHost, {
       focalTurns: () => DEFAULT_FOCAL_TURNS,
     })
-    // 隐思考投影注册（2026-12-07 批）：`argp/thinking-hide` marker 的纯消息投影挂在
+    // 隐思考投影注册（2026-12-07 批；issue #5 修复批随名 `plugin:argp/thinking-hide`）：marker 的纯消息投影挂在
     // sessions 服务上（dsh-compaction-image-offload 同族通道）。sessions 缺失（测试
     // 最小组合）或类型已被占 ⇒ warn 降级：marker 是 log-only，无投影则隐思之不生效、
     // 其余功能零影响（fail-open，绝不因装配环境卡死引擎）。
@@ -1747,10 +1763,19 @@ export class ArgpEngine extends CompactionEngine {
         }
         return
       }
-      const marker = session.append(THINKING_HIDE_EVENT, { targets: plan.targets } as never)
+      if (appendPluginRecordSafe === undefined) {
+        // issue #5 降级：宿主无 ignorable 写入通道（peer 地板/alpha 线）⇒ 拒写，宁不隐不写毒。
+        if (!this.hideWriterMissingWarned) {
+          this.hideWriterMissingWarned = true
+          this.log.warn('[argp-hide-thinking] 隐思考降级关闭：宿主缺 appendPluginRecord '
+            + '（ignorable 写入通道），本版本不写 marker 以免会话拒载')
+        }
+        return
+      }
+      const markerSeq = appendPluginRecordSafe(session, THINKING_HIDE_EVENT, { targets: plan.targets })
       this.log.info(thinkingHideDebugLine({
         del: plan.stats.del, stub: plan.stats.stub, slot: plan.stats.slot,
-        skipped: plan.stats.skipped, stubMode: st.hideStubMode, markerSeq: marker.seq,
+        skipped: plan.stats.skipped, stubMode: st.hideStubMode, markerSeq,
       }))
     } catch (e: unknown) {
       this.log.warn('[argp-hide-thinking] marker 落笔失败（不阻断主流程）：'

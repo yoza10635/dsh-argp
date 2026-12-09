@@ -12,13 +12,22 @@
  * 兜底：官方文档口径是跨轮 reasoning_content 也必须回传，今天实测不执法；若哪天执法，
  * request-error 臂认签名 ⇒ 会话翻桩模式重发（自愈见 argp-engine）。
  *
- * **写通道裁定（本批侦察实锤）**：宿主把「改写在世 assistant 事件」这条路双向锁死——
- * surface replace 要求 sourceEventSeqs 覆盖全部被罩节点（dsh-session
- * assertSourceEventReferences），而 assistant/message 明文禁止携带 sourceEventSeqs
- * （"embeds its source stream"）⇒ 逐枚事件 replace 形对 assistant 不可能。本批因此走
- * **marker 事件 + 消息投影**通道（宿主 dsh-compaction-image-offload 同族先例，
- * compaction 缝的官方姿势）：
- *  - `argp/thinking-hide` 是 log-only marker（无 surfaceOp，不进面、不进 UI 回执）；
+ * **写通道裁定（本批侦察实锤 + issue #5 修复批改道）**：宿主把「改写在世 assistant
+ * 事件」这条路双向锁死——surface replace 要求 sourceEventSeqs 覆盖全部被罩节点
+ * （dsh-session assertSourceEventReferences），而 assistant/message 明文禁止携带
+ * sourceEventSeqs（"embeds its source stream"）⇒ 逐枚事件 replace 形对 assistant
+ * 不可能。本批因此走 **marker 事件 + 消息投影**通道（宿主 dsh-compaction-image-offload
+ * 同族先例，compaction 缝的官方姿势）：
+ *  - `plugin:argp/thinking-hide` 是 log-only marker（无 surfaceOp，不进面、不进 UI
+ *    回执）。**issue #5（2.4.0 事故）**：marker 曾以裸 `session.append('argp/…')`
+ *    落笔——append() 的 opts 只透传 sourceEventSeqs/surfaceOp，写不进 ignorable；
+ *    宿主格式校验对「未知类型且非 ignorable」整件拒收（dsh-session-format-v3-to-v4
+ *    逐字报错 "format v4 contains unknown event type"）⇒ 触发过隐思考的会话永久
+ *    拒载。本批改走宿主唯一公开 ignorable 写入通道 `appendPluginRecord`，其语法闸
+ *    强制 `plugin:` 前缀 ⇒ 类型名随更为 `plugin:argp/thinking-hide`（迁移器对未知
+ *    ignorable 事件的重命名目标态正是该形状）。**能力探测降级**：appendPluginRecord
+ *    在 peer 地板 0.2.0-rc.1 与 0.2.3-alpha 线主入口缺席（rc.1(0.2.2) 起在位）——
+ *    缺席宿主上拒写 marker（隐思考静默降级），宁可不隐、绝不写毒；
  *  - 注册在 ctx.sessions 上的纯投影把 marker 时刻之前**在面**的目标 assistant 消息
  *    改写为删块/桩形态（只改模型可见投影，日志逐字不动 ⇒「原文仍在日志里」成立，
  *    找回路径与组剪同）；
@@ -31,21 +40,29 @@
  * （非 assistant 目标、离面 seq、形错 target 一律静默跳过）；输出深冻结；
  * 无外部状态（覆盖/去重账在计划侧从日志 marker 重建，冷 resume 同路）。
  *
- * 卸载警示（与 image-offload 同构的框架代价，进审计）：日志里躺着本插件 marker 的
- * 会话，若插件被卸载，恢复时会抛 "session message projection … restore the session
- * with its owning plugin"（宿主对投影缺失的一贯纪律）。
+ * 卸载语义（issue #5 修复批实锤，取代旧「卸载拒载」警示）：marker 是未知类型 +
+ * ignorable 的插件记录——插件在场时按名路由进本投影；插件被卸载时宿主折叠对
+ * 「无投影的未知 ignorable 事件」保留并静默跳过（surface planSurfaceEvent 直达
+ * skip）⇒ **卸载不再拒载**，只是恢复面不再隐（thinking 重现，日志逐字无损）。
+ * 2.4.0 遗留的非 ignorable marker 会话不在保护内：仍需数据修补后才可加载。
  */
 import type { SessionMessageProjection } from '@deepseek-ai/dsh-session';
 declare module '@deepseek-ai/dsh-session/types' {
     interface SessionEventMap {
         /** 隐思考决定（log-only）：targets 逐枚点名当时的在面 assistant seq 与其隐法。 */
-        'argp/thinking-hide': {
+        'plugin:argp/thinking-hide': {
+            targets: ThinkHideTarget[];
+        };
+    }
+    interface PluginRecordMap {
+        /** issue #5：marker 改走 appendPluginRecord ignorable 通道，名须落本图且带 plugin: 前缀。 */
+        'plugin:argp/thinking-hide': {
             targets: ThinkHideTarget[];
         };
     }
 }
-/** marker 事件类型名（append 与投影共用单一名源）。 */
-export declare const THINKING_HIDE_EVENT = "argp/thinking-hide";
+/** marker 事件类型名（appendPluginRecord 与投影共用单一名源；plugin: 前缀为宿主语法闸硬要求）。 */
+export declare const THINKING_HIDE_EVENT = "plugin:argp/thinking-hide";
 /** 隐法两态：del=删块（跨轮），stub=桩（开轮出槽 + 400 执法世界的跨轮兜底）。 */
 export type ThinkHideMode = 'del' | 'stub';
 export interface ThinkHideTarget {
@@ -69,7 +86,7 @@ export declare function isThinkingObligation400(message: string | undefined): bo
  * 目标已隐成同形（base 无 reasoning 而 mode='del'）⇒ 跳过（幂等）；mode='stub' 且
  * base 无 reasoning（此前被 del 过 ⇒ 400 自愈翻桩面）⇒ 头插一枚桩块补回字段。
  */
-export declare const thinkingHideProjection: SessionMessageProjection<'argp/thinking-hide'>;
+export declare const thinkingHideProjection: SessionMessageProjection<'plugin:argp/thinking-hide'>;
 /** debug 行（不进 UI：本批零回执，用户契约裁定——普通摘要也不提 thinking）。 */
 export declare function thinkingHideDebugLine(stats: {
     del: number;

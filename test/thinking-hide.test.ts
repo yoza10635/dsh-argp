@@ -4,8 +4,10 @@
  *
  * 契约一句话：压缩事务一旦成功，跨轮在面 assistant 的 reasoning 块**删**（零仿写面）、
  * 开轮出槽组**桩**（`[trunc·<seq>]` 逐枚唯一）、焦点槽内逐字保留；写通道 =
- * `argp/thinking-hide` marker 事件 + 消息投影（宿主 assistant replace 双向锁死，
- * 见 thinking-hide.ts 头注裁定），日志逐字不动 ⇒「原文仍在日志里」。
+ * `plugin:argp/thinking-hide` ignorable 插件记录（appendPluginRecord——issue #5：
+ * 裸 append 写不进 ignorable，未知类型非 ignorable 会被宿主格式校验整件拒收）
+ * + 消息投影（宿主 assistant replace 双向锁死，见 thinking-hide.ts 头注裁定），
+ * 日志逐字不动 ⇒「原文仍在日志里」。
  * 红线：开轮永不删块（官方带 tools 的开轮 reasoning_content 义务实锤）。
  * 兜底：400「reasoning_content 必须回传」执法 ⇒ 会话翻桩模式（补一枚 stub marker，
  * 后到覆盖先到）。
@@ -36,13 +38,21 @@
  *      消费点全部让位早退 ⇒ hidePending 零消费、marker 零枚、模型面逐字节不变；
  *      控制组直调方法面真落 marker（方法体无门——400 臂可达性的另一面）⇒ 零消费
  *      源于调用方让位门而非夹具空转。变异：手动让位门摘除 ⇒ 红（EV-TH4）。
+ *  TH12 ignorable 写入契约锁（issue #5·2.4.0 拒载事故）：marker 经 appendPluginRecord
+ *      落笔 ⇒ 信封携 `ignorable: true`、类型名匹配 `^plugin:` 语法闸；全事件 seed 重开
+ *      + 投影 ⇒ marker 仍被按名路由、面与 live 逐消息一致（未 ignorable 会被
+ *      dsh-session-format-v3-to-v4 整件拒收，见 CHANGELOG）。夹具写通道与产线同源
+ *      （commitMarker 走 appendPluginRecord，非裸 append）。
+ *  TH13 产线 ignorable 锁：consumeThinkingHide → emitThinkingHide 产线写点落的 marker
+ *      必须携 ignorable（TH12 锁宿主契约，本锁锁产线代码）。变异：写通道回拨裸
+ *      session.append ⇒ 红（EV-TH5）。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { Session, SessionId, appendPluginRecord } from '@deepseek-ai/dsh-session'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import { FactorEngine, type FactorEngineHost } from '../src/factor/engine.ts'
 import { detectOpenTurn, sessionEvents } from '../src/log-access.ts'
@@ -152,9 +162,9 @@ function reasoningTexts(blocks: Array<{ type?: string; text?: string }> | null):
   return (blocks ?? []).filter(b => b.type === 'reasoning').map(b => String(b.text))
 }
 
-/** 发一枚 marker（模拟消费点落笔）。 */
+/** 发一枚 marker（模拟消费点落笔）——与产线同源走 ignorable 插件记录通道（issue #5）。 */
 function commitMarker(session: Session, targets: Array<{ seq: number; mode: 'del' | 'stub' }>): void {
-  session.append(THINKING_HIDE_EVENT, { targets } as never)
+  appendPluginRecord(session, THINKING_HIDE_EVENT, { targets })
 }
 
 test('TH1 裁决面：跨轮 del、开轮出槽 stub、槽内不点名、无组裸 A 出槽 stub', async () => {
@@ -390,3 +400,42 @@ test('TH11 让位不介入：外来事务照常置闩 ⇒ 常规消费零落笔�
   assert.equal(internals.stateOf(s).hidePending, false, '控制组：消费即清闩')
 })
 
+
+test('TH12 ignorable 写入契约（issue #5）：marker 信封携 ignorable:true、类型过 plugin: 语法闸、冷重放仍路由', async () => {
+  const factor = await makeHideEngine()
+  const s = makeHideSession('th12')
+  buildStandard(s)
+  const plan = factor.planThinkingHide(s, { windowEffTokens: 50 })
+  commitMarker(s, plan.targets)
+  // 信封契约：未知类型唯有 ignorable:true 才不被宿主格式校验整件拒收（issue #5 事故面）。
+  const marker = (sessionEvents(s) as unknown as Array<{ type: string; ignorable?: boolean }>)
+    .find(e => e.type === THINKING_HIDE_EVENT)
+  assert.ok(marker, 'marker 未落账')
+  assert.equal(marker.ignorable, true, 'marker 必须 ignorable:true，否则触发过隐思考的会话永久拒载')
+  // 类型名语法闸（appendPluginRecord + 迁移器重命名目标态共同要求）。
+  assert.match(THINKING_HIDE_EVENT, /^plugin:[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*$/)
+  // 冷重放：全事件 seed 重开 + 投影 ⇒ ignorable marker 保留、按名路由、面与 live 逐消息一致。
+  const live = JSON.stringify([...s.deriveMessages()])
+  const replay = Session.create(SessionId('th12-replay'),
+    [...sessionEvents(s)] as never, undefined, undefined, [thinkingHideProjection] as never)
+  assert.ok((sessionEvents(replay) as unknown as Array<{ type: string }>)
+    .some(e => e.type === THINKING_HIDE_EVENT), '冷重放 marker 未保留')
+  assert.equal(JSON.stringify([...replay.deriveMessages()]), live)
+})
+
+test('TH13 产线 ignorable 锁（issue #5）：emitThinkingHide 经消费点落的 marker 必须携 ignorable', async () => {
+  // TH12 锁的是「appendPluginRecord 通道会写 ignorable」（宿主契约+夹具路）；本锁打的是
+  // **产线代码**——consumeThinkingHide → emitThinkingHide 的真实写点（EV-TH5 变异靶）。
+  const ctx = new Context()
+  await mountAgentLoopTestDependencies(ctx, { systemPrompt: { personaPrefix: 'hide test persona' } })
+  await ctx.plugin(ArgpEngine, { windowTokens: 100, retainTokens: 50, recencyGuard: 0, maxPasses: 8 })
+  const internals = ctx.compaction as ArgpEngine as unknown as YieldInternals
+  const s = makeHideSession('th13')
+  buildStandard(s)
+  internals.stateOf(s).hidePending = true
+  internals.consumeThinkingHide(s)
+  const marker = (sessionEvents(s) as unknown as Array<{ type: string; ignorable?: boolean }>)
+    .find(e => e.type === THINKING_HIDE_EVENT)
+  assert.ok(marker, '产线消费点 marker 未落账')
+  assert.equal(marker.ignorable, true, '产线写点必须走 appendPluginRecord——回拨裸 append 即 issue #5 毒事件回归')
+})

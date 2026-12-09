@@ -111,5 +111,13 @@
     "to": "if (false && this.yieldedByPreset(agent.session)) return null",
     "expectTest": "test/thinking-hide.test.ts",
     "expectCase": "TH11 让位不介入：外来事务照常置闩 ⇒ 常规消费零落笔；直调方法面照常落笔（控制组）"
+  },
+  {
+    "id": "EV-TH5 产线 marker 写通道回拨（emitThinkingHide 改回裸 session.append ⇒ 未知类型不带 ignorable，宿主格式校验整件拒收，issue #5 毒事件回归）",
+    "file": "src/argp-engine.ts",
+    "from": "const markerSeq = appendPluginRecordSafe(session, THINKING_HIDE_EVENT, { targets: plan.targets })",
+    "to": "const markerSeq = (session as never as { append(t: string, d: unknown): { seq: number } }).append(THINKING_HIDE_EVENT, { targets: plan.targets }).seq",
+    "expectTest": "test/thinking-hide.test.ts",
+    "expectCase": "TH13"
   }
 ]
