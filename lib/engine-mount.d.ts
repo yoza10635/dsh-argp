@@ -8,9 +8,9 @@
  *   ② agent/status —— idle 复位重试计数；
  *   ③ agent/request-error —— 思考义务 400 自愈 / observedCap 学习 / 溢出恢复事务；
  *   ④ agent/request —— 声明输出预算捕获（钳制护栏判据的 L2 半）；
- *   ⑤ agent/pre-step —— 五步序与互斥：preset 让位 → clamp 消费 → 落地瘦身 →
- *      隐思考头侧 → 压力逃生口/出口闸/浓缩闸二（互斥门控）→ 隐思考尾侧。
- * 触发面状态机与计划接线两缝后续批拆（B2-2/B2-3）；本缝之外零触碰。
+ *   ⑤ agent/pre-step —— 五步序与互斥（B2-2 拆出 `engine-trigger.ts`，本文件末尾
+ *      委托注册——注册顺序=原构造器顺序不变）。
+ * 计划接线缝后续批拆（B2-3）；本缝之外零触碰。
  *
  * 循环 import 规约（ratchet 9 面）：本文件**只**依赖 dsh 包与叶子模块，绝不 import
  * 组合根 `argp-engine`；引擎经 `installEngineHooks(ctx, this as unknown as
@@ -31,7 +31,8 @@ import type { SessionRuntimeState } from './session-state.js';
  */
 export declare function parseObservedContextCap(message: string | undefined): number | undefined;
 /**
- * 挂载面的窄 host 契约：五个监听器用到的引擎成员。由组合根以
+ * 挂载面的窄 host 契约：四个监听器用到的引擎成员 + 触发面委托所需的超集
+ * （pre-step 五步序的 `PreStepTriggerHost` 是其子集，结构类型直接传入）。由组合根以
  * `this as unknown as EngineHooksHost` 注入（结构访问运行时同一实例；成员在引擎类上
  * 的可见性以类侧为准，本接口只做编译期窄化断言）。
  */
