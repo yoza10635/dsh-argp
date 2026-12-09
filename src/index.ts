@@ -1,4 +1,4 @@
-export { ArgpEngine, default } from './argp-engine.js'
+export { Engine, Engine as ArgpEngine, default } from './argp-engine.js'
 export * from './argp-engine.js'
 // 2.1.0（Issue3）改名别名：graph 臂退役后组合根不再背旧名；旧名保留至下一 major。
 /** @deprecated 2.1.0 起更名 ArgpEngine；别名将于下一 major 移除。 */

@@ -11,7 +11,7 @@ dsh-argp 是个人维护的开源项目。本项目遵循 **trunk-based 直推 `
 | 单元测试 | `npm test` | `node --test test/*.test.ts`，testkit mock，无模型依赖 |
 | Build | `npm run build` | 产出 `lib/` |
 | **产物一致性** | `git diff --exit-code lib/` | `lib/` 提交进 git（市场扫描直接 clone 使用），**改 `src/` 必须同步 build 并提交 `lib/`**；本地 `npm run check` 末尾即拦（build 后 diff），CI 与发布门再兜底 |
-| **死代码棘轮** | `npm run ratchet` | 临时开 `noUnusedLocals/noUnusedParameters` 跑 build 作用域 tsc，unused 告警**基线 8 只许减不许增**（存量见 `scripts/tsc-ratchet.mjs`，清零后开常设旗删脚本）；已串入 `check` |
+| **死代码棘轮** | `npm run ratchet` | 临时开 `noUnusedLocals/noUnusedParameters` 跑 build 作用域 tsc，unused 告警**基线 19 只许减不许增**（存量见 `scripts/tsc-ratchet.mjs`，清零后开常设旗删脚本；19=8 存量+B2-1 hooks 面拆出后经窄宿主调用的 11 枚成员——运行时消费方在 `engine-mount.ts`，tsc 类内读盲区，头注载明细）；已串入 `check` |
 | **import 图棘轮（ratchet 9）** | `npm run graph` | `scripts/import-graph.ts` 双边口径扫 `src/**`：值边=至少一个非 type 结合（含副作用/动态 `import()`/值 re-export），类型边=结合全带 `type`（emit 逐 import 擦除）。**值边环禁增**——白名单 `scripts/import-graph-allowlist.json` 当前 `[]`，入单须经裁定；白名单死条目仅 WARN。类型边环豁免但名册如实报（现 2 枚：`prune-tx↔session-state`、`argp-engine↔session-lifecycle`——皆 `import type` 编译期擦除、发布形 lib 零运行时环，A1 复判定谳手术面=空）；已串入 `check` 与 CI |
 | **闩注册表棘轮（ratchet 10）** | `npm run latches` | `scripts/latch-registry.ts`：`SessionRuntimeState` 字段集与闩注册表**双向相等**——新状态位必登记六字段（置位点/消费点/复位条件/存续期∈轮·会话·单调·消费即清/作用向∈释放·保护·观测），删位必销账。交互对在册 + 矩阵投影 `docs/latch-matrix.md`（本地文档区，`npm run latches:emit` 生成）新鲜度判红；已串入 `check` 与 CI |
 

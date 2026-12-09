@@ -122,32 +122,32 @@
   },
   {
     "id": "EV-RE1 摘溢出臂剪后二次校验（换代但剪后仍 ≥ 窗也 retry ⇒ 重发必再 400）",
-    "file": "src/argp-engine.ts",
-    "from": "        if (after >= declaredForGuard) {",
+    "file": "src/engine-mount.ts",
+    "from": "      if (after >= declaredForGuard) {",
     "to": "        if (false && after >= declaredForGuard) {",
     "expectTest": "test/request-error-drive.test.ts",
     "expectCase": "RE2 TRG-4 二次校验"
   },
   {
     "id": "EV-RE2 摘溢出配额闸（retries ≥ max 不再 next ⇒ 无界重发）",
-    "file": "src/argp-engine.ts",
-    "from": "      if (retries >= this.maxOverflowRetries) return next()",
+    "file": "src/engine-mount.ts",
+    "from": "    if (retries >= host.maxOverflowRetries) return next()",
     "to": "      if (false) return next()",
     "expectTest": "test/request-error-drive.test.ts",
     "expectCase": "RE4 TRG-10 配额纪律"
   },
   {
     "id": "EV-RE3 摘 observedCap 学习面（数字 400 报文不再学真实上限 ⇒ W_eff 死锚声明值）",
-    "file": "src/argp-engine.ts",
-    "from": "      if (cap !== undefined) {",
+    "file": "src/engine-mount.ts",
+    "from": "    if (cap !== undefined) {",
     "to": "      if (false && cap !== undefined) {",
     "expectTest": "test/request-error-drive.test.ts",
     "expectCase": "RE3 TRG-7 observedCap"
   },
   {
     "id": "EV-RE4 摘翻桩单调门（hideStubMode 已翻仍反复自愈重发 ⇒ 同签名洪泛）",
-    "file": "src/argp-engine.ts",
-    "from": "        if (!hideSt.hideStubMode) {",
+    "file": "src/engine-mount.ts",
+    "from": "      if (!hideSt.hideStubMode) {",
     "to": "        if (true) {",
     "expectTest": "test/request-error-drive.test.ts",
     "expectCase": "RE5 思考义务 400 臂"

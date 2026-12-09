@@ -75,14 +75,8 @@ export interface ArgpConfig {
      */
     compactionThreshold?: Volatile<number> | number;
 }
-/**
- * §A：从 400 溢出报文里解析**真实上下文上限**（observedCap）。只在报文带了明确
- * 数字上限时返回；pi-ai 通用文案（"detected context overflow"，无数）返回 undefined
- * ⇒ 调用方保留声明窗（行为不变）。返回的是模型窗（token），取报文里的"上限"侧数字。
- * 导出供单测。
- */
-export declare function parseObservedContextCap(message: string | undefined): number | undefined;
-export declare class ArgpEngine extends CompactionEngine {
+export { parseObservedContextCap } from './engine-mount.js';
+export declare class Engine extends CompactionEngine {
     /**
      * UI 设置页旋钮（dsh 0.1.7+）。Settings 通过扫描插件的 `static Config` 生成
      * 表单；2.0.1 起名册唯一活键 = `compactionThreshold`（压缩阈值）：出口闸触发线
@@ -575,4 +569,12 @@ export declare class ArgpEngine extends CompactionEngine {
      */
     rebuildLedgerFromLog(): void;
 }
-export default ArgpEngine;
+/**
+ * CFG-23 L1 改名（2026-12-09，B2-1 并轨）：类名 `ArgpEngine`⇒`Engine`——引擎是唯一
+ * 组合根，名字不再挂产品前缀。对外口径零变：L2 env `ARGP_*`、L3 事件名 `plugin:argp/`
+ * 与 `'argp-'` compactionId 活判别式、L4 npm 包名与 `/argp` 命令（仓库名改不了 ⇒
+ * 展示口径恒 argp；wire 面由 test/wire-argp-literals.test.ts 负锁钉死）。
+ * 旧名双名迁移（值+类型同绑），循 `ArgpGraphEngine` 宽容读先例 N 个 minor 再退。
+ */
+export { Engine as ArgpEngine };
+export default Engine;
