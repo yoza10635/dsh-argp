@@ -4,9 +4,9 @@ import { VOCAB_NOTE_MARKER } from '../constants.ts';
 import { type PruneTxHost } from '../prune-tx.ts';
 import type { Atom } from '../argp-types.ts';
 import { type RTagInput } from './factor-atoms.ts';
-import { type ThinkHideTarget } from '../thinking-hide.ts';
 import { FactorLedger, type RenderVocabularyResult } from './factor-ledger.ts';
 import { type PrunePlan } from './retention-score.ts';
+import { planFocusTail, type FocusTailPlan } from './focus-tail.ts';
 import type { FileSnapshot } from './types.ts';
 export interface FactorEngineConfig {
     /** 焦点轮数（§2.5 默认 1，可 2 防摆荡）。2.0.0 零旋钮：ArgpEngine 传固化常量 getter；直接构造（测试/评测）可传值。 */
@@ -179,56 +179,8 @@ export interface ProtocolGroupPlan {
     /** 未被组吸收的 selected R（A 保留）→ 空 tool/result 克隆，配对不破。 */
     rOnly: number[];
 }
-export interface FocusTailPlan {
-    /** 是否触发降级（最新轮 A/R 占比 ≥ 阈值且该轮协议组数 > cap）。 */
-    escalated: boolean;
-    /** 降级后的焦点原子集（最新 cap 组 A + 全部 live R）；未降级时为空集。 */
-    focusSeqs: Set<number>;
-    /** 焦点区内（最近 focalTurns 轮）协议组总数（遥测）。 */
-    groupCount: number;
-    /** 最新轮协议组数（触发判据原料）。 */
-    latestTurnGroupCount: number;
-    /** 最新轮 A/R 字节 / 全部 A/R 字节。 */
-    latestTurnShare: number;
-    /**
-     * A1 降级带候选（2.2.1 包二，**仅非升级态**）：超出焦点名额的组（barrier/附件组豁免
-     * 不占名额；open 区组不入带）。本函数只管位置与组形；**事实门**（全组 defined R 均
-     * 被 superseded 判死）在 decide 裁决。升级态为空。
-     */
-    demotedGroups: number[][];
-    /** δ·W_eff 收缩后本笔实际生效的名额数（遥测；窗未知 = 固化 N）。
-     *  注意：升级态 cap=10 路径获胜，本字段仍是 δ 折算值（计算先于 cap 分流）——
-     *  纯计算量非生效量；升级态 demotedGroups=[] 且 [argp-quota] 行不发（band=0），
-     *  观察哨不会读到幻影名额。 */
-    quotaUsed: number;
-}
-/**
- * 焦点尾窗规划（2026-11-13 用户裁定）：**只在最新轮自身过大时**把焦点从整轮
- * 降级为该轮最新的至多 `cap` 个 A+R 协议组。正常轮（占比 <阈值或组数 ≤cap）
- * 原样返回 escalated=false，硬保护/组剪/排序全部走现行 turn 判据（零行为变化）。
- *
- * 判据用 A/R 字节占比作代理（本轮真实 token 密度未知；用户原话"最后一轮上下文
- * 占比超过已有的一半"）。组按 A 的 surface 位置排序，取最新 cap 组；焦点集含
- * A 与其全部 live R（闭包，组不拆分）。
- *
- * 2.2.1 包二（A1）追加：非升级态下产出**降级带候选**（超出焦点名额的旧组）——
- * 位置门放宽，事实门（superseded 判死）在 decide 裁决；升级态走原 cap 路径字节不变。
- */
-export declare function planFocusTail(atoms: readonly Atom[], surfaceSeqs: readonly number[], opts: {
-    protectFromTurn: number;
-    cap: number;
-    latestTurn: number;
-    shareThreshold: number;
-    /** A1 名额（2.2.1）：非升级态硬保护的尾部组数 N（δ 收缩前上界）与折算参数。 */
-    quotaGroups: number;
-    openTurn: number | null;
-    charsPerToken: number;
-    /** 附件 R 的 seq（barrier 面）：附件组豁免——不占名额、永不入降级带。 */
-    attachmentSeqs: ReadonlySet<number>;
-    quotaBudgetRatio: number;
-    /** W_eff（token）；未知/≤0 ⇒ 名额不收缩（manual 无快照回退 N）。 */
-    windowEffTokens?: number;
-}): FocusTailPlan;
+/** B2-4 四通道批：本尊迁出 `focus-tail.ts`（decide 焦点降级臂经 import 直消费）；re-export 承接对外面（测试 import 路径锁面零改动，循 VOCAB_NOTE_MARKER 先例）。 */
+export { planFocusTail, type FocusTailPlan };
 /**
  * A+R 组剪选择（2026-11-13 用户裁定，design-group-prune）：
  *  - R 入选（或已是因子桩）且 A 的全部 callId 闭包成立 ⇒ A+R 整组驱逐；
@@ -335,75 +287,16 @@ export declare class FactorEngine {
             toolShare: number;
         };
     }): CompactionResult | null;
-    /**
-     * 落地精简（arrived 态；调用方 = argp-engine pre-step，钩位 = bindSession/
-     * skipPresets 之后的破坏性路径侧）。契约全文见 in-place-slim.ts 文件头，
-     * 时机语义单态（随剪对照案已退役）：
-     *  - 候选 = 游标之后**新 append** 的 tool/result ∧ 事件自身在面（replace 克隆
-     *    root≠自身排除）∧ ∉shadowed ∧ ∉已瘦 ∧ 无附件 ∧ 非召回工具副本（isRecallTool
-     *    = 与 decide 事实收集层同族的反递归闸）∧ 文本达瘦身阈；每批 ≤8 枚旧者先；
-     *  - 冷 resume 不追改历史：首见把游标定到日志尾即返——历史大原子属组剪
-     *    决策面，落地语义只覆盖引擎活体期间新落的原子（确定性 + 臂纯度）；
-     *  - 开轮豁免**不存在**（设计语义恒然）：落地即现场，
-     *    「刚要大结果」也照桩——双栖与指南承担找回；但开轮门控保留（轮间隙/畸形轮
-     *    无合法表达，session-43df801e 纪律）；
-     *  - 改写发生在**面尾** ⇒ 前缀缓存零撕裂（该处尚无缓存）、delta 记账连续；锚点
-     *    仍走共享发射段全量重估（重保守冗余）；
-     *  - **绝不刷新 systemPrompt.context 目录快照**：目录 cadence 锁压缩事务——目录
-     *    churn = 系统头部全前缀未命中价重灌，比落地省的账贵一两个量级。双栖入账
-     *    （addPruned）即时生效 ⇒ list_labels 活表 / search_history 字面带 /
-     *    recall_history(自派生标签) 三级阶梯立即可用；
-     *  - 异常自闭环：emitSlimTx 内 try/catch + 事务 error-end，外层 pre-step 再兜
-     *    一层，不阻断本步。
-     */
+    /** B2-4 四通道批：通道本尊迁出 `slim-arrived.ts` `slimArrivalsPlan`（契约与时机语义见其头注）；薄方法 = 窄宿主直传（裁判锁全经公共方法）。 */
     slimArrivals(session: Session): void;
-    /**
-     * 墙时机夹剪（wall 案，2026-11-30）：工作集族大 R 的截断时机补位。
-     *
-     * 为什么需要：落地层对工作集族（read/write/edit/grep/glob，working-set-tools.ts
-     * 单一事实源）豁免——pre-step 即桩会让模型**从未见过**刚请求的内容，而该内容正是
-     * 下一步动作的操作数。豁免把截断时机推到压缩触发；但组剪本体只做「整枚离场/整枚
-     * 保留」两极，保留集里的大 R 会以全量形态压面 ⇒ 本笔在组剪事务之后（或无可剪
-     * 区间兜底面）对**当前留存集**的工作集族大 R 就地夹剪（CLIP_SHAPE 头尾桩 + 标记
-     * + 双栖可召回），与档案族的整枚剪离场并行，不改变 decide/组剪的任何选择。
-     *
-     * 契约：
-     *  - 时机 = compactIfNeeded 内（压力已触发），slimMode 同闸（off 态零动作）；
-     *  - 开轮门控：压缩事务可落在轮间隙（手动 /compact 走 idle maintenance），非
-     *    append tool/result 无合法表达 ⇒ detectOpenTurn 拒发（2.2.2 根修教训现役执行）；
-     *  - 候选只认工作集族（召回族两侧都不进——落地侧已排除，墙侧同闸）∧ 面存活 ∧
-     *    ∉shadowed ∧ ∉已瘦 ∧ 克隆 root=自身 ∧ 无附件 ∧ 文本达瘦身阈；
-     *  - 发射形与 arrived 完全同源（emitSlimTx 单事务形），只换日志案别（'wall'）。
-     */
+    /** B2-4 四通道批：通道本尊迁出 `slim-wall.ts` `slimWallPlan`（契约见其头注）；薄方法 = 窄宿主直传。 */
     slimWall(session: Session): void;
-    /**
-     * 瘦身发射段（slim 层**唯一**事务形）：start → summary（全跨度 claim）→ 逐枚
-     * prune + 单节点 replace（头尾桩克隆 tool/result，callId 逐字）→ end → 双栖入账
-     * （addPruned + slimmedSeqs）→ 锚点全量重估。span 守卫/配对护栏/error-end 兜底
-     * 逐字共用；日志前缀由时机案别给出（`[argp-slim/arrived]` / `[argp-slim/wall]`），
-     * 模式字样不得进任何模型可见面。
-     */
-    private emitSlimTx;
-    /**
-     * 事件触发隐思考·计划面（2026-12-07 批；发射与投影见 src/thinking-hide.ts，
-     * 触发接线在 ArgpEngine——本方法是纯计划，供锁直测）。
-     *
-     * 裁决（用户 2026-12-07 定稿）：
-     *  - **跨轮**在面 assistant（含 reasoning 块者）⇒ `del`（零仿写面）；`stubMode`
-     *    （400 签名翻档后）⇒ `stub`；
-     *  - **开轮焦点槽**内 ⇒ 逐字保留（工作台）。槽=复用 planFocusTail 的裁决形：
-     *    升级态=最新 FOCUS_GROUP_CAP 组（focusSeqs 并入）；非升级态=开区按位置的
-     *    最新 quotaUsed 组（名额=min(20, ⌊0.3·W_eff·cpt÷组均字符⌋)，窗未知回退 20）；
-     *  - **开轮出槽**（含无组的裸 A）⇒ `stub`（红线：开轮永不删块，wire 义务实锤）；
-     *  - 覆盖账从日志里既有 `plugin:argp/thinking-hide` marker 按序重建（del/stub 幂等跳过；
-     *    `stubMode` 翻档 ⇒ 历史 del 覆盖者重新点名补桩，stub 为终形不再回翻）；
-     *  - 畸形日志（openTurn=-1 号读不出）⇒ 空计划拒发（宁缺勿错，prune-tx 同纪律）。
-     */
+    /** B2-4 四通道批：计划本尊迁出 `plan-thinking-hide.ts` `planThinkingHidePlan`（契约见其头注）；薄方法 = 窄宿主直传。 */
     planThinkingHide(session: Session, opts: {
         windowEffTokens?: number;
         stubMode?: boolean;
     }): {
-        targets: ThinkHideTarget[];
+        targets: import("../thinking-hide.ts").ThinkHideTarget[];
         stats: {
             del: number;
             stub: number;

@@ -18,31 +18,28 @@
  *    （A+R 一起换成 user 检查点；半截 A 另有 forced 通路）。
  */
 import { appendFileSync } from 'node:fs'
-import { randomUUID } from 'node:crypto'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
-import { isCompactCheckpointSource, toolPairingBalancedAfter, CompactionId, type CompactionResult } from '@deepseek-ai/dsh-compaction'
-import { asSeq, asSeqs, detectOpenTurn, eventText, rawEventText, resolveRootSeqs, sessionEvents } from '../log-access.ts'
+import { isCompactCheckpointSource, type CompactionResult } from '@deepseek-ai/dsh-compaction'
+import { detectOpenTurn, eventText, resolveRootSeqs, sessionEvents } from '../log-access.ts'
 import { shadowedSeqsOf } from '../recall.ts'
 import type { SeqSet } from '../seq-bitset.ts'
-import { DEFAULT_CHARS_PER_TOKEN, DEFAULT_FOCAL_TURNS, DEFAULT_VOCAB_TOP_N, FACTOR_COMPACTED_MARKER, FACTOR_PROSE_KEEP_MIN_CHARS, FACTOR_PROSE_KEEP_QUOTE_MAX, FACTOR_STUB_RUN_MIN, FOCUS_GROUP_CAP, FOCUS_QUOTA_BUDGET_RATIO, FOCUS_QUOTA_GROUPS, FOCUS_TURN_SHARE_THRESHOLD, VOCAB_NOTE_MARKER, shadowedTokensOf } from '../constants.ts'
-import { visibleCharStats } from '../budget.ts'
-import { estTokensFromStats } from '../cjk.ts'
+import { DEFAULT_CHARS_PER_TOKEN, DEFAULT_FOCAL_TURNS, DEFAULT_VOCAB_TOP_N, FACTOR_COMPACTED_MARKER, FACTOR_PROSE_KEEP_MIN_CHARS, FACTOR_PROSE_KEEP_QUOTE_MAX, FACTOR_STUB_RUN_MIN, FOCUS_GROUP_CAP, FOCUS_QUOTA_BUDGET_RATIO, FOCUS_QUOTA_GROUPS, FOCUS_TURN_SHARE_THRESHOLD, VOCAB_NOTE_MARKER,  } from '../constants.ts'
 import { proseTextOf } from './prose-scan.ts'
 import { pruneIntervals, type PruneTxHost } from '../prune-tx.ts'
 import type { Atom } from '../argp-types.ts'
 import { focalLabels, hasAttachmentBlocks, sessionCwdFromEvents, supersededMarks, tagRsFromLog, type AtomLike, type EventLike, type RTagInput } from './factor-atoms.ts'
 import { isRecallTool } from './recall-tools.ts'
-import { isWorkingSetTool } from './working-set-tools.ts'
 import { resolveDispatchMode, resolveDispatchShadowLogPath } from './dispatch.ts'
 import { HOST_REINJECTED_FORMS, HOST_REINJECTED_KINDS } from './ua-input.ts'
-import { selectSlimCandidates, slimResultText, type SlimCandidateInput } from './in-place-slim.ts'
-import { compactionSummaryText, estimateSurfaceRelease } from '../compaction-report.ts'
-import { THINKING_HIDE_EVENT, type ThinkHideTarget } from '../thinking-hide.ts'
 import { FactorLedger, indexKeys, renderVocabulary, type RenderVocabularyResult } from './factor-ledger.ts'
 import { computeScore, planPrune, type PrunePlan, type ScoreInput, type ScoredEntry } from './retention-score.ts'
 import { READ_TOOLS } from './tag-extract.ts'
 import { INTERACTIVE_PREVIEW_TOOLS, interactiveCheckpointText, isInteractiveToolKey } from './interactive.ts'
+import { planFocusTail, type FocusTailPlan } from './focus-tail.ts'
+import { slimArrivalsPlan, type SlimArrivedHost } from './slim-arrived.ts'
+import { slimWallPlan, type SlimWallHost } from './slim-wall.ts'
+import { planThinkingHidePlan, type PlanThinkingHideHost } from './plan-thinking-hide.ts'
 import type { FileSnapshot } from './types.ts'
 
 export interface FactorEngineConfig {
@@ -322,135 +319,8 @@ export interface ProtocolGroupPlan {
   rOnly: number[]
 }
 
-export interface FocusTailPlan {
-  /** 是否触发降级（最新轮 A/R 占比 ≥ 阈值且该轮协议组数 > cap）。 */
-  escalated: boolean
-  /** 降级后的焦点原子集（最新 cap 组 A + 全部 live R）；未降级时为空集。 */
-  focusSeqs: Set<number>
-  /** 焦点区内（最近 focalTurns 轮）协议组总数（遥测）。 */
-  groupCount: number
-  /** 最新轮协议组数（触发判据原料）。 */
-  latestTurnGroupCount: number
-  /** 最新轮 A/R 字节 / 全部 A/R 字节。 */
-  latestTurnShare: number
-  /**
-   * A1 降级带候选（2.2.1 包二，**仅非升级态**）：超出焦点名额的组（barrier/附件组豁免
-   * 不占名额；open 区组不入带）。本函数只管位置与组形；**事实门**（全组 defined R 均
-   * 被 superseded 判死）在 decide 裁决。升级态为空。
-   */
-  demotedGroups: number[][]
-  /** δ·W_eff 收缩后本笔实际生效的名额数（遥测；窗未知 = 固化 N）。
-   *  注意：升级态 cap=10 路径获胜，本字段仍是 δ 折算值（计算先于 cap 分流）——
-   *  纯计算量非生效量；升级态 demotedGroups=[] 且 [argp-quota] 行不发（band=0），
-   *  观察哨不会读到幻影名额。 */
-  quotaUsed: number
-}
-
-/**
- * 焦点尾窗规划（2026-11-13 用户裁定）：**只在最新轮自身过大时**把焦点从整轮
- * 降级为该轮最新的至多 `cap` 个 A+R 协议组。正常轮（占比 <阈值或组数 ≤cap）
- * 原样返回 escalated=false，硬保护/组剪/排序全部走现行 turn 判据（零行为变化）。
- *
- * 判据用 A/R 字节占比作代理（本轮真实 token 密度未知；用户原话"最后一轮上下文
- * 占比超过已有的一半"）。组按 A 的 surface 位置排序，取最新 cap 组；焦点集含
- * A 与其全部 live R（闭包，组不拆分）。
- *
- * 2.2.1 包二（A1）追加：非升级态下产出**降级带候选**（超出焦点名额的旧组）——
- * 位置门放宽，事实门（superseded 判死）在 decide 裁决；升级态走原 cap 路径字节不变。
- */
-export function planFocusTail(
-  atoms: readonly Atom[],
-  surfaceSeqs: readonly number[],
-  opts: {
-    protectFromTurn: number; cap: number; latestTurn: number; shareThreshold: number
-    /** A1 名额（2.2.1）：非升级态硬保护的尾部组数 N（δ 收缩前上界）与折算参数。 */
-    quotaGroups: number; openTurn: number | null; charsPerToken: number
-    /** 附件 R 的 seq（barrier 面）：附件组豁免——不占名额、永不入降级带。 */
-    attachmentSeqs: ReadonlySet<number>; quotaBudgetRatio: number
-    /** W_eff（token）；未知/≤0 ⇒ 名额不收缩（manual 无快照回退 N）。 */
-    windowEffTokens?: number
-  },
-): FocusTailPlan {
-  const empty: FocusTailPlan = {
-    escalated: false, focusSeqs: new Set(), groupCount: 0, latestTurnGroupCount: 0, latestTurnShare: 0,
-    demotedGroups: [], quotaUsed: opts.quotaGroups,
-  }
-  if (!Number.isFinite(opts.protectFromTurn) || opts.cap <= 0) return empty
-  const atomBySeq = new Map<number, Atom>()
-  let allChars = 0
-  let latestChars = 0
-  for (const a of atoms) {
-    // U 也入位置表：focalFromPos 要落在本轮 user 消息之后，clone A/R 的 turn=0
-    // 才能被位置线收进焦点区（占比仍只算 A/R，U 不是可剪面）。
-    atomBySeq.set(a.seq, a)
-    if (a.type !== 'A' && a.type !== 'R') continue
-    allChars += a.text.length
-    if (a.turn === opts.latestTurn) latestChars += a.text.length
-  }
-  const latestTurnShare = allChars > 0 ? latestChars / allChars : 0
-  // 位置守卫：焦点区起点 = 首个 turn ≥ 边界的 surface 位置（覆盖 clone turn=0）。
-  let focalFromPos = Number.POSITIVE_INFINITY
-  for (let i = 0; i < surfaceSeqs.length; i += 1) {
-    const atom = atomBySeq.get(surfaceSeqs[i] as number)
-    if (atom !== undefined && atom.turn >= opts.protectFromTurn) { focalFromPos = i; break }
-  }
-  if (!Number.isFinite(focalFromPos)) return { ...empty, latestTurnShare }
-  const posOf = new Map<number, number>()
-  for (let i = 0; i < surfaceSeqs.length; i += 1) posOf.set(surfaceSeqs[i] as number, i)
-  const rByCall = new Map<string, Atom[]>()
-  for (const a of atoms) {
-    if (a.type !== 'R' || a.toolCallIds[0] === undefined) continue
-    const cid = a.toolCallIds[0] as string
-    const list = rByCall.get(cid)
-    if (list === undefined) rByCall.set(cid, [a])
-    else list.push(a)
-  }
-  const groups: { aSeq: number; turn: number; pos: number; seqs: number[] }[] = []
-  for (const a of atoms) {
-    if (a.type !== 'A' || a.toolCallIds.length === 0) continue
-    const pos = posOf.get(a.seq)
-    if (pos === undefined || pos < focalFromPos) continue
-    const defined = a.toolCallIds.flatMap(cid => rByCall.get(cid) ?? [])
-    groups.push({ aSeq: a.seq, turn: a.turn, pos, seqs: [a.seq, ...defined.map(r => r.seq)] })
-  }
-  groups.sort((a, b) => a.pos - b.pos)
-  const latestTurnGroupCount = groups.filter(g => g.turn >= opts.latestTurn).length
-  const escalated = latestTurnGroupCount > opts.cap && latestTurnShare >= opts.shareThreshold
-  const focusSeqs = new Set<number>()
-  if (escalated) {
-    for (const g of groups.slice(-opts.cap)) for (const seq of g.seqs) focusSeqs.add(seq)
-  }
-  // A1 降级带（2.2.1 包二，仅非升级态）：open 区组不入带（本轮协议现场）；附件组豁免
-  // 不占名额（附件本就不可文本召回，位置保护对它是恒保护）。可排名组按位置从新到旧
-  // 取最新 quotaUsed 组仍硬保护，更旧的进候选带——**事实门**（全组 R 判死）在 decide
-  // 裁决，这里只出位置与组形。名额 = min(N, ⌊δ·W_eff·cpt / 组均字节⌋)，下限 1；
-  // 窗未知/折算不可得 ⇒ 回退 N（manual/无快照字节兼容旧形态）。
-  let openFromPos = Number.POSITIVE_INFINITY
-  if (opts.openTurn !== null) {
-    for (let i = 0; i < surfaceSeqs.length; i += 1) {
-      const atom = atomBySeq.get(surfaceSeqs[i] as number)
-      if (atom !== undefined && atom.turn >= opts.openTurn) { openFromPos = i; break }
-    }
-  }
-  const rankable = groups.filter(g =>
-    g.pos < openFromPos && !g.seqs.some(s => opts.attachmentSeqs.has(s)))
-  const rankableChars = rankable.reduce((n, g) =>
-    n + g.seqs.reduce((m, s) => m + (atomBySeq.get(s)?.text.length ?? 0), 0), 0)
-  const avgGroupChars = rankable.length > 0 ? rankableChars / rankable.length : 0
-  const budgetChars = opts.windowEffTokens !== undefined && opts.windowEffTokens > 0
-    && opts.charsPerToken > 0 && avgGroupChars > 0
-    ? opts.quotaBudgetRatio * opts.windowEffTokens * opts.charsPerToken
-    : undefined
-  const quotaUsed = budgetChars === undefined
-    ? opts.quotaGroups
-    : Math.max(1, Math.min(opts.quotaGroups, Math.floor(budgetChars / avgGroupChars)))
-  const demotedGroups = escalated ? []
-    : rankable.slice(0, Math.max(0, rankable.length - quotaUsed)).map(g => [...g.seqs])
-  return {
-    escalated, focusSeqs, groupCount: groups.length, latestTurnGroupCount, latestTurnShare,
-    demotedGroups, quotaUsed,
-  }
-}
+/** B2-4 四通道批：本尊迁出 `focus-tail.ts`（decide 焦点降级臂经 import 直消费）；re-export 承接对外面（测试 import 路径锁面零改动，循 VOCAB_NOTE_MARKER 先例）。 */
+export { planFocusTail, type FocusTailPlan }
 
 /**
  * A+R 组剪选择（2026-11-13 用户裁定，design-group-prune）：
@@ -1149,372 +1019,19 @@ export class FactorEngine {
     return result
   }
 
-  /**
-   * 落地精简（arrived 态；调用方 = argp-engine pre-step，钩位 = bindSession/
-   * skipPresets 之后的破坏性路径侧）。契约全文见 in-place-slim.ts 文件头，
-   * 时机语义单态（随剪对照案已退役）：
-   *  - 候选 = 游标之后**新 append** 的 tool/result ∧ 事件自身在面（replace 克隆
-   *    root≠自身排除）∧ ∉shadowed ∧ ∉已瘦 ∧ 无附件 ∧ 非召回工具副本（isRecallTool
-   *    = 与 decide 事实收集层同族的反递归闸）∧ 文本达瘦身阈；每批 ≤8 枚旧者先；
-   *  - 冷 resume 不追改历史：首见把游标定到日志尾即返——历史大原子属组剪
-   *    决策面，落地语义只覆盖引擎活体期间新落的原子（确定性 + 臂纯度）；
-   *  - 开轮豁免**不存在**（设计语义恒然）：落地即现场，
-   *    「刚要大结果」也照桩——双栖与指南承担找回；但开轮门控保留（轮间隙/畸形轮
-   *    无合法表达，session-43df801e 纪律）；
-   *  - 改写发生在**面尾** ⇒ 前缀缓存零撕裂（该处尚无缓存）、delta 记账连续；锚点
-   *    仍走共享发射段全量重估（重保守冗余）；
-   *  - **绝不刷新 systemPrompt.context 目录快照**：目录 cadence 锁压缩事务——目录
-   *    churn = 系统头部全前缀未命中价重灌，比落地省的账贵一两个量级。双栖入账
-   *    （addPruned）即时生效 ⇒ list_labels 活表 / search_history 字面带 /
-   *    recall_history(自派生标签) 三级阶梯立即可用；
-   *  - 异常自闭环：emitSlimTx 内 try/catch + 事务 error-end，外层 pre-step 再兜
-   *    一层，不阻断本步。
-   */
+  /** B2-4 四通道批：通道本尊迁出 `slim-arrived.ts` `slimArrivalsPlan`（契约与时机语义见其头注）；薄方法 = 窄宿主直传（裁判锁全经公共方法）。 */
   slimArrivals(session: Session): void {
-    if (this.cfg.slimMode !== 'arrived') return
-    const st = this.stateOf(session)
-    const openTurn = detectOpenTurn(session)
-    if (openTurn === null || openTurn < 0) {
-      // pre-step 时点理论上恒有开轮；防御门兜底——轮间隙/畸形轮无合法表达。
-      this.host.log.info('[argp-slim/arrived] 轮间隙/畸形轮 ⇒ 非 append tool/result 无合法表达，本步跳过落地瘦身')
-      return
-    }
-    if (st.arrivedUpToSeq < 0) {
-      st.arrivedUpToSeq = session.seq as unknown as number
-      return
-    }
-    const from = st.arrivedUpToSeq
-    if ((session.seq as unknown as number) <= from) return
-    const events = sessionEvents(session)
-    const shadowed = this.shadowedSeqs(session)
-    // 结构初筛（pre-step 热路径成本）：便宜判据先过一遍，一个候选都没有就不触发
-    // tagRsFromLog 全量重贴标。
-    const raw: Array<{ seq: number; turn: number; text: string }> = []
-    for (let s = from + 1; s <= (session.seq as unknown as number); s++) {
-      const ev = events[s] as { type?: string; data?: Record<string, unknown> } | undefined
-      if (ev === undefined || ev.type !== 'tool/result' || ev.data === undefined) continue
-      if (st.slimmedSeqs.has(s) || shadowed.has(s)) continue
-      if (!resolveRootSeqs(events, s as never).includes(s as never)) continue
-      if (hasAttachmentBlocks(ev.data)) continue
-      const textRaw = rawEventText(session, s as never)
-      if (textRaw === null) continue
-      const turnRaw = ev.data['turn']
-      raw.push({ seq: s, turn: typeof turnRaw === 'number' ? turnRaw : openTurn, text: textRaw.text })
-    }
-    st.arrivedUpToSeq = session.seq as unknown as number
-    if (raw.length === 0) return
-    // 懒贴标：候选存在才付一次全量重贴（与 observe 同函数同参 ⇒ 标签逐字节一致）。
-    const cwd = (session as unknown as { header?: { cwd?: string } }).header?.cwd
-      ?? sessionCwdFromEvents(events as never)
-    const tagsBySeq = tagRsFromLog(events as never, cwd, seq => resolveRootSeqs(events as never, seq))
-    const cands: SlimCandidateInput[] = []
-    for (const c of raw) {
-      const input = tagsBySeq.get(c.seq)
-      if (input === undefined) continue
-      // 落地层豁免：召回族（反递归）+ 工作集族（操作数保真——pre-step 即桩会让模型
-      // 从未见过刚读到的内容；其截断时机归墙，slimWall 补位）+ 附件。
-      if (isRecallTool(input.tool) || isWorkingSetTool(input.tool) || input.hasAttachment === true) continue
-      cands.push({ seq: c.seq, turn: c.turn, tool: input.tool, text: c.text })
-    }
-    const selection = selectSlimCandidates(cands)
-    if (selection.length === 0) return
-    this.emitSlimTx(session, selection, tagsBySeq, openTurn)
+    slimArrivalsPlan(this as unknown as SlimArrivedHost, session)
   }
 
-  /**
-   * 墙时机夹剪（wall 案，2026-11-30）：工作集族大 R 的截断时机补位。
-   *
-   * 为什么需要：落地层对工作集族（read/write/edit/grep/glob，working-set-tools.ts
-   * 单一事实源）豁免——pre-step 即桩会让模型**从未见过**刚请求的内容，而该内容正是
-   * 下一步动作的操作数。豁免把截断时机推到压缩触发；但组剪本体只做「整枚离场/整枚
-   * 保留」两极，保留集里的大 R 会以全量形态压面 ⇒ 本笔在组剪事务之后（或无可剪
-   * 区间兜底面）对**当前留存集**的工作集族大 R 就地夹剪（CLIP_SHAPE 头尾桩 + 标记
-   * + 双栖可召回），与档案族的整枚剪离场并行，不改变 decide/组剪的任何选择。
-   *
-   * 契约：
-   *  - 时机 = compactIfNeeded 内（压力已触发），slimMode 同闸（off 态零动作）；
-   *  - 开轮门控：压缩事务可落在轮间隙（手动 /compact 走 idle maintenance），非
-   *    append tool/result 无合法表达 ⇒ detectOpenTurn 拒发（2.2.2 根修教训现役执行）；
-   *  - 候选只认工作集族（召回族两侧都不进——落地侧已排除，墙侧同闸）∧ 面存活 ∧
-   *    ∉shadowed ∧ ∉已瘦 ∧ 克隆 root=自身 ∧ 无附件 ∧ 文本达瘦身阈；
-   *  - 发射形与 arrived 完全同源（emitSlimTx 单事务形），只换日志案别（'wall'）。
-   */
+  /** B2-4 四通道批：通道本尊迁出 `slim-wall.ts` `slimWallPlan`（契约见其头注）；薄方法 = 窄宿主直传。 */
   slimWall(session: Session): void {
-    if (this.cfg.slimMode !== 'arrived') return
-    const openTurn = detectOpenTurn(session)
-    if (openTurn === null || openTurn < 0) {
-      this.host.log.info('[argp-slim/wall] 轮间隙/畸形轮 ⇒ 非 append tool/result 无合法表达，本笔墙夹剪跳过')
-      return
-    }
-    const st = this.stateOf(session)
-    const eventLog = sessionEvents(session) as unknown as EventLike[]
-    const shadowed = this.shadowedSeqs(session)
-    const surfaceNodes = session.surface.nodes as unknown as number[]
-    const raw: Array<{ seq: number; turn: number; text: string }> = []
-    for (const seq of surfaceNodes) {
-      const ev = eventLog[seq]
-      if (ev === undefined || ev.type !== 'tool/result' || ev.data === undefined) continue
-      if (st.slimmedSeqs.has(seq) || shadowed.has(seq)) continue
-      if (!resolveRootSeqs(eventLog, seq as never).includes(seq as never)) continue
-      if (hasAttachmentBlocks(ev.data)) continue
-      const textRaw = rawEventText(session, seq as never)
-      if (textRaw === null) continue
-      const turnRaw = (ev.data as Record<string, unknown>)['turn']
-      raw.push({ seq, turn: typeof turnRaw === 'number' ? turnRaw : openTurn, text: textRaw.text })
-    }
-    if (raw.length === 0) return
-    const cwd = (session as unknown as { header?: { cwd?: string } }).header?.cwd
-      ?? sessionCwdFromEvents(eventLog as never)
-    const tagsBySeq = tagRsFromLog(eventLog as never, cwd, seq => resolveRootSeqs(eventLog as never, seq))
-    const cands: SlimCandidateInput[] = []
-    for (const c of raw) {
-      const input = tagsBySeq.get(c.seq)
-      if (input === undefined) continue
-      if (!isWorkingSetTool(input.tool)) continue
-      cands.push({ seq: c.seq, turn: c.turn, tool: input.tool, text: c.text })
-    }
-    const selection = selectSlimCandidates(cands)
-    if (selection.length === 0) return
-    this.emitSlimTx(session, selection, tagsBySeq, openTurn, 'wall')
+    slimWallPlan(this as unknown as SlimWallHost, session)
   }
 
-  /**
-   * 瘦身发射段（slim 层**唯一**事务形）：start → summary（全跨度 claim）→ 逐枚
-   * prune + 单节点 replace（头尾桩克隆 tool/result，callId 逐字）→ end → 双栖入账
-   * （addPruned + slimmedSeqs）→ 锚点全量重估。span 守卫/配对护栏/error-end 兜底
-   * 逐字共用；日志前缀由时机案别给出（`[argp-slim/arrived]` / `[argp-slim/wall]`），
-   * 模式字样不得进任何模型可见面。
-   */
-  private emitSlimTx(
-    session: Session,
-    selection: SlimCandidateInput[],
-    tagsBySeq: ReadonlyMap<number, RTagInput>,
-    openTurn: number,
-    caseLabel: 'arrived' | 'wall' = 'arrived',
-  ): void {
-    const st = this.stateOf(session)
-    const eventLog = sessionEvents(session) as unknown as EventLike[]
-    // 逐枚克隆构造（发射前完成全部可抛的构造期工作；selection 与 surface 之间无
-    // await ⇒ 无陈旧窗口）。
-    interface SlimPlan { seq: number; turn: number; data: Record<string, unknown>; stub: string; freed: number }
-    const plans: SlimPlan[] = []
-    for (const c of selection) {
-      const ev = eventLog[c.seq]
-      if (ev?.type !== 'tool/result' || ev.data === undefined) continue
-      const stub = slimResultText(c.tool, c.text)
-      if (stub === null) continue
-      const data = structuredClone(ev.data as unknown as Record<string, unknown>)
-      const msg = data['message']
-      if (msg === null || typeof msg !== 'object') continue
-      ;(msg as Record<string, unknown>)['content'] = [{ type: 'text', text: stub }]
-      const turnRaw = data['turn']
-      plans.push({
-        seq: c.seq, turn: typeof turnRaw === 'number' ? turnRaw : c.turn,
-        data, stub, freed: c.text.length - stub.length,
-      })
-    }
-    if (plans.length === 0) return
-    // 全跨度 span（summary claim 的连续面切片，prune-tx 同守卫：首尾在面 + 不罩系统头）。
-    const surfaceNodes = session.surface.nodes as unknown as number[]
-    const first = plans[0]!.seq
-    const last = plans[plans.length - 1]!.seq
-    const startIdx = surfaceNodes.indexOf(first)
-    const endIdx = surfaceNodes.indexOf(last)
-    if (startIdx < 0 || endIdx < startIdx) {
-      this.host.log.warn('[argp-slim] 跨度不在当前表面（发射前表面被改写？）：本笔跳过')
-      return
-    }
-    if (startIdx === 0 && eventLog[surfaceNodes[0]!]?.type === 'system/message') {
-      this.host.log.warn('[argp-slim] 跨度罩住受保护系统头：本笔跳过')
-      return
-    }
-    const rangeSeqs = surfaceNodes.slice(startIdx, endIdx + 1) as unknown as number[]
-    const compactionId = CompactionId('argp-graph-' + randomUUID())
-    const lifecycle = { compactionId, turn: openTurn }
-    const sourceCommandIdField: Record<string, unknown> =
-      this.host.compactSourceCommandId === undefined ? {} : { sourceCommandId: this.host.compactSourceCommandId }
-    const startEvent = session.append('compaction/start', { ...lifecycle, ...sourceCommandIdField } as never)
-    let ended = false
-    try {
-      const freedTotal = plans.reduce((n, p) => n + p.freed, 0)
-      session.append('compaction/summary', {
-        ...lifecycle, ...sourceCommandIdField,
-        summary: [{
-          type: 'text',
-          text: compactionSummaryText('in-place-slim', {
-            count: plans.length, intervals: plans.length, toolCalls: plans.length,
-            releaseTokens: estimateSurfaceRelease(session, plans.map(p => p.seq), plans.map(p => p.stub).join('')),
-          }),
-        }],
-        shadowedRange: { start: asSeq(first), end: asSeq(last) },
-        shadowedSeqs: rangeSeqs,
-        shadowedTokenCount: shadowedTokensOf(freedTotal),
-        provider: 'argp',
-        model: 'deterministic-guards',
-      } as never)
-      for (const p of plans) {
-        const prune = session.append('compaction/prune', {
-          shadowedRange: { start: asSeq(p.seq), end: asSeq(p.seq) },
-          shadowedSeqs: asSeqs([p.seq]),
-          shadowedTokenCount: shadowedTokensOf(p.freed),
-        })
-        // 原位单节点 replace：宿主 fold 对此形态只过 requireTurn（开轮已门控）；
-        // callId/isError/消息 id 逐字保留 ⇒ 配对与投影不变；源声明含 start+prune+本体。
-        session.append('tool/result', p.data as never, {
-          surfaceOp: { op: 'replace', startSeq: asSeq(p.seq), endSeq: asSeq(p.seq) },
-          sourceEventSeqs: asSeqs([startEvent.seq, prune.seq, p.seq]),
-        })
-      }
-      session.append('compaction/end', { ...lifecycle, ...sourceCommandIdField } as never)
-      ended = true
-      // tool-pairing 观测护栏（prune-tx 同款：只观测不改写；callId 保留下本应恒真）。
-      try {
-        const postNodes = session.surface.nodes as unknown as number[]
-        const tail = postNodes[postNodes.length - 1]
-        if (tail !== undefined && !toolPairingBalancedAfter(session, tail as never)) {
-          throw new Error('unanswered tool call crosses the trailing surface cut')
-        }
-      } catch (pairError: unknown) {
-        this.host.log.error('[argp-slim] tool-pairing invariant violated after slim (observability only): '
-          + (pairError instanceof Error ? pairError.message : String(pairError)))
-      }
-      // 双栖入账：原 seq 进被剪账本（rootSeq 去重幂等——在线/冷 resume 重放同路）
-      // ⇒ recall_history(原标签) 逐字全文；被动目录收录等下一次压缩刷新（cadence
-      // 锁压缩，见 slimArrivals 注记；list_labels 走活账本不受影响）。
-      const ledger = this.ledgerOf(session)
-      for (const p of plans) {
-        const input = tagsBySeq.get(p.seq)
-        if (input === undefined) continue
-        ledger.addPruned({ rootSeq: p.seq, turn: p.turn, tags: input.tags, preview: input.preview })
-        st.slimmedSeqs.add(p.seq)
-      }
-      // 锚点重置（prune-tx 换代语义同构：全 surface 重估，anchor=日志尾下一 seq，
-      // 防中间位置替换副本被 delta 二次计价；arrived 态替换在面尾，此为重保守冗余）。
-      const rst = this.host.stateOf(session)
-      const anchorStats = visibleCharStats(session)
-      rst.lastRealPromptTokens = Math.ceil(estTokensFromStats(anchorStats.chars, anchorStats.cjk))
-      rst.lastRealOutTokens = 0 // 2.3.3：全量重估锚点不带残留 out（prune-tx 同构）
-      rst.lastRealAnchorSeq = session.seq
-      this.host.log.info('[argp-slim/' + caseLabel + '] 原位瘦身 ' + plans.length + ' 枚 / 释放 '
-        + freedTotal + ' chars（openTurn=' + openTurn + '，候选 ' + selection.length + '）')
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : String(error)
-      if (!ended) {
-        try {
-          session.append('compaction/end', { ...lifecycle, ...sourceCommandIdField, error: message } as never)
-        } catch { /* 未配对 start 可被 inspectCompactionEntryState 检出 */ }
-      }
-      this.host.log.warn('[argp-slim/' + caseLabel + '] 原位瘦身事务失败（主流程不受影响）：' + message)
-    }
-  }
-
-  /**
-   * 事件触发隐思考·计划面（2026-12-07 批；发射与投影见 src/thinking-hide.ts，
-   * 触发接线在 ArgpEngine——本方法是纯计划，供锁直测）。
-   *
-   * 裁决（用户 2026-12-07 定稿）：
-   *  - **跨轮**在面 assistant（含 reasoning 块者）⇒ `del`（零仿写面）；`stubMode`
-   *    （400 签名翻档后）⇒ `stub`；
-   *  - **开轮焦点槽**内 ⇒ 逐字保留（工作台）。槽=复用 planFocusTail 的裁决形：
-   *    升级态=最新 FOCUS_GROUP_CAP 组（focusSeqs 并入）；非升级态=开区按位置的
-   *    最新 quotaUsed 组（名额=min(20, ⌊0.3·W_eff·cpt÷组均字符⌋)，窗未知回退 20）；
-   *  - **开轮出槽**（含无组的裸 A）⇒ `stub`（红线：开轮永不删块，wire 义务实锤）；
-   *  - 覆盖账从日志里既有 `plugin:argp/thinking-hide` marker 按序重建（del/stub 幂等跳过；
-   *    `stubMode` 翻档 ⇒ 历史 del 覆盖者重新点名补桩，stub 为终形不再回翻）；
-   *  - 畸形日志（openTurn=-1 号读不出）⇒ 空计划拒发（宁缺勿错，prune-tx 同纪律）。
-   */
-  planThinkingHide(session: Session, opts: { windowEffTokens?: number; stubMode?: boolean }): {
-    targets: ThinkHideTarget[]
-    stats: { del: number; stub: number; slot: number; skipped: number; openTurn: number | null }
-  } {
-    const events = sessionEvents(session) as unknown as EventLike[]
-    const surfaceSeqs = [...session.surface.nodes] as unknown as number[]
-    const openTurn = detectOpenTurn(session)
-    const empty = { targets: [] as ThinkHideTarget[], stats: { del: 0, stub: 0, slot: 0, skipped: 0, openTurn } }
-    if (openTurn !== null && openTurn < 0) return empty
-    // 覆盖账（冷 resume 同路：marker 在日志里，扫出来即现行覆盖）。
-    const covered = new Map<number, ThinkHideTarget['mode']>()
-    for (const e of events) {
-      if (e.type !== THINKING_HIDE_EVENT) continue
-      const ts = (e.data as { targets?: unknown } | undefined)?.targets
-      if (!Array.isArray(ts)) continue
-      for (const t of ts) {
-        if (t === null || typeof t !== 'object') continue
-        const row = t as { seq?: unknown; mode?: unknown }
-        if (typeof row.seq !== 'number' || !Number.isSafeInteger(row.seq)) continue
-        if (row.mode !== 'del' && row.mode !== 'stub') continue
-        covered.set(row.seq, row.mode)
-      }
-    }
-    const { atoms, tagsBySeq } = this.observe(session)
-    const latestTurn = atoms.reduce((m, a) => Math.max(m, a.turn), 0)
-    const focalTurns = this.cfg.focalTurns()
-    const protectFromTurn = focalTurns > 0 ? latestTurn - focalTurns + 1 : Number.POSITIVE_INFINITY
-    const barrierSeqs = new Set<number>()
-    for (const [seq, input] of tagsBySeq) if (input.hasAttachment === true) barrierSeqs.add(seq)
-    const focusTail = planFocusTail(atoms, surfaceSeqs, {
-      protectFromTurn, cap: FOCUS_GROUP_CAP, latestTurn, shareThreshold: FOCUS_TURN_SHARE_THRESHOLD,
-      quotaGroups: FOCUS_QUOTA_GROUPS, quotaBudgetRatio: FOCUS_QUOTA_BUDGET_RATIO,
-      openTurn, charsPerToken: DEFAULT_CHARS_PER_TOKEN, attachmentSeqs: barrierSeqs,
-      windowEffTokens: opts.windowEffTokens,
-    })
-    // 开区组（pos ≥ 首个 turn≥openTurn 的原子位置；与 planFocusTail 的 openFromPos
-    // 同构）：非升级态槽=按位置最新 quotaUsed 组的 A；升级态再并入 focusSeqs（其
-    // 本身=最新 cap 组 A+R）。无 tool-call 的裸 A 不成组 ⇒ 天然出槽。
-    const atomBySeq = new Map<number, Atom>()
-    for (const a of atoms) atomBySeq.set(a.seq, a)
-    const posOf = new Map<number, number>()
-    for (let i = 0; i < surfaceSeqs.length; i += 1) posOf.set(surfaceSeqs[i], i)
-    let openFromPos = Number.POSITIVE_INFINITY
-    if (openTurn !== null) {
-      for (let i = 0; i < surfaceSeqs.length; i += 1) {
-        const at = atomBySeq.get(surfaceSeqs[i])
-        if (at !== undefined && at.turn >= openTurn) { openFromPos = i; break }
-      }
-    }
-    const openGroupASeqs: number[] = []
-    if (openTurn !== null) {
-      for (const a of atoms) {
-        if (a.type !== 'A' || a.toolCallIds.length === 0) continue
-        const p = posOf.get(a.seq)
-        if (p === undefined || p < openFromPos) continue
-        openGroupASeqs.push(a.seq)
-      }
-      openGroupASeqs.sort((x, y) => (posOf.get(x) ?? 0) - (posOf.get(y) ?? 0))
-    }
-    const slotTarget = focusTail.escalated ? FOCUS_GROUP_CAP : focusTail.quotaUsed
-    const slotASeqs = new Set<number>(openGroupASeqs.slice(Math.max(0, openGroupASeqs.length - slotTarget)))
-    if (focusTail.escalated) for (const s of focusTail.focusSeqs) slotASeqs.add(s)
-    const crossMode: ThinkHideTarget['mode'] = opts.stubMode === true ? 'stub' : 'del'
-    const targets: ThinkHideTarget[] = []
-    let del = 0
-    let stub = 0
-    let slot = 0
-    let skipped = 0
-    for (const seq of surfaceSeqs) {
-      const ev = events[seq]
-      if (ev?.type !== 'assistant/message') continue
-      const message = (ev.data as { message?: { content?: unknown; turn?: unknown } } | undefined)?.message
-      const content = message?.content
-      if (!Array.isArray(content) || !content.some(b => b !== null && typeof b === 'object'
-        && (b as { type?: unknown }).type === 'reasoning')) continue
-      const atom = atomBySeq.get(seq)
-      const turn = atom?.turn ?? (typeof message?.turn === 'number' ? message.turn : undefined)
-      if (turn === undefined) continue // 轮号读不出 ⇒ 不臆测（prune-tx 拒发同纪律）
-      if (openTurn !== null && turn >= openTurn) {
-        if (slotASeqs.has(seq)) { slot += 1; continue }
-        if (covered.get(seq) === 'stub') { skipped += 1; continue } // 桩=终形，重发同文无增益
-        targets.push({ seq, mode: 'stub' })
-        stub += 1
-        continue
-      }
-      const c = covered.get(seq)
-      if (c === 'stub' || (c === 'del' && crossMode === 'del')) { skipped += 1; continue }
-      targets.push({ seq, mode: crossMode })
-      if (crossMode === 'del') del += 1
-      else stub += 1
-    }
-    return { targets, stats: { del, stub, slot, skipped, openTurn } }
+  /** B2-4 四通道批：计划本尊迁出 `plan-thinking-hide.ts` `planThinkingHidePlan`（契约见其头注）；薄方法 = 窄宿主直传。 */
+  planThinkingHide(session: Session, opts: { windowEffTokens?: number; stubMode?: boolean }) {
+    return planThinkingHidePlan(this as unknown as PlanThinkingHideHost, session, opts)
   }
 
   /**

@@ -90,7 +90,7 @@
   },
   {
     "id": "EV-TH2 开轮红线守卫摘除（开轮组 fall-through 进跨轮 del 支路）",
-    "file": "src/factor/engine.ts",
+    "file": "src/factor/plan-thinking-hide.ts",
     "from": "if (openTurn !== null && turn >= openTurn) {",
     "to": "if (openTurn !== null && false) {",
     "expectTest": "test/thinking-hide.test.ts",
@@ -98,7 +98,7 @@
   },
   {
     "id": "EV-TH3 覆盖账键错位（marker 扫了但记错账 ⇒ 重发洪泛/400 自愈空转）",
-    "file": "src/factor/engine.ts",
+    "file": "src/factor/plan-thinking-hide.ts",
     "from": "covered.set(row.seq, row.mode)",
     "to": "covered.set(row.seq + 100000, row.mode)",
     "expectTest": "test/thinking-hide.test.ts",
