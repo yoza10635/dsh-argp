@@ -199,5 +199,29 @@
     "to": "  // MUT: 冒号门摘除",
     "expectTest": "test/tombstone-text.test.ts",
     "expectCase": "TT2 冒号族负例"
+  },
+  {
+    "id": "EV-AA1 摘快照指纹比对（一切锚恒绿 ⇒ 行漂永不报，生成器纪律空转）",
+    "file": "scripts/audit-anchors.ts",
+    "from": "      if (hashSnippet(snip) === e.hash) return { state: 'OK', detail: '', suggest: '' }",
+    "to": "      if (true) return { state: 'OK', detail: '', suggest: '' } // MUT: 指纹比对摘除",
+    "expectTest": "test/audit-anchors.test.ts",
+    "expectCase": "AA6 行漂 ⇒ MOVED 红，建议行号指 snippet 逐字重现处"
+  },
+  {
+    "id": "EV-AA2 摘多候选出列门（basename 撞名锚混进判红面：快照只存首选指纹，次选漂移必误判）",
+    "file": "scripts/audit-anchors.ts",
+    "from": "      if (r.candidates.length > 1) { ambiguous.push({ doc: ref.doc, line: ref.line, raw: ref.raw, tok: r.candidates.join(',') }); continue }",
+    "to": "      // MUT: 多候选出列摘除",
+    "expectTest": "test/audit-anchors.test.ts",
+    "expectCase": "AA8 文档编辑只进增删账不判红；basename 多候选任一吻合即绿"
+  },
+  {
+    "id": "EV-AA3 裸锚放行全角冒号（正文「状态：live」「tests：510」全成伪锚，绑定面即污染）",
+    "file": "scripts/audit-anchors.ts",
+    "from": "const RE_BARE = /(?<![\\w.:/]):(\\d{1,6})(?:-(\\d{1,6}))?/g",
+    "to": "const RE_BARE = /(?<![\\w.:/])[:：](\\d{1,6})(?:-(\\d{1,6}))?/g // MUT: 全角放行",
+    "expectTest": "test/audit-anchors.test.ts",
+    "expectCase": "AA2 裸锚同行绑定与链式；全角裸形/时间戳/全形吃段不吃裸"
   }
 ]

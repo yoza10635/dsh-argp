@@ -67,6 +67,8 @@
     "bench:report": "node --import ./scripts/ts-import-rewrite-loader.mjs bench/run.ts --from",
     "prepublishOnly": "npm run typecheck && npm run typecheck:spike && npm test && npm run build",
     "mutate": "node scripts/mutate.mjs",
+    "anchors": "node --import ./scripts/ts-import-rewrite-loader.mjs scripts/audit-anchors.ts --check",
+    "anchors:gen": "node --import ./scripts/ts-import-rewrite-loader.mjs scripts/audit-anchors.ts --generate",
     "prerelease:check": "node scripts/mutate.mjs && node scripts/prerelease-check.mjs",
     "doctor": "node scripts/doctor.mjs",
     "release": "npm run prerelease:check && node scripts/prerelease-check.mjs --tag && npm publish && node scripts/prerelease-check.mjs --push",
