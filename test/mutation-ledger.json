@@ -103,5 +103,13 @@
     "to": "covered.set(row.seq + 100000, row.mode)",
     "expectTest": "test/thinking-hide.test.ts",
     "expectCase": "TH5 覆盖幂等：同模式空手；stubMode 翻档只重点名历史 del"
+  },
+  {
+    "id": "EV-TH4 手动让位门摘除（compactNow 的 yieldedByPreset 早退失效 ⇒ 让位会话照跑手动事务并隐外来事务面，破「让位不介入」裁定）",
+    "file": "src/argp-engine.ts",
+    "from": "if (this.yieldedByPreset(agent.session)) return null",
+    "to": "if (false && this.yieldedByPreset(agent.session)) return null",
+    "expectTest": "test/thinking-hide.test.ts",
+    "expectCase": "TH11 让位不介入：外来事务照常置闩 ⇒ 常规消费零落笔；直调方法面照常落笔（控制组）"
   }
 ]

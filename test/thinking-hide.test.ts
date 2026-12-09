@@ -31,6 +31,11 @@
  *  TH9 纯 reasoning 消息锁：del 后 content=[] ⇒ deriveEventMessage 判 null、整条
  *      离开 wire（不产空壳消息）；stub 侧永不整条消失（义务面）。
  *  TH10 400 签名谓词锁：docs 原句真、溢出报文假、undefined 假、大小写不敏感。
+ *  TH11 让位不介入锁（裁定 2026-12-09，R 批一 G3）：外来压缩事务实证（无 `argp-` 前缀
+ *      compaction/start）⇒ 让位会话 compaction/end **照常置闩**（机制面不变），但常规
+ *      消费点全部让位早退 ⇒ hidePending 零消费、marker 零枚、模型面逐字节不变；
+ *      控制组直调方法面真落 marker（方法体无门——400 臂可达性的另一面）⇒ 零消费
+ *      源于调用方让位门而非夹具空转。变异：手动让位门摘除 ⇒ 红（EV-TH4）。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -336,3 +341,52 @@ test('TH10 400 签名谓词：docs 原句真、溢出假、undefined 假、大�
   assert.equal(isThinkingObligation400(undefined), false)
   assert.equal(isThinkingObligation400(''), false)
 })
+
+interface YieldInternals {
+  stateOf(session: Session): { hidePending: boolean }
+  compactNow(agent: unknown, signal: AbortSignal): Promise<unknown>
+  consumeThinkingHide(session: Session): void
+}
+
+test('TH11 让位不介入：外来事务照常置闩 ⇒ 常规消费零落笔；直调方法面照常落笔（控制组）', async () => {
+  // 夹具与 TH1..TH8 同款引擎（presetGuard 缺省开）；区别在事件经 ctx.emit 真走
+  // `session/event` 监听器——置闩与外来实证都发生在监听器里，直调 internals 会绕过门。
+  const ctx = new Context()
+  await mountAgentLoopTestDependencies(ctx, { systemPrompt: { personaPrefix: 'hide test persona' } })
+  await ctx.plugin(ArgpEngine, { windowTokens: 100, retainTokens: 50, recencyGuard: 0, maxPasses: 8 })
+  const engine = ctx.compaction as ArgpEngine
+  const internals = engine as unknown as YieldInternals
+  const s = makeHideSession('th11')
+  buildStandard(s)
+  // 外来压缩事务实证（preset-guard v2 级②）：compactionId 不带 `argp-` 前缀 ⇒
+  // foreignCompactionSeen 闩上 ⇒ yieldedByPreset 整会话成立。合成事件带宿主同形
+  // 日志序数（投影 drive 要 event.seq；监听器本身不读，序数只为穿过分发管道）。
+  const lastSeq = Math.max(...(sessionEvents(s) as unknown as Array<{ seq: number }>).map(e => e.seq))
+  // 合成事件不走类型化 emit 重载（SessionEvent 联合形不容合成体）——运行时分发同路。
+  const emitEvent = (type: string, seq: number, data: Record<string, unknown>): void => {
+    (ctx as unknown as { emit(name: string, ...args: unknown[]): void }).emit('session/event', s, { type, seq, data })
+  }
+  emitEvent('compaction/start', lastSeq, { compactionId: 'native-tx-1' })
+  emitEvent('compaction/end', lastSeq + 1, { compactionId: 'native-tx-1' })
+  // 机制面不变：置闩不查让位（监听器只写标志）——外来事务照常置闩。
+  assert.equal(internals.stateOf(s).hidePending, true, '外来事务收尾照常置闩')
+  // 后果面（裁定 2026-12-09：让位会话不介入）：手动 /compact 在 :1571 让位早退，
+  // 事务尾消费点 :1625 不可达 ⇒ 零 marker 落账、面逐字节不变、闩原样挂着。
+  const surfaceBefore = JSON.stringify([...s.deriveMessages()])
+  const agent = {
+    session: s, options: {},
+    runMaintenance: async <T>(task: (sig: AbortSignal) => Promise<T>): Promise<T> => task(new AbortController().signal),
+  }
+  assert.equal(await internals.compactNow(agent, new AbortController().signal), null, '让位会话 /compact 空转 null')
+  const countMarkers = (): number => (sessionEvents(s) as unknown as Array<{ type: string }>)
+    .filter(e => e.type === THINKING_HIDE_EVENT).length
+  assert.equal(countMarkers(), 0, '让位会话零隐（常规事务不介入）')
+  assert.equal(JSON.stringify([...s.deriveMessages()]), surfaceBefore, '模型面逐字节不变')
+  assert.equal(internals.stateOf(s).hidePending, true, '闩未被常规路消费')
+  // 控制组：consumeThinkingHide 方法体自身无让位门（400 臂可达性即源于此）⇒ 直调
+  // 照常落 marker——证明上面的零落笔来自调用方门，而非夹具空转/计划空手。
+  internals.consumeThinkingHide(s)
+  assert.equal(countMarkers(), 1, '控制组：方法面直调真落 marker')
+  assert.equal(internals.stateOf(s).hidePending, false, '控制组：消费即清闩')
+})
+
