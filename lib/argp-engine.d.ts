@@ -471,20 +471,20 @@ export declare class Engine extends CompactionEngine {
      * 轮间 manual compact 无 open turn ⇒ 跳过。服务缺失/异常 ⇒ no-op，不阻断组剪。
      */
     private nativePruneToolResults;
+    /**
+     * B2-3 计划接线（治理 2026-12-09 §B2 三缝之一）：`compactIfNeeded` 族本体（含
+     * §B-2b 接管事务臂 `compactByDispatch`）逐字迁至 `engine-plan.ts`——行为逐字节冻结，
+     * 组合根 override 保留=窄 host `CompactPlanHost` 结构直传（`this as unknown as Host`
+     * 一张契约，循同目录 `ArgpStatusHost`/`LifecycleHost`/`BudgetHost` 窄宿主先例）。
+     */
     compactIfNeeded(agent: CompactionAgentContext, trigger: CompactionTrigger, signal: AbortSignal, 
     /** 本步已 claim 未落盘的 user 消息估值（轮初专用；其余调用点省略）。 */
     incomingTokens?: number): Promise<CompactionResult | null>;
     /**
-     * §B-2b 接管事务（ARGP_FACTOR_DISPATCH=2）：按分派形态发射，双闸主权在判据表。
-     * 公共前缀：结构去重（宿主再注入旧副本回收，0-LLM）。形态语义：
-     *  - prune-only → 组剪 + native 收紧，**不调**浓缩链；
-     *  - summarize-then-prune → 先浓缩（dispatchApproved + 分派器输出预算）→ **复测**，
-     *    仍有 deficit 才补组剪（§B 定稿：复测判据，不凭决策时的旧 deficit）；
-     *  - summarize-only → 只浓缩；
-     *  - terminal-b6 → 会话级连续计数：≥3 轮不空转（去重 + 上报，不再组剪），
-     *    否则降级求生组剪（能减一点是一点）；
-     *  - none → 如实上报（below-retain 不该进到这里 / stop+report）。
-     * note 刷新沿用现不变量：有真事务才刷（空转不动 surface）。
+     * B2-3 搬家注：§B-2b 接管事务本尊在 `engine-plan.ts` `compactByDispatchPlan`。
+     * 本方法是窄 host 契约 `CompactPlanHost.compactByDispatch` 臂——`compactIfNeededPlan`
+     * 的调用点保持原 `this.compactByDispatch(…)` 形（dispatch-takeover 系测试的实例
+     * patch 形态注入钩语义不变，类内静态读消失入棘轮盲区名册，运行时消费方真实存在）。
      */
     private compactByDispatch;
     compactNow(agent: ManualCompactAgentContext, signal: AbortSignal, sourceCommandId?: CommandId): Promise<CompactionResult | null>;

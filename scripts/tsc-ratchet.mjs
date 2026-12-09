@@ -16,13 +16,19 @@
  * `restoreUsageAnchor`/`shadowedSeqsOf`/`budgetRecallText` 同性质：跨模块 host-cast
  * 的 tsc 盲区，运行时消费方真实存在（engine-mount/session-lifecycle/recall 面），
  * 不是死代码。
+ *
+ * 基线 19⇒20（B2-3，2026-12-09）：计划接线面拆出 `engine-plan.ts` 后新增 1 枚
+ * `compactByDispatch`——接管事务本尊迁出，类侧臂保留=窄 host 契约
+ * `CompactPlanHost.compactByDispatch` 的落点（`compactIfNeededPlan` 调用点保持原
+ * `this.compactByDispatch(…)` 形，dispatch-takeover 系实例 patch 钩的语义面），
+ * 类内静态读消失入盲区，运行时消费方真实存在（engine-plan.ts:134 host 调用臂）。
  */
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const BASELINE = 19
+const BASELINE = 20
 
 const r = spawnSync(process.execPath, [
   path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc'),
@@ -31,6 +37,12 @@ const r = spawnSync(process.execPath, [
 ], { cwd: ROOT, encoding: 'utf8' })
 
 const out = (r.stdout ?? '') + (r.stderr ?? '')
+// 异常退出守卫（B2-3 批实锤）：tsc 子进程崩溃（如 segfault）时输出为空，
+// 下方按 unused=0 假绿过门——无输出且非正常退出一律判红，不做默放过。
+if (out.trim() === '' && (r.error || r.signal !== null || r.status !== 0)) {
+  console.error(`tsc-ratchet: tsc 异常退出（status=${r.status} signal=${r.signal} error=${r.error?.message ?? 'n/a'}）且零输出 ⇒ 判门禁失效`)
+  process.exit(1)
+}
 const unused = out.split(/\r?\n/).filter(l => /error TS(6133|6192|6196|6198)/.test(l))
 const other = out.split(/\r?\n/).filter(l => l.includes('error TS') && !/error TS(6133|6192|6196|6198)/.test(l))
 
