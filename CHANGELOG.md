@@ -6,9 +6,9 @@
 
 > **2.0.0 说明**：1.x 图引擎已退役，老方案冻结在 npm `1.11.2`（tag `v1.11.2`）。2.x 只维护 factor 引擎；老 profile 的 graph 旋钮宽容读 + 告警忽略。
 
-## [Unreleased]
+## [2.4.1] - 2026-12-09（patch 直发：issue #5 修复——隐思考 marker 改走 appendPluginRecord ignorable 通道，2.4.0 触发即整件拒载）
 
-> **版本号记账注**：2.4.0 已发布（tag `v2.4.0`、npm publish 跨日缓发成），本批不可复用该号（`scripts/prerelease-check.mjs` 拦 tag 复用）⇒ 下一版随班车 bump（本批为 fix，semver patch 面 → 2.4.1）。
+> **版本号记账注**：2.4.0 已发布（tag `v2.4.0`、npm publish 戳已落 registry），本批不可复用该号（`scripts/prerelease-check.mjs` 拦 tag 复用）⇒ 单枚 fix 走 semver patch bump **2.4.1**。
 
 ### Fixed
 - **隐思考 marker 改走 ignorable 插件记录通道（issue #5：2.4.0 触发即会话永久拒载）**：2.4.0 的 thinking-hide marker 以裸 `session.append('argp/thinking-hide', {targets})` 落笔，而宿主 `append()` 的第三参只透传 `sourceEventSeqs`/`surfaceOp`、**写不进 `ignorable`** 信封位；宿主格式校验对「未知类型且非 ignorable」的事件**整件拒收**（`dsh-session-format-v3-to-v4` 逐字报错 `format v4 contains unknown event type "argp/thinking-hide" at seq N`）⇒ 任何触发过隐思考（跨轮删块/开轮桩，即任何一次压缩事务成功收尾）的会话在恢复时被拒，不可加载。**根因非报者所称「第三参缺 `{ignorable:true}`」**——那条路机械上不成立（`append()` 无该形参），宿主唯一公开 ignorable 写入通道是 `appendPluginRecord`，且其语法闸强制 `plugin:` 前缀（迁移器对未知 ignorable 事件的重命名目标态正是 `plugin:<name>`）。**修复**：①marker 类型名 `argp/thinking-hide` ⇒ **`plugin:argp/thinking-hide`**（单一名源，写点与投影随名，`SessionEventMap`/`PluginRecordMap` 双图 augmentation 同步）；②写点改 `appendPluginRecord`（信封硬落 `ignorable:true`，未知类型自此被宿主「保留并跳过」而非拒载）；③**能力探测降级**：`appendPluginRecord` 在 peer 地板 0.2.0-rc.1 与 0.2.3-alpha 线缺席（0.2.2-rc.1 起在位），故走命名空间 import 运行时探测（不用具名 import——缺导出的宿主上 ESM 链接即崩、整个插件失联），缺席时**拒写 marker**（隐思考静默关闭、单次 warn），宁可不隐、绝不写毒。**卸载语义随之改善**：marker 现为未知 + ignorable 插件记录，插件卸载后宿主折叠对「无投影的未知 ignorable 事件」保留并静默跳过 ⇒ **卸载不再拒载**（旧「卸载警示」所述拒载随本批作废；恢复面不再隐、thinking 重现、日志逐字无损）；2.4.0 遗留的非 ignorable marker 会话不在保护内，仍需数据修补后方可打开（见 README 修补配方）。锁 `test/thinking-hide.test.ts` +2（**TH12** marker 信封 `ignorable:true` + `^plugin:` 语法闸 + 冷重放按名路由且面与 live 逐消息一致；**TH13** 产线写点经 `consumeThinkingHide→emitThinkingHide` 落的 marker 必携 ignorable——夹具路锁宿主契约、产线路锁代码本身）；夹具写通道与产线同源（`commitMarker` 走 `appendPluginRecord`）；变异台账 +1（**EV-TH5** 产线写通道回拨裸 `session.append` ⇒ TH13 红，实跑 15 枚 NOT-RED 0）；tests 486→488。
