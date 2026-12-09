@@ -290,3 +290,38 @@ test('§D 影子反事实：开/关发射逐字节同；shadow 只旁路记录�
     if (existsSync(logf)) unlinkSync(logf)
   }
 })
+
+// S7 批（R 批三，2026-12-09）：CFG-5 疑点定案的 timing 锁——shadow 两枚 env 系
+// **每 decide() 活读**（@live，engine.ts:810/resolveShadowLogPath 现读 process.env），
+// env-world 头注 @boot 已在定案批改标。本锁防「改回构造期快照」的时序腐烂。
+test('SH-T1 shadow timing 锁：同一引擎实例内 env 中途开→关→开，落盘随行随行停（boot 快照不容）', async () => {
+  const { host, factor } = await makeFactorEngine()
+  const session = makeSession('shadow-timing')
+  host.bindSession(session)
+  appendUser(session, '修 CI')
+  appendGroup(session, 1, 'f1', 'edit', '{"file_path":"C:/Proj/a.ts"}', 'ERROR ERESOLVE cannot resolve\nexit code 1', true)
+  appendGroup(session, 2, 'w1', 'write', '{"file_path":"C:/Proj/a.ts"}', 'written')
+  appendUser(session, '继续')
+  const logf = join(tmpdir(), 'argp-shadow-t-' + Date.now() + '.jsonl')
+  const lineCount = (): number => existsSync(logf)
+    ? readFileSync(logf, 'utf-8').trim().split('\n').filter(Boolean).length
+    : 0
+  try {
+    factor.decide(session, 100000)
+    assert.equal(lineCount(), 0, 'env 关 ⇒ 零落盘（缺省面只读不写）')
+    process.env['ARGP_FACTOR_SHADOW'] = '1'
+    process.env['ARGP_FACTOR_SHADOW_LOG'] = logf
+    factor.decide(session, 100000)
+    assert.equal(lineCount(), 1, '中途开启后**下一次** decide 即落盘 ⇒ 消费点活读 process.env，非构造快照')
+    delete process.env['ARGP_FACTOR_SHADOW']
+    factor.decide(session, 100000)
+    assert.equal(lineCount(), 1, '中途关 ⇒ 立即停写（快照缓存形必在此留新行）')
+    process.env['ARGP_FACTOR_SHADOW'] = '1'
+    factor.decide(session, 100000)
+    assert.equal(lineCount(), 2, '再开 ⇒ 再写（双向活读，两向皆 lock）')
+  } finally {
+    delete process.env['ARGP_FACTOR_SHADOW']
+    delete process.env['ARGP_FACTOR_SHADOW_LOG']
+    if (existsSync(logf)) unlinkSync(logf)
+  }
+})

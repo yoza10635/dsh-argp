@@ -19,10 +19,11 @@ import assert from 'node:assert/strict'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { compactionSummaryText, estimateSurfaceRelease, type ReportKind } from '../src/compaction-report.ts'
 
-const KINDS: ReportKind[] = ['tombstone-merge', 'factor-prune', 'factor-prose']
+// 五元全档（TXN-16 勘误：injection-dedupe/in-place-slim 两枚此前不入循环面）。
+const KINDS: ReportKind[] = ['tombstone-merge', 'factor-prune', 'factor-prose', 'injection-dedupe', 'in-place-slim']
 const JARGON = ['§', '墓碑', 'surface', '原子', '0-LLM', 'sourceEventSeqs', 'tok ', '聚合占位', '协议组剪']
 
-test('compactionSummaryText：四种事务均无内部术语', () => {
+test('compactionSummaryText：五种事务均无内部术语', () => {
   for (const kind of KINDS) {
     const text = compactionSummaryText(kind, { count: 145, intervals: 31, releaseTokens: 327 })
     for (const word of JARGON) {
@@ -34,7 +35,10 @@ test('compactionSummaryText：四种事务均无内部术语', () => {
 test('compactionSummaryText：必带「原文还在、可找回」的安全感句', () => {
   for (const kind of KINDS) {
     const text = compactionSummaryText(kind, { count: 3, intervals: 2, releaseTokens: 12_000 })
-    assert.ok(text.includes('原文') && text.includes('找回'), `${kind} 缺少找回承诺：${text}`)
+    // in-place-slim 措辞变体=「完整内容仍在日志里」（头尾保留在原位，说「原文」反而失准）；
+    // 找回承诺本体不变。
+    assert.ok((text.includes('原文') || text.includes('完整内容')) && text.includes('找回'),
+      `${kind} 缺少找回承诺：${text}`)
   }
 })
 
@@ -75,4 +79,25 @@ test('CR-M4 自动回执不带前导（前导闸门=toolShare；toolCallsVisible
   )
   const autoProse = compactionSummaryText('factor-prose', { count: 4, intervals: 1, releaseTokens: 800 })
   assert.ok(!autoProse.startsWith('工具内容占比'), '自动摘要句不得附会份额归因：' + autoProse)
+})
+
+// ── S8 批（R 批三，2026-12-09）：TXN-16 勘误补锁——五元 kind 中 injection-dedupe/
+// in-place-slim 两枚回执精确串此前零锁（CR-M 系只覆 factor-prune/factor-prose）。
+
+test('CR-S1 injection-dedupe 回执精确串（用户面只谈「重复的系统注入内容」，零 dedupe 黑话）', () => {
+  assert.equal(
+    compactionSummaryText('injection-dedupe', { count: 3, intervals: 3, releaseTokens: 900 }),
+    '已清理 3 条重复的系统注入内容。原文仍在日志里，需要时可逐字找回。',
+  )
+})
+
+test('CR-S2 in-place-slim 回执精确串：计数走 toolCalls 口径、缺省落 count；「头尾保留在原位」语义位不可漂', () => {
+  assert.equal(
+    compactionSummaryText('in-place-slim', { count: 2, intervals: 2, releaseTokens: 500 }),
+    '已精简 2 条较长工具输出的中段（头尾保留在原位）。完整内容仍在日志里，需要时可逐字找回。',
+  )
+  assert.equal(
+    compactionSummaryText('in-place-slim', { count: 2, intervals: 2, toolCalls: 5, releaseTokens: 500 }),
+    '已精简 5 条较长工具输出的中段（头尾保留在原位）。完整内容仍在日志里，需要时可逐字找回。',
+  )
 })

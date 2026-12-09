@@ -3,6 +3,7 @@
 // 用法:
 //   node scripts/prerelease-check.mjs            # 只检查：脏树 + 目标 tag 状态（release 流程第一步）
 //   node scripts/prerelease-check.mjs --tag     # 检查通过后创建 annotated tag v<version>（幂等）
+//   node scripts/prerelease-check.mjs --push    # publish 后单推：先 main 后 v<version>（逐 ref 显式推送）
 //
 // 为什么用 spawnSync 而不是 shell:
 //   旧 release 脚本 `git tag v$(node -p …)` 在 Windows cmd 下 $(…) 不展开（已实际踩坑），
@@ -12,7 +13,8 @@
 //   Windows cmd / Git Bash / Linux 行为完全一致，彻底避免 shell 展开问题。
 //
 // release 流程（package.json 的 "release"）:
-//   prerelease:check → --tag → npm publish → git push origin main --tags
+//   prerelease:check → --tag → npm publish → --push（单推形制：`git push origin main` 之后
+//   `git push origin refs/tags/v<version>`——绝不 `--tags` 全量推，历史遗留 tag 不得顺带出厂）
 //   把不可逆的 npm publish 放到可逆的 tag 之后:
 //     - tag 不存在        → 创建 annotated tag（指向当前 HEAD）
 //     - tag 已存在且指向 HEAD → 幂等跳过创建（上次 publish 失败的重跑场景，本次直接补完发布）
@@ -196,4 +198,16 @@ if (wantTag) {
   console.log(`[prerelease] 注意: tag ${tag} 已存在且指向 HEAD（该版本可能已发布过，或为上次 publish 失败残留；release 流程会幂等处理）`)
 } else {
   console.log(`[prerelease] ok: 工作树干净，tag ${tag} 尚未创建，可以发布`)
+}
+
+// ── 4) --push：publish 后单推（R 批三 S9：替换 `git push origin main --tags`）──
+// 绝不 `--tags` 全量推——历史遗留/试验 tag 不得顺带出厂；逐 ref 显式推：
+// 先主线（可重跑幂等），再本版本 tag（--tag 段已验其存在且指向 HEAD，缺则拒推）。
+if (process.argv.includes('--push')) {
+  if (!tagExists) fail(`--push 要求 tag ${tag} 已存在（先跑 --tag 段；发布流程天然满足）`)
+  const pushMain = git(['push', 'origin', 'main'])
+  if (pushMain.status !== 0) fail(`git push origin main 失败: ${pushMain.stderr}`)
+  const pushTag = git(['push', 'origin', `refs/tags/${tag}`])
+  if (pushTag.status !== 0) fail(`git push origin refs/tags/${tag} 失败: ${pushTag.stderr}`)
+  console.log(`[prerelease] 单推完成: origin/main（或已同步）+ origin/${tag}`)
 }

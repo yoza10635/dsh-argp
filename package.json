@@ -69,7 +69,7 @@
     "mutate": "node scripts/mutate.mjs",
     "prerelease:check": "node scripts/mutate.mjs && node scripts/prerelease-check.mjs",
     "doctor": "node scripts/doctor.mjs",
-    "release": "npm run prerelease:check && node scripts/prerelease-check.mjs --tag && npm publish && git push origin main --tags",
+    "release": "npm run prerelease:check && node scripts/prerelease-check.mjs --tag && npm publish && node scripts/prerelease-check.mjs --push",
     "spike2": "node --import ./scripts/ts-import-rewrite-loader.mjs spike/02-surfaceop.ts",
     "spike4a": "node --import ./scripts/ts-import-rewrite-loader.mjs spike/04a-adapter-smoke.ts",
     "spike5": "node --import ./scripts/ts-import-rewrite-loader.mjs spike/05-t8.ts",

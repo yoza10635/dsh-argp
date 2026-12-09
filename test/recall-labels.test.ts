@@ -469,3 +469,91 @@ test('list_labels：scope 按需可见（查询侧早已放行，词表侧对齐
   }))
   assert.ok(bogus.includes('valid: document | command | errorcode | tool | scope'), '严拒文案与描述同口径（含 scope；tool 2026-11-16 升格）')
 })
+
+// ---------------------------------------------------------------------------
+// S3 批（R 批三，2026-12-09）：RCL-14 焦点回退门三臂 + RCL-18 allResolved 文案锁。
+// RCL-14 病灶（R 批二勘）：sessionCount()<=1 门限与 exec.agent 缺席路径全 test/ 零覆盖，
+// 摘除门限无红（TH11 补锁前同构）；三工具拒收文案面首次入锁。
+// RCL-18 病灶：allResolved 零行文句「carries all of them together」test/ 零命中
+// （ML1 锁的是回显剔除面）。
+// ---------------------------------------------------------------------------
+
+test('MS1 焦点回退门正臂：agent 缺席 + 单会话 ⇒ 隐式绑定照常召回', async () => {
+  const { ctx, internals } = await boot()
+  const factor = internals.factor as FactorEngine
+  const session = makeSession('ms1-single')
+  internals.bindSession(session)
+  prunedReadPair(session, factor)
+  const text = toolText(await execTool(ctx, {
+    name: 'recall_history', callId: 'q1',
+    args: { labels: ['document:c:/proj/a.ts'] },
+  }))
+  assert.ok(text.includes('OLD CONTENT'), '单会话无 agent 上下文必须隐式绑定（测试/单会话宿主路径不受多会话闸影响）')
+})
+
+test('MS2 多会话拒收三臂：agent 缺席 ⇒ 三工具显式拒收，不把焦点会话喂给无名调用', async () => {
+  const { ctx, internals } = await boot()
+  const factor = internals.factor as FactorEngine
+  const sessionA = makeSession('ms2-a')
+  internals.bindSession(sessionA)
+  prunedReadPair(sessionA, factor)
+  const sessionB = makeSession('ms2-b')
+  internals.bindSession(sessionB)
+  assert.equal((ctx.compaction as ArgpEngine).sessionCount(), 2, '前置：引擎已见两会话')
+  const recall = toolText(await execTool(ctx, {
+    name: 'recall_history', callId: 'q1', args: { labels: ['document:c:/proj/a.ts'] },
+  }))
+  assert.ok(recall.includes('recall_history: no session bound (multi-session host: recall requires agent context; single-session hosts bind implicitly)'),
+    'recall_history 拒收全句（显式说明=契约面，不静默喂焦点会话）')
+  const list = toolText(await execTool(ctx, {
+    name: 'list_labels', callId: 'q2', args: { category: 'document' },
+  }))
+  assert.ok(list.includes('list_labels: no session bound (multi-session host: recall requires agent context)'),
+    'list_labels 拒收同门')
+  const search = toolText(await execTool(ctx, {
+    name: 'search_history', callId: 'q3', args: { keyword: 'CONTENT' },
+  }))
+  assert.ok(search.includes('no session bound'), 'search_history 拒收（无 multi-session 说明系既存披露面 2/3，R 批二勘）')
+  assert.ok(!search.includes('OLD CONTENT'), '拒收必须零内容泄漏')
+})
+
+test('MS3 exec.agent 优先臂：多会话但点名会话在场 ⇒ 门不介入，逐调用路由照旧', async () => {
+  const { ctx, internals } = await boot()
+  const factor = internals.factor as FactorEngine
+  const sessionA = makeSession('ms3-a')
+  internals.bindSession(sessionA)
+  prunedReadPair(sessionA, factor)
+  internals.bindSession(makeSession('ms3-b'))
+  const text = toolText(await execTool(ctx, {
+    name: 'recall_history', callId: 'q1', agentSession: sessionA,
+    args: { labels: ['document:c:/proj/a.ts'] },
+  }))
+  assert.ok(text.includes('OLD CONTENT'), 'agent.session 在场 ⇒ sessionOfToolCall 首臂直返，焦点门零参与')
+})
+
+test('AR1 allResolved 零行文句锁：全解析仍无交集 ⇒ 明示 carries all；含空想标签 ⇒ 该从句缺席（RCL-18）', async () => {
+  const { ctx, internals } = await boot()
+  const factor = internals.factor as FactorEngine
+  const session = makeSession('ar1-and')
+  internals.bindSession(session)
+  appendUser(session, '开始任务')
+  appendGroup(session, 1, 'ca', 'read', '{"file_path":"C:/Proj/alpha.ts"}', 'ALPHA CONTENT'.repeat(50))
+  appendGroup(session, 2, 'cb', 'read', '{"file_path":"C:/Proj/beta.ts"}', 'BETA CONTENT'.repeat(50))
+  appendGroup(session, 3, 'cc', 'read', '{"file_path":"C:/Proj/gamma.ts"}', 'GAMMA CONTENT'.repeat(50))
+  assert.ok(factor.compactIfNeeded(session, 1000) !== null, '前置：三组两剪（焦点护尾组）')
+  const both = toolText(await execTool(ctx, {
+    name: 'recall_history', callId: 'q1', agentSession: session,
+    args: { labels: ['document:c:/proj/alpha.ts', 'document:c:/proj/beta.ts'] },
+  }))
+  assert.ok(both.includes('no pruned item matches'), '零行必须显式')
+  assert.ok(both.includes('no pruned item carries all of them together'),
+    '全解析无交集 ⇒ 明示从句在场（与空想标签区分，审查 F.10 语义面）')
+  assert.ok(both.includes('drop a label'), '从句带出路指路')
+  assert.ok(!both.includes('labels not in the pruned ledger'), '两标签俱解析 ⇒ 空想回显缺席')
+  const half = toolText(await execTool(ctx, {
+    name: 'recall_history', callId: 'q2', agentSession: session,
+    args: { labels: ['document:c:/proj/alpha.ts', 'document:c:/ghost.ts'] },
+  }))
+  assert.ok(half.includes('labels not in the pruned ledger, ignored'), '空想标签如实回显')
+  assert.ok(!half.includes('carries all of them together'), '有未解析标签 ⇒ allResolved 从句必须缺席')
+})

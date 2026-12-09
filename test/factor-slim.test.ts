@@ -475,3 +475,73 @@ test('SA11 wall 开轮门控：轮间隙时墙夹剪拒发（非 append tool/res
   assert.equal(toolReplaceCount(session), 0, '墙侧同守 session-43df801e 纪律')
   assert.ok(surfaceTexts(session).join('\n').includes('y'.repeat(4000)))
 })
+
+// ---------------------------------------------------------------------------
+// S5 批（R 批三，2026-12-09）：TXN-4 emitSlimTx 失败面锁。
+// R 批二勘：「SA 系外围」系锁指空——SA1..SA8 全成功面，error-end/warn 零锁。
+// 注入=包一层 session.append 对 compaction/summary 抛错（brackets ①「成功 end 之后再抛」
+// 同族注错术）；主流程隔离两半=游标已推不重吃同面 + 新落面照常成桩。
+// ---------------------------------------------------------------------------
+
+test('SL-F1 emitSlimTx 失败面：事务中途抛 ⇒ 恰一条 error-end、零 replace、锚点与账本零污染、不外抛', async () => {
+  const { host, factor } = await makeSlimEngine('arrived')
+  const session = makeSession('slim-f1')
+  host.bindSession(session)
+  buildStandard(session, true)
+  factor.slimArrivals(session) // 基线游标定到尾
+  // 锚点在引擎宿主桶（ArgpEngine.stateOf）；slimmedSeqs 在 factor 私有桶（SessionFactorState）。
+  const anchorBefore = (host.stateOf(session) as unknown as { lastRealAnchorSeq: number }).lastRealAnchorSeq
+  const fst = (factor as unknown as { stateOf(s: Session): { slimmedSeqs: Set<number> } }).stateOf(session)
+  appendOpenStep(session, 3, 1, { callId: 'cf', tool: 'pwsh', args: '{"command":"npm run probe"}', text: BIG_READ3 })
+  const rF = findRSeq(session, 'cf')
+  const patched = session as unknown as { append: (t: string, d: unknown, o?: unknown) => unknown }
+  const origAppend = patched.append.bind(session)
+  patched.append = ((type: string, data: unknown, opts?: unknown) => {
+    if (type === 'compaction/summary') throw new Error('INJECTED slim summary append failure')
+    return origAppend(type, data, opts)
+  }) as typeof patched.append
+  try {
+    factor.slimArrivals(session) // 不得外抛（主流程隔离·第一层）
+  } finally {
+    patched.append = origAppend as typeof patched.append
+  }
+  const b = brackets(session)
+  assert.equal(b.ends, 1, '失败事务必须闭合括号（catch 补 error-end，不留裸 start）')
+  assert.equal(b.errorEnds, 1, '恰一条 error-end')
+  const endEv = (sessionEvents(session) as unknown as Array<{ type: string; data?: { error?: string } }>)
+    .find(e => e.type === 'compaction/end')
+  assert.ok(String(endEv?.data?.error).includes('INJECTED slim summary append failure'), 'error 说明透传')
+  assert.equal(toolReplaceCount(session), 0, 'replace 在 summary 之后——失败事务零改写')
+  assert.equal((host.stateOf(session) as unknown as { lastRealAnchorSeq: number }).lastRealAnchorSeq, anchorBefore,
+    '锚点重置在 try 尾——失败不触锚（重保守冗余面不污染）')
+  assert.equal(fst.slimmedSeqs.has(rF), false, '失败不入已瘦账（二遍可再判——游标另论）')
+  assert.equal(factor.ledgerForRecall(session).hasEntry(rF), false, '被剪账本零入账（双栖即时只属成功路）')
+})
+
+test('SL-F2 失败后主流程隔离：游标已推不重吃同面；新落大 R 照常成桩（成功路逐字节不变）', async () => {
+  const { host, factor } = await makeSlimEngine('arrived')
+  const session = makeSession('slim-f2')
+  host.bindSession(session)
+  buildStandard(session, true)
+  factor.slimArrivals(session)
+  appendOpenStep(session, 3, 1, { callId: 'cf', tool: 'pwsh', args: '{"command":"npm run probe"}', text: BIG_READ3 })
+  const patched = session as unknown as { append: (t: string, d: unknown, o?: unknown) => unknown }
+  const origAppend = patched.append.bind(session)
+  let arm = true
+  patched.append = ((type: string, data: unknown, opts?: unknown) => {
+    if (arm && type === 'compaction/summary') throw new Error('INJECTED once')
+    return origAppend(type, data, opts)
+  }) as typeof patched.append
+  try { factor.slimArrivals(session) } finally { arm = false; patched.append = origAppend as typeof patched.append }
+  const b1 = brackets(session)
+  assert.equal(b1.errorEnds, 1, '前置：一发失败')
+  factor.slimArrivals(session)
+  assert.equal(brackets(session).ends, 1, '游标已推过失败轮 ⇒ 同面不重吃、不重发事务（失败面静默重放=双 start 温床）')
+  appendOpenStep(session, 3, 2, { callId: 'cg', tool: 'pwsh', args: '{"command":"npm run again"}', text: BIG_READ1 })
+  factor.slimArrivals(session)
+  assert.equal(toolReplaceCount(session), 1, '新落大 R 照常即落即桩（失败隔离承诺本体）')
+  const b2 = brackets(session)
+  assert.equal(b2.ends, 2)
+  assert.equal(b2.errorEnds, 1, '旧 error-end 不增（成功事务走成功尾）')
+  assert.ok(surfaceTexts(session).join('\n').includes(SLIM_MARKER_LINE), '第二笔桩形在场')
+})

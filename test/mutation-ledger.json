@@ -119,5 +119,69 @@
     "to": "const markerSeq = (session as never as { append(t: string, d: unknown): { seq: number } }).append(THINKING_HIDE_EVENT, { targets: plan.targets }).seq",
     "expectTest": "test/thinking-hide.test.ts",
     "expectCase": "TH13"
+  },
+  {
+    "id": "EV-RE1 摘溢出臂剪后二次校验（换代但剪后仍 ≥ 窗也 retry ⇒ 重发必再 400）",
+    "file": "src/argp-engine.ts",
+    "from": "        if (after >= declaredForGuard) {",
+    "to": "        if (false && after >= declaredForGuard) {",
+    "expectTest": "test/request-error-drive.test.ts",
+    "expectCase": "RE2 TRG-4 二次校验"
+  },
+  {
+    "id": "EV-RE2 摘溢出配额闸（retries ≥ max 不再 next ⇒ 无界重发）",
+    "file": "src/argp-engine.ts",
+    "from": "      if (retries >= this.maxOverflowRetries) return next()",
+    "to": "      if (false) return next()",
+    "expectTest": "test/request-error-drive.test.ts",
+    "expectCase": "RE4 TRG-10 配额纪律"
+  },
+  {
+    "id": "EV-RE3 摘 observedCap 学习面（数字 400 报文不再学真实上限 ⇒ W_eff 死锚声明值）",
+    "file": "src/argp-engine.ts",
+    "from": "      if (cap !== undefined) {",
+    "to": "      if (false && cap !== undefined) {",
+    "expectTest": "test/request-error-drive.test.ts",
+    "expectCase": "RE3 TRG-7 observedCap"
+  },
+  {
+    "id": "EV-RE4 摘翻桩单调门（hideStubMode 已翻仍反复自愈重发 ⇒ 同签名洪泛）",
+    "file": "src/argp-engine.ts",
+    "from": "        if (!hideSt.hideStubMode) {",
+    "to": "        if (true) {",
+    "expectTest": "test/request-error-drive.test.ts",
+    "expectCase": "RE5 思考义务 400 臂"
+  },
+  {
+    "id": "EV-CID1 摘 sourceCommandId 穿参展开（start/summary/end 全体回退缺值 ⇒ 同值契约碎、/compact 会话重启必炸形复活）",
+    "file": "src/prune-tx.ts",
+    "from": "    host.compactSourceCommandId === undefined ? {} : { sourceCommandId: host.compactSourceCommandId }",
+    "to": "    {}",
+    "expectTest": "test/commandid-threading.test.ts",
+    "expectCase": "CID1 成功路正控"
+  },
+  {
+    "id": "EV-CID2 摘 checkpoint 穿参（source.sourceCommandId 与 start 失配 ⇒ 宿主 validateCheckpoint 加载期拒载）",
+    "file": "src/prune-tx.ts",
+    "from": "        source: compactCheckpointSource(compactionId, host.compactSourceCommandId),",
+    "to": "        source: compactCheckpointSource(compactionId, undefined),",
+    "expectTest": "test/commandid-threading.test.ts",
+    "expectCase": "CID1 成功路正控"
+  },
+  {
+    "id": "EV-RCL14 摘多会话焦点回退门（sessionCount 门限恒真 ⇒ 跨会话串喂防线失效，B 会话内容可喂 A 的无名调用）",
+    "file": "src/factor/recall-labels.ts",
+    "from": "  return host.sessionCount() <= 1 ? host.session : null",
+    "to": "  return true ? host.session : null",
+    "expectTest": "test/recall-labels.test.ts",
+    "expectCase": "MS2 多会话拒收三臂"
+  },
+  {
+    "id": "EV-RCL18 改 allResolved 零行文句（'carries all' 明示从句漂移 ⇒ 无交集与空想标签不可区分，回潮反复重查）",
+    "file": "src/factor/recall-labels.ts",
+    "from": "' — labels exist but no pruned item carries all of them together; drop a label or check list_labels coverage'",
+    "to": "' — labels exist but MUT no-intersection'",
+    "expectTest": "test/recall-labels.test.ts",
+    "expectCase": "AR1 allResolved 零行文句锁"
   }
 ]
