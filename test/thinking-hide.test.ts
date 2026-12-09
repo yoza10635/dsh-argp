@@ -46,19 +46,41 @@
  *  TH13 产线 ignorable 锁：consumeThinkingHide → emitThinkingHide 产线写点落的 marker
  *      必须携 ignorable（TH12 锁宿主契约，本锁锁产线代码）。变异：写通道回拨裸
  *      session.append ⇒ 红（EV-TH5）。
+ *  旧线纪律（CI oldest = 0.2.0-rc.1 树）：无 appendPluginRecord 通道 ⇒ 落笔锁
+ *      TH2/3/5/6/7/8/9/11/12/13 按能力探测 skip（HIDE_SKIP），计划/谓词面
+ *      TH1/TH4/TH10 照常。写通道探测走 namespace import——具名 import 缺失导出
+ *      在 ESM 整模块崩载，2026-12-09 CI oldest 四格实锤。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, appendPluginRecord } from '@deepseek-ai/dsh-session'
+import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import * as dshSession from '@deepseek-ai/dsh-session'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import { FactorEngine, type FactorEngineHost } from '../src/factor/engine.ts'
 import { detectOpenTurn, sessionEvents } from '../src/log-access.ts'
 import {
   isThinkingObligation400, THINKING_HIDE_EVENT, thinkingHideProjection, thinkingHideStub,
 } from '../src/thinking-hide.ts'
+
+/**
+ * 写通道能力探测（oldest CI 线 = 0.2.0-rc.1 树，与产线 argp-engine.ts 的
+ * `appendPluginRecordSafe` 探测同纪律）：rc.1 无 `appendPluginRecord`——具名 import
+ * 缺失的 ESM 导出会**整模块崩载**（正是产线用 namespace import 规避的坑，CI
+ * 2026-12-09 实锤：oldest 四格全红于 import）。旧线产线探测拒写 marker，夹具无从
+ * 同源 ⇒ 依赖写通道的锁（TH2/3/5/6/7/8/9/11/12/13）在旧线 skip；计划面/谓词锁
+ * （TH1/TH4/TH10）不落笔、照常跑。按能力探测而非 ARGP_OLDEST_DSH_LINE 环境变量
+ * 判skip——锁的是通道真实存在性，环境变量撒谎即失真。
+ */
+const appendPluginRecord = (dshSession as unknown as {
+  appendPluginRecord?: (session: Session, type: string, data: Record<string, unknown>) => unknown
+}).appendPluginRecord
+const HIDE_CHANNEL_MISSING = typeof appendPluginRecord !== 'function'
+const HIDE_SKIP = HIDE_CHANNEL_MISSING
+  ? 'oldest 线（0.2.0-rc.1）无 appendPluginRecord 写通道（产线探测同源拒写）'
+  : false
 
 async function makeHideEngine(): Promise<FactorEngine> {
   const ctx = new Context()
@@ -162,8 +184,10 @@ function reasoningTexts(blocks: Array<{ type?: string; text?: string }> | null):
   return (blocks ?? []).filter(b => b.type === 'reasoning').map(b => String(b.text))
 }
 
-/** 发一枚 marker（模拟消费点落笔）——与产线同源走 ignorable 插件记录通道（issue #5）。 */
+/** 发一枚 marker（模拟消费点落笔）——与产线同源走 ignorable 插件记录通道（issue #5）。
+ *  调用方全部带 HIDE_SKIP 门（旧线通道缺失即 skip，不可达本函数）。 */
 function commitMarker(session: Session, targets: Array<{ seq: number; mode: 'del' | 'stub' }>): void {
+  if (!appendPluginRecord) throw new Error('写通道缺失（oldest 线）——调用方门失效？')
   appendPluginRecord(session, THINKING_HIDE_EVENT, { targets })
 }
 
@@ -186,7 +210,7 @@ test('TH1 裁决面：跨轮 del、开轮出槽 stub、槽内不点名、无组�
   )
 })
 
-test('TH2 投影字节序：del 去块保真、stub 逐字节、槽内逐字、marker 非 compaction', async () => {
+test('TH2 投影字节序：del 去块保真、stub 逐字节、槽内逐字、marker 非 compaction', { skip: HIDE_SKIP }, async () => {
   const factor = await makeHideEngine()
   const s = makeHideSession('th2')
   buildStandard(s)
@@ -214,7 +238,7 @@ test('TH2 投影字节序：del 去块保真、stub 逐字节、槽内逐字、m
   assert.deepEqual(derivedBlocks(s, 'c5'), baseline)
 })
 
-test('TH3 逐枚唯一：桩文本互异且各含自身 seq', async () => {
+test('TH3 逐枚唯一：桩文本互异且各含自身 seq', { skip: HIDE_SKIP }, async () => {
   const factor = await makeHideEngine()
   const s = makeHideSession('th3')
   buildStandard(s)
@@ -245,7 +269,7 @@ test('TH4 红线不变量：targets 不存在「del ∧ 开轮」（开轮 reaso
   }
 })
 
-test('TH5 覆盖幂等：同模式空手；stubMode 翻档只重点名历史 del', async () => {
+test('TH5 覆盖幂等：同模式空手；stubMode 翻档只重点名历史 del', { skip: HIDE_SKIP }, async () => {
   const factor = await makeHideEngine()
   const s = makeHideSession('th5')
   buildStandard(s)
@@ -261,7 +285,7 @@ test('TH5 覆盖幂等：同模式空手；stubMode 翻档只重点名历史 del
   assert.deepEqual([...new Set(bySeq.values())], ['stub'])
 })
 
-test('TH6 脏 marker 不炸：未知 seq/非 assistant/非法 mode 全跳，其余面逐字节不变', async () => {
+test('TH6 脏 marker 不炸：未知 seq/非 assistant/非法 mode 全跳，其余面逐字节不变', { skip: HIDE_SKIP }, async () => {
   const factor = await makeHideEngine()
   const s = makeHideSession('th6')
   buildStandard(s)
@@ -281,7 +305,7 @@ test('TH6 脏 marker 不炸：未知 seq/非 assistant/非法 mode 全跳，其�
   assert.equal(after, before)
 })
 
-test('TH7 后到覆盖：del 后补 stub marker ⇒ 字段以桩补回（自愈重发形）', async () => {
+test('TH7 后到覆盖：del 后补 stub marker ⇒ 字段以桩补回（自愈重发形）', { skip: HIDE_SKIP }, async () => {
   const factor = await makeHideEngine()
   const s = makeHideSession('th7')
   buildStandard(s)
@@ -292,7 +316,7 @@ test('TH7 后到覆盖：del 后补 stub marker ⇒ 字段以桩补回（自愈�
   assert.deepEqual(reasoningTexts(derivedBlocks(s, 'c1')), ['[trunc·' + a1 + ']'])
 })
 
-test('TH8 冷重放同解：全事件 seed 重开 ⇒ derived 与 live 逐消息一致', async () => {
+test('TH8 冷重放同解：全事件 seed 重开 ⇒ derived 与 live 逐消息一致', { skip: HIDE_SKIP }, async () => {
   const factor = await makeHideEngine()
   const s = makeHideSession('th8')
   buildStandard(s)
@@ -304,7 +328,7 @@ test('TH8 冷重放同解：全事件 seed 重开 ⇒ derived 与 live 逐消息
   assert.equal(JSON.stringify([...replay.deriveMessages()]), live)
 })
 
-test('TH9 纯 reasoning 消息：del 整条离面（不产空壳）；stub 侧字段必在', async () => {
+test('TH9 纯 reasoning 消息：del 整条离面（不产空壳）；stub 侧字段必在', { skip: HIDE_SKIP }, async () => {
   const s = makeHideSession('th9')
   s.append('turn/start', { turn: 1 })
   s.append('user/message', createUserMessage({
@@ -358,7 +382,7 @@ interface YieldInternals {
   consumeThinkingHide(session: Session): void
 }
 
-test('TH11 让位不介入：外来事务照常置闩 ⇒ 常规消费零落笔；直调方法面照常落笔（控制组）', async () => {
+test('TH11 让位不介入：外来事务照常置闩 ⇒ 常规消费零落笔；直调方法面照常落笔（控制组）', { skip: HIDE_SKIP }, async () => {
   // 夹具与 TH1..TH8 同款引擎（presetGuard 缺省开）；区别在事件经 ctx.emit 真走
   // `session/event` 监听器——置闩与外来实证都发生在监听器里，直调 internals 会绕过门。
   const ctx = new Context()
@@ -401,7 +425,7 @@ test('TH11 让位不介入：外来事务照常置闩 ⇒ 常规消费零落笔�
 })
 
 
-test('TH12 ignorable 写入契约（issue #5）：marker 信封携 ignorable:true、类型过 plugin: 语法闸、冷重放仍路由', async () => {
+test('TH12 ignorable 写入契约（issue #5）：marker 信封携 ignorable:true、类型过 plugin: 语法闸、冷重放仍路由', { skip: HIDE_SKIP }, async () => {
   const factor = await makeHideEngine()
   const s = makeHideSession('th12')
   buildStandard(s)
@@ -423,7 +447,7 @@ test('TH12 ignorable 写入契约（issue #5）：marker 信封携 ignorable:tru
   assert.equal(JSON.stringify([...replay.deriveMessages()]), live)
 })
 
-test('TH13 产线 ignorable 锁（issue #5）：emitThinkingHide 经消费点落的 marker 必须携 ignorable', async () => {
+test('TH13 产线 ignorable 锁（issue #5）：emitThinkingHide 经消费点落的 marker 必须携 ignorable', { skip: HIDE_SKIP }, async () => {
   // TH12 锁的是「appendPluginRecord 通道会写 ignorable」（宿主契约+夹具路）；本锁打的是
   // **产线代码**——consumeThinkingHide → emitThinkingHide 的真实写点（EV-TH5 变异靶）。
   const ctx = new Context()
