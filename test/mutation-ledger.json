@@ -223,5 +223,21 @@
     "to": "const RE_BARE = /(?<![\\w.:/])[:：](\\d{1,6})(?:-(\\d{1,6}))?/g // MUT: 全角放行",
     "expectTest": "test/audit-anchors.test.ts",
     "expectCase": "AA2 裸锚同行绑定与链式；全角裸形/时间戳/全形吃段不吃裸"
+  },
+  {
+    "id": "EV-IG1 摘 import 分型线（`import type`/内联 `type` 双形全失效 ⇒ 类型边环误判值环，A1 误诊病回潮）",
+    "file": "scripts/import-graph.ts",
+    "from": "    const typeOnly = Boolean(typeKw) || (!/\\bdefault\\b/.test(clause) && allTypeBindings(clause))",
+    "to": "    const typeOnly = false // MUT: 分型全摘（一切 import 皆值边）",
+    "expectTest": "test/import-graph.test.ts",
+    "expectCase": "IG3 类型边环（环一拓扑）豁免，不计值环"
+  },
+  {
+    "id": "EV-IG2 值环检测恒空（ratchet 9 恒绿 ⇒ 新增运行时循环静默放行）",
+    "file": "scripts/import-graph.ts",
+    "from": "  const valueCycles = sccs(nodeList, valueAdj).map(keyOf)",
+    "to": "  const valueCycles: string[] = [] // MUT: 值环检测恒空",
+    "expectTest": "test/import-graph.test.ts",
+    "expectCase": "IG2 值环判红 + 白名单豁免 + 死条目 WARN"
   }
 ]

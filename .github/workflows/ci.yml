@@ -28,6 +28,10 @@ jobs:
       - name: Smoke (pure-module check, no model)
         run: npm run smoke
 
+      # ratchet 9（A2，2026-12-09）：双边口径值边环禁增；类型边环豁免但名册如实报
+      - name: Import graph ratchet 9 (no new value-edge cycles)
+        run: npm run graph
+
       - name: Unit tests
         run: npm test
 

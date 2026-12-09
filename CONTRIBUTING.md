@@ -12,12 +12,13 @@ dsh-argp 是个人维护的开源项目。本项目遵循 **trunk-based 直推 `
 | Build | `npm run build` | 产出 `lib/` |
 | **产物一致性** | `git diff --exit-code lib/` | `lib/` 提交进 git（市场扫描直接 clone 使用），**改 `src/` 必须同步 build 并提交 `lib/`**；本地 `npm run check` 末尾即拦（build 后 diff），CI 与发布门再兜底 |
 | **死代码棘轮** | `npm run ratchet` | 临时开 `noUnusedLocals/noUnusedParameters` 跑 build 作用域 tsc，unused 告警**基线 8 只许减不许增**（存量见 `scripts/tsc-ratchet.mjs`，清零后开常设旗删脚本）；已串入 `check` |
+| **import 图棘轮（ratchet 9）** | `npm run graph` | `scripts/import-graph.ts` 双边口径扫 `src/**`：值边=至少一个非 type 结合（含副作用/动态 `import()`/值 re-export），类型边=结合全带 `type`（emit 逐 import 擦除）。**值边环禁增**——白名单 `scripts/import-graph-allowlist.json` 当前 `[]`，入单须经裁定；白名单死条目仅 WARN。类型边环豁免但名册如实报（现 2 枚：`prune-tx↔session-state`、`argp-engine↔session-lifecycle`——皆 `import type` 编译期擦除、发布形 lib 零运行时环，A1 复判定谳手术面=空）；已串入 `check` 与 CI |
 
 > 模型实验（`spike/*deepseek*`、`spike/08a-production-synthetic.ts`）需要模型与密钥，**不进入 CI**，在本地按需运行。
 
 ## 专项回归与上游哨兵
 
-- **一键门禁**：`npm run check`（typecheck + spike typecheck + smoke + 单测 + 构建 + lib 一致性 diff + tsc 死代码棘轮）。改 `src/` 不发 check 全绿不提交。
+- **一键门禁**：`npm run check`（typecheck + spike typecheck + smoke + 单测 + 构建 + lib 一致性 diff + tsc 死代码棘轮 + import 图棘轮）。改 `src/` 不发 check 全绿不提交。
 - **变异台账**：`npm run mutate`（`test/mutation-ledger.json` + `scripts/mutate.mjs`）——「摘锁必红」声称的唯一复放机制：锚点漂移=ANCHOR-MISS、红不对地方=MISSING-CASE、已论证的等价变异显式登记 `expectKill:false`；串入 `prerelease:check`（发布节奏门禁，不进 push CI）。往测试头注写「EV-x 已执行」前先入台账。
 - **出口闸矩阵（EG-）**：`test/factor-egress-gate.test.ts` 覆盖 EG- 全组（含压缩阈值比例线 / env 优先级），随全量测试运行；动 `resolveEgress`/egressGate 语义先跑 `node --import ./scripts/ts-import-rewrite-loader.mjs --test test/factor-egress-gate.test.ts` 定向回归（裸 `node --test` 缺 loader 会 `ERR_MODULE_NOT_FOUND`），再补变异验证。
 - **preset 漂移哨兵（独立 workflow `preset-drift`，每日）**：`cordis.patch.yml` 尾部 GENERATED 段是宿主 shipped preset 的**整段替换快照**（宿主 patch 层对 preset 无局部手术语义），漂移发生在**上游**、我们仓库没动静时 push CI 看不见——故独立 workflow + schedule。哨兵从宿主仓库 sparse 拉 `packages/bundle/web-app/presets`，基线 = npm `@deepseek-ai/dsh` 的 `dist-tags.latest` 对应 tag `dsh-v<version>`（**稳定频道用户手里的宿主**；peer 包版本线与宿主不同步，勿拿 `@deepseek-ai/dsh-agent` 当基线），用 `scripts/generate-preset-overrides.ts --check`（只比对不写盘）与包内快照比对。**红灯处置**：人工重跑 `node --import ./scripts/ts-import-rewrite-loader.mjs scripts/generate-preset-overrides.ts <presetsDir>` 重生成并提交——先过目宿主 diff（issue #4 教训：幽灵键被非 strict zod 静默剥离、失效三轮才被发现）。本地 `test/preset-patch-entries.test.ts` 只锁 patch 自身不变量（毒子路径/幽灵键），锁不住宿主漂移，两者互补、都不可省。前瞻未发布宿主线（master / alpha tag）用 workflow_dispatch 的 `ref` 输入，不占红灯。
