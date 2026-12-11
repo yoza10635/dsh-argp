@@ -132,6 +132,49 @@ export function inspectLogAccess(session: Session): LogAccessReport {
 }
 
 /**
+ * seq↔下标对齐探针（注释纠偏批刀 5，2026-12-11；外部结构审计 P0-3 落地，观测面）。
+ *
+ * 本模块 `at(seq) = snapshot()[seq]`（:56/:62）隐含 **seq ≡ 快照下标**假设——宿主声明里
+ * `SessionSeq` 与 `SessionLogOffset` 是两种 branded 类型（`27bf1039 refactor(session)!:
+ * distinguish event seqs from log offsets`），fork 继承前缀（inheritedEventCount）或未来
+ * 任何重编号一旦让二者分叉，按位读会**静默错位**而不是报错。假设此前从未与宿主自身
+ * 视图对账；本探针在首次绑定处单点核对整条假设链（只读、两枚事件、不改读取路径）：
+ *   - 宿主 `eventAt(seq)`（@deprecated，但它是 seq→事件的权威解析器）对首尾 seq 返回
+ *     同一对象（深冻结事件，对象同一性成立）；
+ *   - 快照首尾事件自带的公共 `seq` 字段等于其下标（0 与 length-1）。
+ * `aligned=false` ⇒ seq≠下标，本模块与一切走 `eventAt()` 的读面（recall/projection/
+ * 台账重建）都需改按 seq 查找——这里先给第一现场，不等深层误读。宿主无 `eventAt`
+ * 或日志为空 ⇒ 无可对照物，`checked:false` 不判定（如实报告，不造假绿也不假红）。
+ */
+export interface SeqAlignmentProbe {
+  checked: boolean
+  aligned: boolean
+  length: number
+  headSeq: number | undefined
+  tailSeq: number | undefined
+}
+
+export function probeSeqAlignment(session: Session): SeqAlignmentProbe {
+  const snap = logBackendOf(session).snapshot()
+  const length = snap.length
+  const headSeq = snap[0]?.seq as number | undefined
+  const tailSeq = snap[length - 1]?.seq as number | undefined
+  const hostAt = (session as unknown as { eventAt?: unknown }).eventAt
+  if (typeof hostAt !== 'function' || length === 0 || tailSeq === undefined) {
+    return { checked: false, aligned: true, length, headSeq, tailSeq }
+  }
+  const at = (seq: number): unknown => (hostAt as (s: number) => unknown).call(session, seq)
+  const resolves = at(headSeq as number) === snap[0] && at(tailSeq) === snap[length - 1]
+  return {
+    checked: true,
+    aligned: resolves && headSeq === 0 && tailSeq === length - 1,
+    length,
+    headSeq,
+    tailSeq,
+  }
+}
+
+/**
  * 事件 turn 号类型化访问器。
  *
  * 根因：宿主包 dsh-session 的 `SessionEvent` 虽是判别联合，但 `turn` 不是公共字段

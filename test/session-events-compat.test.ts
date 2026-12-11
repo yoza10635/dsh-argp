@@ -19,12 +19,14 @@
  *   5) 两者皆无 → throw（明确的版本不兼容报错，而非 undefined 级联崩溃）
  *   6) 后端判别 / 按位读取 / boot 探针（A1）：判别只有一处，`eventAt` 与 `sessionEvents`
  *      读同一快照，缺 API 时的报错点名契约与 doctor 补救
+ *   7) seq↔下标对齐探针（P0-3 刀 5）：真宿主判 aligned；seq≠下标 / eventAt 解析分叉的
+ *      stub 判 DIVERGED；宿主无 eventAt 或空日志如实 checked:false 不判定
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
-import { detectLogReadBackend, eventAt, inspectLogAccess, sessionEvents } from '../src/log-access.ts'
+import { detectLogReadBackend, eventAt, inspectLogAccess, probeSeqAlignment, sessionEvents } from '../src/log-access.ts'
 
 test('sessionEvents: modern 分支调用 snapshotEvents 且 this 绑定正确', () => {
   // mock alpha.4 形态宿主：snapshotEvents 从 this 私有日志读快照——
@@ -137,4 +139,59 @@ test('inspectLogAccess: boot 探针报告后端与日志长度；缺 API 时报�
     /requires synchronous session reads/,
     'probe must name the missing contract and the doctor remedy',
   )
+})
+
+// ── 7) seq↔下标对齐探针（P0-3 刀 5，观测面）────────────────────────────
+// 本模块 at(seq)=snapshot()[seq] 的按位读假设 seq≡快照下标；探针与宿主权威解析器
+// eventAt(seq) + 事件自带 seq 字段对账。分叉形态（fork 继承前缀/重编号）用 stub 实证，
+// 真宿主判 aligned（当前基线事实）。
+
+test('probeSeqAlignment: 真宿主 aligned（seq 从 0 连续、eventAt 读同一快照）', () => {
+  const session = Session.create(SessionId('seq-align-real'))
+  session.append('turn/start', { turn: 1 })
+  session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'hi' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
+  assert.deepEqual(probeSeqAlignment(session), {
+    checked: true, aligned: true, length: 2, headSeq: 0, tailSeq: 1,
+  })
+})
+
+test('probeSeqAlignment: seq≠下标（fork 式偏移）判 DIVERGED，host 解析正确也照判', () => {
+  // 事件自带 seq 从 100 起（宿主自身 eventAt 解析无误），但快照下标 0/1——
+  // 本模块按位读 snapshot[seq] 会全体越界/错位，探针必须报分叉而不是被 eventAt 一致骗过。
+  const log = Object.freeze([
+    { type: 'turn/start', seq: 100, time: 1, data: { turn: 1 } },
+    { type: 'turn/end', seq: 101, time: 2, data: { turn: 1 } },
+  ])
+  const session = {
+    snapshotEvents: () => log,
+    eventAt(seq: number) { return log.find(e => e.seq === seq) },
+  } as unknown as Session
+  assert.deepEqual(probeSeqAlignment(session), {
+    checked: true, aligned: false, length: 2, headSeq: 100, tailSeq: 101,
+  })
+})
+
+test('probeSeqAlignment: 下标对齐但宿主 eventAt 解析分叉，同样判 DIVERGED', () => {
+  const log = Object.freeze([
+    { type: 'turn/start', seq: 0, time: 1, data: { turn: 1 } },
+    { type: 'turn/end', seq: 1, time: 2, data: { turn: 1 } },
+  ])
+  const session = {
+    snapshotEvents: () => log,
+    eventAt: (seq: number) => log[seq === 0 ? 1 : 0], // 解析到另一枚——宿主视图与快照错位
+  } as unknown as Session
+  const r = probeSeqAlignment(session)
+  assert.equal(r.checked, true)
+  assert.equal(r.aligned, false, 'eventAt 与快照对象同一性断裂必须判分叉')
+})
+
+test('probeSeqAlignment: 宿主无 eventAt / 空日志如实 checked:false（不造假绿也不假红）', () => {
+  const noResolver = { snapshotEvents: () => Object.freeze([{ type: 'turn/start', seq: 0, time: 1, data: { turn: 1 } }]) } as unknown as Session
+  assert.deepEqual(probeSeqAlignment(noResolver), {
+    checked: false, aligned: true, length: 1, headSeq: 0, tailSeq: 0,
+  })
+  const empty = Session.create(SessionId('seq-align-empty'))
+  assert.deepEqual(probeSeqAlignment(empty), {
+    checked: false, aligned: true, length: 0, headSeq: undefined, tailSeq: undefined,
+  })
 })
