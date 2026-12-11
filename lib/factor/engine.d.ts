@@ -1,5 +1,6 @@
 import type { Session } from '@deepseek-ai/dsh-session';
 import { type CompactionResult } from '@deepseek-ai/dsh-compaction';
+import type { SeqSet } from '../seq-bitset.ts';
 import { VOCAB_NOTE_MARKER } from '../constants.ts';
 import { type PruneTxHost } from '../prune-tx.ts';
 import type { Atom } from '../argp-types.ts';
@@ -7,6 +8,9 @@ import { type RTagInput } from './factor-atoms.ts';
 import { FactorLedger, type RenderVocabularyResult } from './factor-ledger.ts';
 import { type PrunePlan } from './retention-score.ts';
 import { planFocusTail, type FocusTailPlan } from './focus-tail.ts';
+import { type SlimArrivedHost } from './slim-arrived.ts';
+import { type SlimWallHost } from './slim-wall.ts';
+import { type PlanThinkingHideHost } from './plan-thinking-hide.ts';
 import type { FileSnapshot } from './types.ts';
 export interface FactorEngineConfig {
     /** 焦点轮数（§2.5 默认 1，可 2 防摆荡）。2.0.0 零旋钮：ArgpEngine 传固化常量 getter；直接构造（测试/评测）可传值。 */
@@ -146,6 +150,27 @@ export interface FactorDecision {
     /** δ·W_eff 收缩后实际生效的焦点名额（遥测；窗未知 = 固化 N）。 */
     quotaUsed: number;
 }
+interface SessionFactorState {
+    /** 已观察到的日志尾 seq；-1 = 尚未首观察（首观察批 = 重放批，不采快照）。 */
+    observedUpToSeq: number;
+    /** 本进程内已原位瘦身的原 R seq（同事务/后续事务的重复瘦身排除；有界=仅瘦身过的
+     *  枚）。冷 resume 缺此集合亦无碍：桩是 replace 克隆（root≠自身）经 stubSeqs 结构
+     *  判据排除、原 seq 已不在面上不可能再入候选，最坏情形 slimResultText 对桩形判
+     *  null 兜底——三重防线，无行为差。 */
+    slimmedSeqs: Set<number>;
+    /** arrived 态的落地游标（新落盘大 R 的扫描下界）。-1 = 本会话尚未首见 ⇒ 首次
+     *  钩子把游标定到日志尾并跳过（**冷 resume 不追改历史**：历史大原子属组剪/
+     *  retention 决策面，落地语义只覆盖引擎活体期间新落的原子）。 */
+    arrivedUpToSeq: number;
+    /** 召回前是否已做过一次日志重放（冷 resume 首召回必须补账，见 ledgerForRecall）。 */
+    ledgerReady: boolean;
+    /** 在线采到的事件时文件基线（seq → key → 快照）。 */
+    snapshots: Map<number, Map<string, FileSnapshot>>;
+    /** 词表 note 的当前 surface 节点 seq；null = 本会话尚未注入。 */
+    vocabNoteSeq: number | null;
+    /** 上次注入/重建时的账本 epoch（变化即重写 note）。 */
+    vocabEpoch: number;
+}
 /** 词表 note 的行首标记（单一事实源在 constants.ts；此处保留 re-export 供既有测试/调用方）。 */
 export { VOCAB_NOTE_MARKER };
 /**
@@ -218,7 +243,7 @@ export declare function planProtocolGroups(atoms: readonly Atom[], surfaceSeqs: 
  * 桩游程同文归并）不受影响；引文不同的检查点天然不并条（同文判据）。
  */
 export declare function appendProseKeep(base: string, prose: string | undefined): string;
-export declare class FactorEngine {
+export declare class FactorEngine implements SlimArrivedHost, SlimWallHost, PlanThinkingHideHost {
     /**
      * 被剪账本**按会话分桶**：账本键是 rootSeq（会话内 seq），引擎却是宿主进程级单例。
      * 共享一份 = A 会话的 seq 被 B 会话的 recall_history 取到 B 的无关事件（静默串台），
@@ -228,8 +253,15 @@ export declare class FactorEngine {
     private readonly ledgers;
     private lastLedger;
     private states;
-    private readonly host;
-    private readonly cfg;
+    readonly host: FactorEngineHost;
+    readonly cfg: {
+        focalTurns: () => number;
+        vocabTopN: () => number;
+        stickyWindowTurns: number;
+        vocabBudgetChars: number;
+        slimMode: SlimMode;
+        proseScanCapChars: number | undefined;
+    };
     constructor(host: FactorEngineHost, config?: FactorEngineConfig);
     /** 会话账本（懒建；见 ledgers 字段注释）。public：召回工具按执行会话取桶。 */
     /** 散文带 cap 覆盖（search_history 装配读；undefined ⇒ 装配层按窗相对现算）。 */
@@ -246,17 +278,21 @@ export declare class FactorEngine {
      * （后续压缩事务已在线更新）。
      */
     ledgerForRecall(session: Session): FactorLedger;
-    private stateOf;
+    stateOf(session: Session): SessionFactorState;
     /**
      * 被遮蔽 seq 集合（A6）：走 recall.ts 的**增量账本**（游标只扫新追加事件），
      * 不再每次 `decide` 用 `scanShadowedSeqs` 全日志重扫。口径与 `scanShadowedSeqs`
      * 相同（只认 compaction/prune，error-end 丢弃声称，L9 双向锁）。
      */
-    private shadowedSeqs;
+    shadowedSeqs(session: Session): SeqSet;
     /**
      * 观察路（sticky 通道 + 被剪账本 + 在线文件快照）。幂等：ledger rootSeq 去重。
      */
-    private observe;
+    observe(session: Session): {
+        atoms: Atom[];
+        tagsBySeq: Map<number, RTagInput>;
+        cwd: string | undefined;
+    };
     /** 纯决策（无发射副作用）：单测主对象。targetReleaseChars = 需释放的下界。 */
     decide(session: Session, targetReleaseChars: number, opts?: {
         windowEffTokens?: number;

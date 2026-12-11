@@ -22,13 +22,18 @@
  * `CompactPlanHost.compactByDispatch` 的落点（`compactIfNeededPlan` 调用点保持原
  * `this.compactByDispatch(…)` 形，dispatch-takeover 系实例 patch 钩的语义面），
  * 类内静态读消失入盲区，运行时消费方真实存在（engine-plan.ts:134 host 调用臂）。
+ * 基线 20⇒2（契约锁批，2026-12-11）：Engine/FactorEngine 上 implements 全窄宿主契约，
+ * 契约面成员 private→公共提升 45 枚（Engine 40 / FactorEngine 5）——上两段记载的
+ * 「跨模块 host-cast 的 tsc 盲区」族整体消散（TS6133 只报私有成员；成员改由类声明处
+ * 契约对账，不再落 unused）。
+ * 剩余 2 枚与本批无关，属存量。
  */
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const BASELINE = 20
+const BASELINE = 2
 
 const r = spawnSync(process.execPath, [
   path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc'),

@@ -77,6 +77,7 @@ import { normalizeConfig, registerSettings, bindSession, rebuildLedgerFromLog, t
 export { ARG_SETTINGS_KEY, ArgpUserSettingsSchema } from './session-lifecycle.js'
 // B2-1 hooks 挂载面（五监听器搬家，2026-12-09）：窄 host 单向注入，engine-mount 零回指。
 import { installEngineHooks, type EngineHooksHost } from './engine-mount.js'
+import type { PreStepTriggerHost } from './engine-trigger.js'
 // B2-3 计划接线面（compactIfNeeded 族搬家，2026-12-09）：窄 host 单向注入，engine-plan 零回指。
 import { compactIfNeededPlan, compactByDispatchPlan, type CompactPlanHost } from './engine-plan.js'
 import type { DispatchDecision } from './factor/dispatch.ts'
@@ -187,7 +188,14 @@ interface SystemPromptContextLike {
 // 下行 re-export 维持公共 API 与测试 import（observed-cap.test.ts 零改动）。
 export { parseObservedContextCap } from './engine-mount.js'
 
-export class Engine extends CompactionEngine {
+// implements 清单 = 窄宿主契约的编译期对账（2026-12-11 契约锁批）：本类是全部
+// `this as unknown as XxxHost` 双段 cast 的唯一供给方，implements 让「契约面成员被
+// 改名/私有化/删掉」在类声明处直接编译红，而不是拖到运行时 TypeError。契约成员在本
+// 类上不得为 private（走私=声明红）；这些成员的公共性只服务契约对账，不是对外 API。
+// 新增 XxxHost 契约时把接口名加进本清单。
+export class Engine extends CompactionEngine
+  implements LifecycleHost, BudgetHost, ArgpStatusHost, EngineHooksHost, PreStepTriggerHost,
+    CompactPlanHost, PruneTxHost, FactorEngineHost, RecallHost, GraphBuildHost, RecallLabelsHost {
   /**
    * UI 设置页旋钮（dsh 0.1.7+）。Settings 通过扫描插件的 `static Config` 生成
    * 表单；2.0.1 起名册唯一活键 = `compactionThreshold`（压缩阈值）：出口闸触发线
@@ -201,10 +209,10 @@ export class Engine extends CompactionEngine {
   static inject = ['tools']
 
   /** 2.0 因子引擎（构造期恒装配、会话内不变）。 */
-  private readonly factor!: FactorEngine
+  readonly factor!: FactorEngine
 
   /** P6-④ 散文浓缩链（factor 唯一 LLM 摘要通路，只在压缩事务内被调；见 prose-condenser.ts）。 */
-  private readonly prose!: ProseCondenser
+  readonly prose!: ProseCondenser
   /**
    * 每会话的词表快照（systemPrompt.context 的模型可见目录）。
    *
@@ -217,26 +225,26 @@ export class Engine extends CompactionEngine {
   /** 是否已成功注册 systemPrompt.context（注册后 note 只作为无该服务时的回退）。 */
   private vocabContextRegistered = false
   /** P6-④ 触发收敛逃生口（构造期快照，ARGP_FACTOR_SLIM 同款 boot 纪律）：env 置 1 恢复旧估算驱动压力剪。 */
-  private readonly pressureTriggerEnabled: boolean = false
+  readonly pressureTriggerEnabled: boolean = false
   /** 瘦身两态（boot 快照，env ARGP_FACTOR_SLIM 唯一通道；随剪态已退役；**缺省开**
    *  =arrived，`off|0` 关侧逃生口，见 resolveSlimMode）。声明初值 'off' 仅是构造期
    *  快照前的保守占位（本字段在 ctor 内即被 resolveSlimMode 实值覆盖）。arrived 态
    *  需要本字段参与两处决策：pre-step 钩子门控 + 指南诞生时机（context provider
    *  开局即在位，与压缩事件解耦）；FactorEngine 的 cfg 用同一 resolver（两次读、同源确定值）。 */
-  private readonly slimMode: SlimMode = 'off'
+  readonly slimMode: SlimMode = 'off'
   /** 原始构造 config（压缩阈值 volatile 读实时值的取数面）。 */
   private readonly rawConfig: ArgpConfig
 
   readonly windowTokens!: number
   readonly retainTokens!: number
   /** true = config 显式给 windowTokens；false = 运行时按 contextWindow × windowRatio 解析。 */
-  private readonly explicitWindowTokens!: boolean
+  readonly explicitWindowTokens!: boolean
   /** true = config 显式给 retainTokens；false = 运行时按 windowTokens × retainRatio 解析。 */
-  private readonly explicitRetainTokens!: boolean
+  readonly explicitRetainTokens!: boolean
   readonly reserveTokens!: number
   readonly tokenMeterFn?: (session: Session) => { contextTokens: number; surfaceTokens: number }
   /** 在这些 preset 下不生效的 preset id 列表（构造期定，默认 ['minimal']）。 */
-  private readonly skipPresets: string[]
+  readonly skipPresets: string[]
   /** 已就"跳过"记过日志的会话（每会话只记一次，避免 pre-step 每步刷屏）。 */
   private readonly skipLogged = new WeakSet<Session>()
   /** preset 冲突自检开关（构造期定：config.presetGuard=false 或 ARGP_PRESET_GUARD=off|0 关）。 */
@@ -262,7 +270,7 @@ export class Engine extends CompactionEngine {
   get charsPerToken(): number { return DEFAULT_CHARS_PER_TOKEN }
   readonly maxOverflowRetries!: number
   /** dsh token-meter 服务；真会话中可用时优先用于 token 测量和 contextWindow 探测。 */
-  private readonly tokenMeter!: TokenMeter | undefined
+  readonly tokenMeter!: TokenMeter | undefined
 
   /** 遥测数组容量上限（P4.5：records/recallCalls/auditWarnings 有界）。 */
   readonly telemetryCap!: number
@@ -285,9 +293,9 @@ export class Engine extends CompactionEngine {
   get recallCallsThisTurn(): number { return this.rt.recallCallsThisTurn }
   get recallCharsUsed(): number { return this.rt.recallCharsUsed }
   /** context-overflow 恢复：每个 agent 的重试计数（assistant/message 成功或 idle 时重置）。 */
-  private readonly overflowRetries = new WeakMap<Agent, number>()
+  readonly overflowRetries = new WeakMap<Agent, number>()
   /** session → agent 映射，供成功后重置重试计数（agent loop 上下文经 session/event 取不到 agent）。 */
-  private readonly overflowAgents = new WeakMap<Session, Agent>()
+  readonly overflowAgents = new WeakMap<Session, Agent>()
   /** 最近一次请求的真实 prompt token（usage.inputTokens + cacheReadTokens + cacheWriteTokens，
    *  provider 回报，与 UI ContextMeter 分子同口径）。
    *  pressure check 用它锚定 + 增量估算，替代 tokenMeter 的 chars/4 启发式（低估 30%+，
@@ -297,12 +305,12 @@ export class Engine extends CompactionEngine {
   /** 声明窗口缓存（session → 适配器声明的 contextWindow，来自 request/context 事件）。
    *  真环境联调实证：物理窗口探测（llama.cpp n_ctx=262144）与声明窗口（32000）
    *  在 pre-step 时刻可能错位，声明值缺失时宁可跳过检查也不用物理口径。 */
-  private readonly declaredContextWindows = new WeakMap<Session, number>()
+  readonly declaredContextWindows = new WeakMap<Session, number>()
   /** §A observedCap（session → 从数字型 400 报文学到的**真实**上下文上限）。
    *  仅当 provider 在 400 里报了真实 max（如 OpenAI "maximum context length is N tokens"）
    *  才落账；未知 ⇒ 有效窗退回声明（行为不变）。用于 `W_eff = min(声明, observedCap)`，
    *  修「声明窗 > 真实上限 ⇒ 压力/散文闸永不触发」的死锁。 */
-  private readonly observedContextWindows = new WeakMap<Session, number>()
+  readonly observedContextWindows = new WeakMap<Session, number>()
   /** 锚点：lastRealPromptTokens 已覆盖的 surface 最大 seq（其后新增内容需增量估算）。 */
   get lastRealAnchorSeq(): number { return this.rt.lastRealAnchorSeq }
   set lastRealAnchorSeq(v: number) { this.rt.lastRealAnchorSeq = v }
@@ -310,14 +318,14 @@ export class Engine extends CompactionEngine {
   get resolvedWindowTokens(): number { return this.rt.resolvedWindowTokens }
   set resolvedWindowTokens(v: number) { this.rt.resolvedWindowTokens = v }
   /** /compact 手动压缩的发起命令 ID（presentation correlation，透传给事务事件）。 */
-  private compactSourceCommandId: CommandId | undefined = undefined
+  compactSourceCommandId: CommandId | undefined = undefined
   /**
    * 溢出回收出身分账（2.3.3）：两个溢出恢复动作点设置、调用方 finally 清；
    * prune-tx 读它落 compaction/summary 的 recoveryKind 附加字段。
    * 'endpoint-400' = agent/request-error 报文驱动；'clamp' = 钳制双闸门驱动
    * （clamp-gate.ts）。语义契约见 PruneTxHost.compactRecoveryKind 文档。
    */
-  private compactRecoveryKind: 'endpoint-400' | 'clamp' | undefined = undefined
+  compactRecoveryKind: 'endpoint-400' | 'clamp' | undefined = undefined
   /** A7：账本重建后追加的审计警告（供测试断言/诊断；per-session）。 */
   get auditWarnings(): string[] { return this.rt.auditWarnings }
   /** A7：已重建过的 compactionId 集合（per-session 分桶后天然跨会话隔离，幂等 + 告警不重复）。 */
@@ -325,9 +333,9 @@ export class Engine extends CompactionEngine {
   /** 本次请求声明的输出预算（`agent/request` 捕获；适配器的钳制发生在其后，故这里拿到的是请求值）。
    *  2.3.3 起唯一消费者 = 钳制双闸门护栏判据；2.3.3 出口闸占用率线不再探测输出预算
    *  （原三源档②）。 */
-  private readonly requestMaxTokens = new WeakMap<Session, number>()
+  readonly requestMaxTokens = new WeakMap<Session, number>()
 
-  private session: Session | null = null
+  session: Session | null = null
   /** 会话运行时状态分桶（1-1）：stateOf 懒建；rt = 当前焦点会话的桶（bindRuntimeState 换装）。 */
   private readonly sessionStates = new WeakMap<Session, SessionRuntimeState>()
   private rt: SessionRuntimeState = createSessionRuntimeState()
@@ -354,8 +362,12 @@ export class Engine extends CompactionEngine {
   }
   /** 引擎累计绑定过的不同会话数（WeakSet 计数；>1 时召回工具不得回退焦点会话）。 */
   sessionCount(): number { return this.seenSessionCount }
+  /** 契约面（BudgetHost）：基类 Service.ctx 为 protected；declare 仅收窄可见性，
+   *  零运行期发射（2026-12-11 契约锁批），不是对外 API。 */
+  public declare readonly ctx: Context
+
   /** 结构化日志门面（构造期自 ctx 捕获）。 */
-  private readonly log: { info: (msg: string) => void; warn: (msg: string) => void; error: (msg: string) => void }
+  readonly log: { info: (msg: string) => void; warn: (msg: string) => void; error: (msg: string) => void }
 
   constructor(ctx: Context, config: ArgpConfig = {}) {
     super(ctx)
@@ -434,7 +446,7 @@ export class Engine extends CompactionEngine {
    * 都走这里。绑定后若 records 为空且日志含 compaction/start 事件（resume 场景：账目丢失仅日志在），
    * 懒触发 rebuildLedgerFromLog() 自动重建；幂等由 rebuiltCompactionIds 去重保证。
    */
-  private bindSession(session: Session): void {
+  bindSession(session: Session): void {
     bindSession(this as unknown as LifecycleHost, session)
     // 2026-11-13 R2 实锤：headless 每轮新起 dsh 进程 resume，历史 request/context 不在
     // 活事件流里——只靠 session/event 写 WeakMap 会让 §9.37 出口闸读到 0 直接放行。
@@ -468,7 +480,7 @@ export class Engine extends CompactionEngine {
    * 会话身份每步换新（见 bindSession 注释）时重复回填的值恒等于 live 处理器写入的值
    * （日志 append-only，最后一条 usage 恒 ≥ 内存锚点），故重复执行不会回退。
    */
-  private restoreUsageAnchor(session: Session): void {
+  restoreUsageAnchor(session: Session): void {
     let restored = false
     const st = this.stateOf(session)
     // 内存桶已有锚点（本进程上一次绑定/事务后估算）⇒ 不动：日志里的最后一条 usage
@@ -559,7 +571,7 @@ export class Engine extends CompactionEngine {
   /**
    * 增量维护被遮蔽 surface seq 集合（账本语义见 recall.ts；A5 起为位图）。
    */
-  private shadowedSeqsOf(session: Session): SeqSet {
+  shadowedSeqsOf(session: Session): SeqSet {
     return shadowedSeqsOf(this as unknown as RecallHost, session)
   }
 
@@ -582,7 +594,7 @@ export class Engine extends CompactionEngine {
    *  surface 里、也不在锚点覆盖范围内，漏掉就等于漏算"这一轮的启动量"——而用户恰恰
    *  常在轮初粘贴大段文本。
    */
-  private measureTokens(session: Session, extraTokens = 0, legacyPlain = false): { contextTokens: number; surfaceTokens: number; source: 'anchored' | 'tokenMeter' | 'config' | 'chars' } {
+  measureTokens(session: Session, extraTokens = 0, legacyPlain = false): { contextTokens: number; surfaceTokens: number; source: 'anchored' | 'tokenMeter' | 'config' | 'chars' } {
     return measureTokens(this as unknown as BudgetHost, session, extraTokens, legacyPlain)
   }
 
@@ -591,7 +603,7 @@ export class Engine extends CompactionEngine {
    * 重置为 `visibleChars/charsPerToken`（不含 system + tool schemas），单用它会低估算；
    * tokenMeter 在真会话可用时是含 tools/system 的权威值。
    */
-  private postPruneProjection(session: Session, extraTokens = 0): number {
+  postPruneProjection(session: Session, extraTokens = 0): number {
     const m = this.measureTokens(session, extraTokens)
     let total = m.contextTokens
     if (this.tokenMeter !== undefined) {
@@ -607,7 +619,7 @@ export class Engine extends CompactionEngine {
    * nonCjk/3.5 + cjk/κ）。与 `measureTokens` 的增量口径同基准，可直接相加；
    * 非 CJK 输入 = chars/3.5 逐字等价。
    */
-  private incomingTokens(messages: readonly unknown[]): number {
+  incomingTokens(messages: readonly unknown[]): number {
     let chars = 0
     let cjk = 0
     for (const message of messages) {
@@ -631,7 +643,7 @@ export class Engine extends CompactionEngine {
    * 预算耗尽时显式说明剩余额度与何时恢复；每笔 compaction 事务成功后归零
    * （见 prune-tx 事务尾）。
    */
-  private budgetRecallText(session: Session, text: string): string {
+  budgetRecallText(session: Session, text: string): string {
     return budgetRecallText(this as unknown as RecallHost, session, text)
   }
 
@@ -642,7 +654,7 @@ export class Engine extends CompactionEngine {
    *  解析顺序：1) session.requestContext()（request/context 事件，真会话最可靠）；
    *           2) llm.resolveModelInfo(provider, model)；3) 静态默认值。
    */
-  private async resolveScaledBudgets(
+  async resolveScaledBudgets(
     agent: CompactionAgentContext,
   ): Promise<{ windowTokens: number; retainTokens: number; declaredKnown: boolean }> {
     return resolveScaledBudgets(this as unknown as BudgetHost, agent)
@@ -661,7 +673,7 @@ export class Engine extends CompactionEngine {
    * projection key 由 web-app 的 agent-preset-registry 注册——dsh-argp 不依赖该包，
    * 故经结构类型窄接口读取（避免新增 peer/dep），服务缺失时安全降级为 undefined。
    */
-  private activePresetOf(session: Session): string | null | undefined {
+  activePresetOf(session: Session): string | null | undefined {
     // 经 ctx.get() 读取（reflect 层"无需 inject"的读法）：直接属性访问 ctx.sessionProjections
     // 会抛 "cannot get property … without inject"（本插件 static inject 只声明 tools）。
     // sessionProjections 是 dsh-base 的核心服务（恒在）；服务缺失时 get() 返回 undefined，安全降级。
@@ -764,7 +776,7 @@ export class Engine extends CompactionEngine {
    * yieldedByPreset 整会话成立。首次命中（guard 开）带手动处理指引 warn + 卡面审计；
    * guard 关 ⇒ 维持旧仅可见性 warn（每笔事务都记，并写自负）。
    */
-  private noteForeignCompaction(session: Session, compactionId: string, turn?: number | null): void {
+  noteForeignCompaction(session: Session, compactionId: string, turn?: number | null): void {
     if (!this.presetGuardEnabled) {
       this.log.warn(`[argp-engine] foreign compaction detected (id=${compactionId}, turn=${turn ?? '?'})`
         + ' — a non-ARGP compaction engine is active; lossy summarization may pre-empt ARGP pruning')
@@ -786,7 +798,7 @@ export class Engine extends CompactionEngine {
    * 返回值。外来实证闩不依赖 override 覆盖集（coveredPresets=null 的 fail-open 只
    * 影响 advisory 面）。
    */
-  private yieldedByPreset(session: Session): boolean {
+  yieldedByPreset(session: Session): boolean {
     this.advisoryIfUncoveredPreset(session)
     return this.skipIfPreset(session) || this.foreignCompactionSeen.has(session)
   }
@@ -799,7 +811,7 @@ export class Engine extends CompactionEngine {
    * 改写，宁缺勿错）+ 声明窗已知。手动 compactNow 免本闸（手动语义保留）。
    * 0.2×声明窗留给摘要输出（输出预算=summaryMaxTokensOut(声明窗)）。
    */
-  private async condenseGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number): Promise<void> {
+  async condenseGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number): Promise<void> {
     const session = agent.session
     const { windowTokens, declaredKnown } = await this.resolveScaledBudgets(agent)
     this.bindSession(session) // D2：await 窗口内焦点可能换装——回绑后再读锚点
@@ -853,7 +865,7 @@ export class Engine extends CompactionEngine {
    * @returns true = 本步已发剪事务（调用方把同 step 的浓缩闸顺延，不吃二次重铸）。
    */
   /** 压缩阈值实时值（volatile thunk / 裸值两态兼容；0 或缺省 = 关）。 */
-  private get compactionThreshold(): number {
+  get compactionThreshold(): number {
     const raw = this.rawConfig.compactionThreshold as unknown
     if (typeof raw === 'number') return raw
     const get = (raw as Volatile<number> | undefined)?.get
@@ -865,7 +877,7 @@ export class Engine extends CompactionEngine {
    * 只有当 400 报文报出真实上限（observedCap）时才会 < 声明窗，进而修死锁；
    * observedCap 未知 ⇒ 等于声明窗（默认行为字节不变）。
    */
-  private effectiveWindowFor(session: Session): number {
+  effectiveWindowFor(session: Session): number {
     const declared = this.declaredContextWindows.get(session) ?? 0
     const observed = this.observedContextWindows.get(session) ?? 0
     if (declared > 0 && observed > 0) return Math.min(declared, observed)
@@ -917,7 +929,7 @@ export class Engine extends CompactionEngine {
     return liveBlendCharsPerToken(session, this.charsPerToken)
   }
 
-  private async egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio: number | null = null): Promise<boolean | 'blocked'> {
+  async egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio: number | null = null): Promise<boolean | 'blocked'> {
     const session = agent.session
     if (signal.aborted) return false
     this.bindSession(session) // D2：同钩子内 factorPressure（逃生口开时）的 await 窗口可能已换桶——回绑再测量
@@ -975,7 +987,7 @@ export class Engine extends CompactionEngine {
    * 约束：宿主只允许 open turn 内做 `tool/result` replace（durable turn work）；
    * 轮间 manual compact 无 open turn ⇒ 跳过。服务缺失/异常 ⇒ no-op，不阻断组剪。
    */
-  private nativePruneToolResults(session: Session): { pruned: number; charsRemoved: number } {
+  nativePruneToolResults(session: Session): { pruned: number; charsRemoved: number } {
     const pruner = this.ctx.get('toolResultPruner') as NativeToolResultPruner | undefined
     if (pruner?.pruneSession === undefined) {
       if (!this.nativePrunerMissingLogged.has(session)) {
@@ -1028,7 +1040,7 @@ export class Engine extends CompactionEngine {
    * 的调用点保持原 `this.compactByDispatch(…)` 形（dispatch-takeover 系测试的实例
    * patch 形态注入钩语义不变，类内静态读消失入棘轮盲区名册，运行时消费方真实存在）。
    */
-  private compactByDispatch(
+  compactByDispatch(
     agent: CompactionAgentContext,
     session: Session,
     decision: DispatchDecision,
@@ -1184,7 +1196,7 @@ export class Engine extends CompactionEngine {
    * 只有成功收尾才置游标：失败/中断的 end 带 `error`，其后的请求并没有经历
    * "历史被改写"这件事，算成压缩后重灌会把失败压缩的代价记到成功账上。
    */
-  private noteCompactionEnd(session: Session, event: unknown): void {
+  noteCompactionEnd(session: Session, event: unknown): void {
     const data = (event as { data?: { compactionId?: unknown; error?: unknown } }).data
     const cid = data?.compactionId
     if (typeof cid !== 'string' || data?.error !== undefined) return
@@ -1199,7 +1211,7 @@ export class Engine extends CompactionEngine {
    * compaction/end 监听器里禁发（宿主 publish 边界内再 append 按 reentry 拒）。
    * 幂等由计划侧保证（覆盖账从日志 marker 重建），重复消费 = 空手而归。
    */
-  private consumeThinkingHide(session: Session): void {
+  consumeThinkingHide(session: Session): void {
     const st = this.stateOf(session)
     if (!st.hidePending) return
     st.hidePending = false
@@ -1211,7 +1223,7 @@ export class Engine extends CompactionEngine {
    * 只进日志）。`force` = 400 签名自愈翻档直发（不等闩）。异常只 warn——隐思考是
    * 表示层增益，任何失败不阻断主流程（计划侧对畸形日志返回空计划）。
    */
-  private emitThinkingHide(session: Session, st: SessionRuntimeState, force = false): void {
+  emitThinkingHide(session: Session, st: SessionRuntimeState, force = false): void {
     try {
       const plan = this.factor.planThinkingHide(session, {
         windowEffTokens: this.effectiveWindowFor(session),
@@ -1258,7 +1270,7 @@ export class Engine extends CompactionEngine {
    * 根本没发出去），视为陈旧标记——不把它算作「压缩后首请求」，否则正常冷启会被
    * 误报成重灌。
    */
-  private recordCacheSample(
+  recordCacheSample(
     session: Session,
     event: unknown,
     usage: { inputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number },
@@ -1316,7 +1328,7 @@ export class Engine extends CompactionEngine {
    * steer 仅首注需要（更新走单节点 replace，指针以标记回溯为准）；本入口拿不到 steer
    * （CompactionAgentContext 无该成员）时首注跳过——下个有 steer 的压缩机会自然重试。
    */
-  private async refreshFactorNoteSafe(agent: CompactionAgentContext): Promise<void> {
+  async refreshFactorNoteSafe(agent: CompactionAgentContext): Promise<void> {
     // 先刷新目录快照：即使 note 注入失败/steer 不可用，context 仍能在本次请求发出去。
     try {
       this.refreshVocabularySnapshot(agent.session)
@@ -1344,7 +1356,7 @@ export class Engine extends CompactionEngine {
    * 先词表 note（旧时机 = 每 pre-step），后压力剪（估算驱动）。缺省路径（收敛后）不进本函数
    * ——note 已迁压缩事务收尾（refreshFactorNoteSafe）。
    */
-  private async factorPressure(
+  async factorPressure(
     agent: CompactionAgentContext & { steer(message: unknown): unknown },
     incomingTokens = 0,
   ): Promise<void> {

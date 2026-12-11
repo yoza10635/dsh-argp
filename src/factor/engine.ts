@@ -453,7 +453,13 @@ export function appendProseKeep(base: string, prose: string | undefined): string
   return base + '\n助手说明（原文保留）：' + quote
 }
 
-export class FactorEngine {
+// implements 清单 = 窄宿主契约的编译期对账（2026-12-11 契约锁批，与 argp-engine.ts
+// 同名机制）：本类是四通道 `this as unknown as XxxHost` 的供给方，契约成员不得为
+// private（走私=声明红）；公共性只服务契约对账，不是对外 API。新增通道契约时把
+// 接口名加进本清单。SlimEmitHost 不单列：SlimArrivedHost/SlimWallHost 均 extends 它，
+// 两行已把其契约查两遍（省一条 engine⇒slim-emit 类型边，import 图零新增）。
+export class FactorEngine
+  implements SlimArrivedHost, SlimWallHost, PlanThinkingHideHost {
   /**
    * 被剪账本**按会话分桶**：账本键是 rootSeq（会话内 seq），引擎却是宿主进程级单例。
    * 共享一份 = A 会话的 seq 被 B 会话的 recall_history 取到 B 的无关事件（静默串台），
@@ -463,8 +469,8 @@ export class FactorEngine {
   private readonly ledgers = new WeakMap<Session, FactorLedger>()
   private lastLedger: FactorLedger = new FactorLedger()
   private states = new WeakMap<Session, SessionFactorState>()
-  private readonly host: FactorEngineHost
-  private readonly cfg: {
+  readonly host: FactorEngineHost
+  readonly cfg: {
     focalTurns: () => number; vocabTopN: () => number
     stickyWindowTurns: number; vocabBudgetChars: number
     slimMode: SlimMode
@@ -523,7 +529,7 @@ export class FactorEngine {
     return this.ledgerOf(session)
   }
 
-  private stateOf(session: Session): SessionFactorState {
+  stateOf(session: Session): SessionFactorState {
     let st = this.states.get(session)
     if (st === undefined) {
       st = { observedUpToSeq: -1, slimmedSeqs: new Set(), arrivedUpToSeq: -1, ledgerReady: false, snapshots: new Map(), vocabNoteSeq: null, vocabEpoch: -1 }
@@ -537,14 +543,14 @@ export class FactorEngine {
    * 不再每次 `decide` 用 `scanShadowedSeqs` 全日志重扫。口径与 `scanShadowedSeqs`
    * 相同（只认 compaction/prune，error-end 丢弃声称，L9 双向锁）。
    */
-  private shadowedSeqs(session: Session): SeqSet {
+  shadowedSeqs(session: Session): SeqSet {
     return shadowedSeqsOf(this.host, session)
   }
 
   /**
    * 观察路（sticky 通道 + 被剪账本 + 在线文件快照）。幂等：ledger rootSeq 去重。
    */
-  private observe(session: Session): { atoms: Atom[]; tagsBySeq: Map<number, RTagInput>; cwd: string | undefined } {
+  observe(session: Session): { atoms: Atom[]; tagsBySeq: Map<number, RTagInput>; cwd: string | undefined } {
     const events = sessionEvents(session) as unknown as EventLike[]
     const ledger = this.ledgerOf(session)
     const atoms = this.host.atomize(session)
