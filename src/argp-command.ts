@@ -250,8 +250,9 @@ export function renderArgpStatus(host: ArgpStatusHost, invocation: Pick<CommandI
   }
 
   // 段 2：预算 + 当前占用（D2 桶化：trigger 读**发起命令的会话**的桶，不再读焦点/共享字段；
-  // 批次 3-2：retain 口径与引擎一致——显式值走 capRetain 绝对上界（截断时标注），比例值
-  // = 可压缩内容（visible）× retainRatio，不再是误导的 window × retainRatio）
+  // retain 口径与 budget.scaleBudgets 同源：显式值走 capRetain 绝对上界（截断时标注），比例值 =
+  // trigger × retainRatio（窗口基数）。2026-12-11 注释纠偏批：旧「批次 3-2」句的 visible 基数已随
+  // 引擎改造失效——现状即窗口基数，旧句与代码反向）
   const trigger = host.explicitWindowTokens
     ? host.windowTokens
     : (st !== null ? st.resolvedWindowTokens : DEFAULT_WINDOW_TOKENS)

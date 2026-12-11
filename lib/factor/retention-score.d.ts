@@ -46,10 +46,12 @@ export interface PrunePlan {
  * 排序 + 目标释放量选择。targetReleaseChars 是**下界**（retain 目标：释放不足
  * 则爆窗），按序取到累计 ≥ 目标即止（含首个越界项——不回头少剪）。
  * 全取仍不可达 ⇒ 如实给 shortfallChars（§2.3 降级链：少剪 + 告警），
- * 硬保护成员**任何压力下都不入 pruneOrder**。
+ * 目标量选择段里硬保护成员**任何压力下都不入 pruneOrder**（soft 集天然不含 hard）。
  *
  * `forcedFirstSeqs`（P6-③ 裁定 3）：强制先行段——中断轮半截 A + 孤儿工具对等协议残渣，
  * 无视目标量下次压缩必驱逐（"驱逐时机=下次压缩"）。与 soft 求交去重（同一 seq 不两段入账）。
+ * 协议通道可携带硬保护成员（注释纠偏批 2026-12-11，上句「任何压力下」限目标量选择段）：半截 A 的已应答 R 即便带 attachment/focal/sticky
+ * 位亦随行同去——留孤儿 R = provider 400 同级形态，协议正确性 > 内容保护（与裁定 2 召回摘 hard 同形）；此类枚同现 pruneOrder 与 hardProtected，以前者为驱逐真相。
  *
  * （C10 夹剪三态归位已随臂退役（2026-11-30）——原位瘦身（in-place-slim，缺省开）在
  * 落地时机覆盖同一收益面；git 历史可考。）
