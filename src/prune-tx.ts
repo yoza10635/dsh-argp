@@ -126,15 +126,6 @@ export interface PruneTxHost {
   log: { info: (msg: string) => void; warn: (msg: string) => void; error: (msg: string) => void }
   /** 会话态（台账/目录/召回预算/usage 锚点）分桶访问。 */
   stateOf: (session: Session) => SessionRuntimeState
-  compactSourceCommandId: CommandId | undefined
-  /**
-   * 溢出回收出身分账（2.3.3，瞬态；同 compactSourceCommandId 的 set→读→finally 清模式）。
-   * `'endpoint-400'` = 端点拒收报文驱动的 context-overflow 恢复；
-   * `'clamp'` = 钳制咬合双闸门（clamp-gate.ts，宿主以钳代拒的事实拒收）驱动的恢复。
-   * undefined ⇒ 非溢出恢复事务（手动/出口闸/压力），summary 不落 recoveryKind 字段，
-   * 事件字节与 2.3.2 及以前逐字节一致。
-   */
-  compactRecoveryKind?: 'endpoint-400' | 'clamp'
   charsPerToken: number
   telemetryCap: number
 }
@@ -345,7 +336,7 @@ export function pruneIntervals(
   // 故把可选字段提出来，三个事件统一展开（自动压缩时 compactSourceCommandId 为 undefined，
   // 三事件一致为 undefined，同样满足契约）。
   const sourceCommandIdField: { sourceCommandId?: CommandId } =
-    host.compactSourceCommandId === undefined ? {} : { sourceCommandId: host.compactSourceCommandId }
+    st.compactSourceCommandId === undefined ? {} : { sourceCommandId: st.compactSourceCommandId }
   const allSeqs = useIntervals.flatMap(iv => iv.seqs)
   // 统计口径（2026-11-27）：`shadowedTokenCount` = 本次从 surface 拿掉的文本（宿主 token-meter
   // 记账口径，不可改）；`hiddenHistory` = 这些节点代表的历史原文体量（沿 sourceEventSeqs 链解析，
@@ -434,7 +425,7 @@ export function pruneIntervals(
       // 同一批次里"端点拒收驱动的回收"与"钳制咬合驱动的回收"必须可事后区分
       // （400 臂批次复算的前提）。走 summary 附加字段通道 = usage/maxTokens 同族
       // 已被生产验证的宿主容忍面；start/end 生命周期形不加字段（宿主校验面最小化）。
-      ...(host.compactRecoveryKind === undefined ? {} : { recoveryKind: host.compactRecoveryKind }),
+      ...(st.compactRecoveryKind === undefined ? {} : { recoveryKind: st.compactRecoveryKind }),
     } as never)
     // P1-5 校验与 resolvedTombstones（含相邻同文归并）已上移至事务开始**之前**
     // （2026-11-26 桩游程治理）：错配拒发不再留下已落盘的 start+summary 死括号。
@@ -475,7 +466,7 @@ export function pruneIntervals(
         // checkpoint 的 source.sourceCommandId 必须与 start 一致（宿主 invariant
         // validateCheckpoint → validateSourceCommandId）：/compact 手动压缩时传发起命令 ID，
         // 自动压缩时 compactSourceCommandId 为 undefined（与 start 一致为 undefined）。
-        source: compactCheckpointSource(compactionId, host.compactSourceCommandId),
+        source: compactCheckpointSource(compactionId, st.compactSourceCommandId),
       }), {
         surfaceOp: { op: 'replace', startSeq: asSeq(start), endSeq: asSeq(end) },
         sourceEventSeqs: asSeqs([startEvent.seq, intervalPrune.seq, ...iv.seqs]),
@@ -519,7 +510,7 @@ export function pruneIntervals(
     pushBounded(st.records, {
       at: new Date().toISOString(),
       compactionId,
-      ...host.compactSourceCommandId === undefined ? {} : { sourceCommandId: host.compactSourceCommandId },
+      ...st.compactSourceCommandId === undefined ? {} : { sourceCommandId: st.compactSourceCommandId },
       intervals: intervalRecords,
       startEventSeq: startEvent.seq,
       summaryEventSeq: firstPruneSeq ?? startEvent.seq,

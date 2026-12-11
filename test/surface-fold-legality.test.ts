@@ -26,7 +26,6 @@ function makeHost(): PruneTxHost {
     stateOf: () => ({
       prunedNodeIndex: new Map(), records: [], lastRealPromptTokens: 0, lastRealAnchorSeq: 0,
     }) as never,
-    compactSourceCommandId: undefined,
     charsPerToken: 4,
     telemetryCap: 100,
     bindSession: () => {},

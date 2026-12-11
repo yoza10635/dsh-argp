@@ -27,8 +27,6 @@ import type { SessionRuntimeState } from './session-state.js'
 export interface PreStepTriggerHost {
   log: { info: (msg: string) => void; warn: (msg: string) => void; error: (msg: string) => void }
   stateOf(session: Session): SessionRuntimeState
-  /** 溢出回收出身分账（瞬态：clamp 消费臂设置、finally 清；prune-tx 读它落 recoveryKind）。 */
-  compactRecoveryKind: 'endpoint-400' | 'clamp' | undefined
   compactIfNeeded(
     agent: CompactionAgentContext,
     trigger: CompactionTrigger,
@@ -62,7 +60,7 @@ export function installPreStepTrigger(ctx: Context, host: PreStepTriggerHost): v
     // 计划通道之前**发一次溢出回收——宿主以钳代拒，400 永远不会来，这是 400 臂
     // 唯一能在僵尸小步继续堆叠前收手的时点。复用 'context-overflow' trigger：
     // 宿主 CompactionTrigger 钉死两值，且语义成立（钳制=事实拒收）；身分走
-    // compactRecoveryKind='clamp' 进 summary.recoveryKind。事件驱动非重试循环：
+    // 会话桶 compactRecoveryKind='clamp' 进 summary.recoveryKind。事件驱动非重试循环：
     // 不占 overflowRetries 配额，消费即清，再触发须再截一次；compactIfNeeded 内部
     // 自带 preset 让位/churn 抑制/减不足守卫，异常只 warn（400 网仍在，严格不差
     // 于现状）。
@@ -70,11 +68,11 @@ export function installPreStepTrigger(ctx: Context, host: PreStepTriggerHost): v
     if (!signal.aborted && clampSt.clampLatch) {
       clampSt.clampLatch = false
       try {
-        host.compactRecoveryKind = 'clamp'
+        clampSt.compactRecoveryKind = 'clamp'
         const clampResult = await host.compactIfNeeded(agent, 'context-overflow', signal)
         // recoveryKind 回读进日志：瞬态身分字段的事务内可见性（未发射=无 summary 落账）。
         host.log.info('[argp-clamp-gate] clamp recovery(recoveryKind='
-          + String(host.compactRecoveryKind) + '): '
+          + String(clampSt.compactRecoveryKind) + '): '
           + (clampResult !== null
             ? 'shadowed ' + clampResult.shadowedSeqs.length + ' surface nodes (seqs '
               + clampResult.shadowedRange.start + '-' + clampResult.shadowedRange.end + ')'
@@ -83,7 +81,7 @@ export function installPreStepTrigger(ctx: Context, host: PreStepTriggerHost): v
         host.log.warn('[argp-clamp-gate] clamp 回收事务失败（不阻断本步，400 网仍在）: '
           + (e instanceof Error ? e.message : String(e)))
       } finally {
-        host.compactRecoveryKind = undefined
+        clampSt.compactRecoveryKind = undefined
       }
     }
     // 落地精简（arrived 态；模式门控在此，off 连调用都不发）：新落盘

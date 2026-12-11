@@ -2,7 +2,7 @@
  * B1 闩注册表锁面（ratchet 10，结构治理 2026-12-09）。
  *
  * 治理 §0 的病理是「决策矩阵肿出工作记忆」——本锁面把「每状态位六字段在册」钉成机器判据：
- *   LL1 字段枚举（夹具三形态 + 真 src 恰 31 位全名册）；LL2 ratchet 10 双向相等 + 六字段完备
+ *   LL1 字段枚举（夹具三形态 + 真 src 恰 33 位全名册）；LL2 ratchet 10 双向相等 + 六字段完备
  *   （新位未登记/销账未尽/枚举非法各自判红）；LL3 交互对合法性（未注册引用/自对/重对）；
  *   LL4 矩阵渲染确定性 + 新鲜度判据（篡改即 STALE）；LL5 真矩阵新鲜（docs/ 缺席则 skip，CI 安全）。
  * 语义不在锁面内断言——session-state.ts 字段头注是语义真相，这里只锁结构、名册与投影。
@@ -39,13 +39,13 @@ const FIX_LATCHES: Latch[] = [
   { name: 'gamma', line: 5, set: ['src/x.ts:9'], consume: ['src/y.ts:9'], reset: '消费即清', lifetime: '消费即清', polarity: '释放' },
 ]
 
-test('LL1 字段枚举：夹具三形态、无接口出空、真 src 恰 31 位全名册', () => {
+test('LL1 字段枚举：夹具三形态、无接口出空、真 src 恰 33 位全名册', () => {
   assert.deepEqual(enumerateFields(FIXTURE), ['alpha', 'beta', 'gamma'])
   assert.deepEqual(enumerateFields('export const nothing = 1\n'), [])
   // ratchet 10 的测量面自锁：字段名册逐名钉死，加/删/改名都先在这里显形（声明序不锁，锁名册）。
   assert.deepEqual([...enumerateFields(readFileSync(STATE, 'utf8'))].sort(), [
     'auditWarnings', 'b6Streak', 'cacheSamples', 'clampBites', 'clampGuardWarned', 'clampLatch',
-    'compactionAwaitingReply', 'hidePending', 'hideStubMode', 'lastCompaction', 'lastPruneEntryCtx',
+    'compactRecoveryKind', 'compactSourceCommandId', 'compactionAwaitingReply', 'hidePending', 'hideStubMode', 'lastCompaction', 'lastPruneEntryCtx',
     'lastPruneRelease', 'lastRealAnchorSeq', 'lastRealOutTokens', 'lastRealPromptTokens',
     'prunedNodeIndex', 'prunedNodeTotal', 'rebuiltCompactionIds', 'recallBudgetTurn', 'recallCalls',
     'recallCallsThisTurn', 'recallCharsUsed', 'recallTurn', 'records', 'resolvedWindowTokens',
@@ -95,7 +95,7 @@ test('LL4 矩阵投影确定性 + 新鲜度：同输入两次渲染逐字节等�
   assert.equal(a, b) // 无时间戳、固定枚举序——生成物可 diff
   assert.ok(a.includes('ratchet 10：字段集与注册表双向相等'))
   for (const l of LATCHES) assert.ok(a.includes('`' + l.name + '` (:' + l.line + ')'), l.name)
-  assert.ok(a.includes('C(31,2) = 465'))
+  assert.ok(a.includes('C(33,2) = 528'))
   assert.deepEqual(checkMatrix(a, b), [])
   assert.deepEqual(checkMatrix(a + '\n手改一行\n', b), [
     'MATRIX-STALE：docs/latch-matrix.md 与注册表渲染不一致——重跑 npm run latches:emit',

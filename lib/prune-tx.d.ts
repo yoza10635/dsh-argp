@@ -106,15 +106,6 @@ export interface PruneTxHost {
     };
     /** 会话态（台账/目录/召回预算/usage 锚点）分桶访问。 */
     stateOf: (session: Session) => SessionRuntimeState;
-    compactSourceCommandId: CommandId | undefined;
-    /**
-     * 溢出回收出身分账（2.3.3，瞬态；同 compactSourceCommandId 的 set→读→finally 清模式）。
-     * `'endpoint-400'` = 端点拒收报文驱动的 context-overflow 恢复；
-     * `'clamp'` = 钳制咬合双闸门（clamp-gate.ts，宿主以钳代拒的事实拒收）驱动的恢复。
-     * undefined ⇒ 非溢出恢复事务（手动/出口闸/压力），summary 不落 recoveryKind 字段，
-     * 事件字节与 2.3.2 及以前逐字节一致。
-     */
-    compactRecoveryKind?: 'endpoint-400' | 'clamp';
     charsPerToken: number;
     telemetryCap: number;
 }

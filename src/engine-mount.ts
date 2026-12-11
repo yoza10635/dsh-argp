@@ -76,8 +76,7 @@ export interface EngineHooksHost {
   /** context-overflow 恢复：每 agent 重试计数。 */
   overflowRetries: WeakMap<Agent, number>
   maxOverflowRetries: number
-  /** 溢出回收出身分账（瞬态：动作点设置、finally 清；prune-tx 读它落 recoveryKind）。 */
-  compactRecoveryKind: 'endpoint-400' | 'clamp' | undefined
+  /** 会话态桶（溢出回收身分 compactRecoveryKind 瞬态位在桶内，session-state.ts）。 */
   stateOf(session: Session): SessionRuntimeState
   noteForeignCompaction(session: Session, compactionId: string, turn?: number | null): void
   /** 记录一次成功的压缩事务收尾（compaction/end 无 error ⇒ 事务游标+隐思考闩）。 */
@@ -259,7 +258,7 @@ export function installEngineHooks(ctx: Context, host: EngineHooksHost): void {
     let result: CompactionResult | null
     try {
       // 出身分账（2.3.3）：报文驱动的溢出恢复 → summary.recoveryKind='endpoint-400'。
-      host.compactRecoveryKind = 'endpoint-400'
+      host.stateOf(session).compactRecoveryKind = 'endpoint-400'
       result = await host.compactIfNeeded(agent, 'context-overflow', signal)
     } catch (recoveryError: unknown) {
       const message = recoveryError instanceof Error ? recoveryError.message : String(recoveryError)
@@ -280,7 +279,7 @@ export function installEngineHooks(ctx: Context, host: EngineHooksHost): void {
       return next()
     } finally {
       // 瞬态身分到此为止：catch 各分支的 return 也走 finally 清，防泄漏到后续无关事务。
-      host.compactRecoveryKind = undefined
+      host.stateOf(session).compactRecoveryKind = undefined
     }
     if (signal.aborted || session.surface.replaceGeneration <= genBefore) return next()
     if (result !== null) {

@@ -125,7 +125,6 @@ function makeTxHost(): PruneTxHost {
   return {
     log: { info: () => {}, warn: () => {}, error: () => {} },
     stateOf: () => ({ records: [], auditWarnings: [], prunedNodeIndex: new Map() }) as never,
-    compactSourceCommandId: undefined,
     charsPerToken: 4,
     telemetryCap: 10,
     bindSession: () => {},

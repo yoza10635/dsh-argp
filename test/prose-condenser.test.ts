@@ -86,7 +86,6 @@ interface EngineInternals {
   log: { info: (m: string) => void; warn: (m: string) => void; error: (m: string) => void }
   atomize(session: Session): Atom[]
   stateOf(session: Session): unknown
-  compactSourceCommandId: undefined
   telemetryCap: number
   tombstoneMergeMinRun: number
   recencyGuard: number

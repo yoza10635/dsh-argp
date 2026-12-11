@@ -155,7 +155,7 @@
   {
     "id": "EV-CID1 摘 sourceCommandId 穿参展开（start/summary/end 全体回退缺值 ⇒ 同值契约碎、/compact 会话重启必炸形复活）",
     "file": "src/prune-tx.ts",
-    "from": "    host.compactSourceCommandId === undefined ? {} : { sourceCommandId: host.compactSourceCommandId }",
+    "from": "    st.compactSourceCommandId === undefined ? {} : { sourceCommandId: st.compactSourceCommandId }",
     "to": "    {}",
     "expectTest": "test/commandid-threading.test.ts",
     "expectCase": "CID1 成功路正控"
@@ -163,7 +163,7 @@
   {
     "id": "EV-CID2 摘 checkpoint 穿参（source.sourceCommandId 与 start 失配 ⇒ 宿主 validateCheckpoint 加载期拒载）",
     "file": "src/prune-tx.ts",
-    "from": "        source: compactCheckpointSource(compactionId, host.compactSourceCommandId),",
+    "from": "        source: compactCheckpointSource(compactionId, st.compactSourceCommandId),",
     "to": "        source: compactCheckpointSource(compactionId, undefined),",
     "expectTest": "test/commandid-threading.test.ts",
     "expectCase": "CID1 成功路正控"
@@ -246,7 +246,7 @@
     "from": "  const end = body.indexOf('\\n}')",
     "to": "  const end = -1 // MUT: 字段枚举恒空（接口体不出面）",
     "expectTest": "test/latch-registry.test.ts",
-    "expectCase": "LL1 字段枚举：夹具三形态、无接口出空、真 src 恰 31 位全名册"
+    "expectCase": "LL1 字段枚举：夹具三形态、无接口出空、真 src 恰 33 位全名册"
   },
   {
     "id": "EV-LL2 未登记闸摘除（新状态位不入注册表恒绿 ⇒ ratchet 10 名存实亡）",

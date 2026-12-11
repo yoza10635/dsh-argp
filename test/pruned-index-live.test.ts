@@ -122,7 +122,6 @@ test('tombstone-merge 臂 atoms=[] 的明细走日志反查：type/turn 从事�
     atomize: () => [],
     log: { info: () => {}, warn: () => {}, error: () => {} },
     stateOf: () => st,
-    compactSourceCommandId: undefined,
     charsPerToken: 3.5,
     telemetryCap: 50,
   }

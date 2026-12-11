@@ -37,8 +37,9 @@ import type { PruneTxHost } from '../src/prune-tx.ts'
 
 /**
  * stub host：只含 `pruneIntervals` 实际读取的成员（`log` / `prunedNodeIndex` /
- * `compactSourceCommandId` / `charsPerToken` / `telemetryCap` / `recallCharsUsed` /
- * `lastRealPromptTokens` / `lastRealAnchorSeq`）。
+ * `charsPerToken` / `telemetryCap` / `recallCharsUsed` /
+ * `lastRealPromptTokens` / `lastRealAnchorSeq`；瞬态身分位 compactSourceCommandId
+ * 自 2026-12-11 入桶批随 stateOf 桩供给，恒缺省 = 自动压缩形）。
  *
  * **故意不给 `records`**：事务成功 end 之后的 `pushBounded(host.records, …)` 因此必然
  * 抛 `TypeError`——这就是把"成功 end 之后再抛"变成确定性用例的注入点。
@@ -50,7 +51,6 @@ function makeStubHost(): PruneTxHost {
     // end 之后的 `pushBounded(st.records, …)` 因此必然抛 TypeError（原"不给 records 字段"
     // 注入点的等价迁移）。
     stateOf: () => ({}) as never,
-    compactSourceCommandId: undefined,
     charsPerToken: 4,
     telemetryCap: 10,
     // 接口要求但本函数不读取的成员（bindSession/atomize/tombstoneMergeMinRun 等属其他方法）。

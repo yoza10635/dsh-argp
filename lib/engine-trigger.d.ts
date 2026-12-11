@@ -28,8 +28,6 @@ export interface PreStepTriggerHost {
         error: (msg: string) => void;
     };
     stateOf(session: Session): SessionRuntimeState;
-    /** 溢出回收出身分账（瞬态：clamp 消费臂设置、finally 清；prune-tx 读它落 recoveryKind）。 */
-    compactRecoveryKind: 'endpoint-400' | 'clamp' | undefined;
     compactIfNeeded(agent: CompactionAgentContext, trigger: CompactionTrigger, signal: AbortSignal, incomingTokens?: number): Promise<CompactionResult | null>;
     bindSession(session: Session): void;
     yieldedByPreset(session: Session): boolean;

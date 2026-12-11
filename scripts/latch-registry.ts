@@ -200,6 +200,16 @@ export const LATCHES: Latch[] = [
     consume: ['src/engine-mount.ts:218（幂等）', 'src/argp-engine.ts:1425（planThinkingHide 入参）'],
     reset: '永不——400 自愈单调不回翻',
     lifetime: '单调', polarity: '释放' },
+  { name: 'compactSourceCommandId', line: 141,
+    set: ['src/argp-engine.ts:1063（compactNow 手动路设发起命令 ID）'],
+    consume: ['src/prune-tx.ts:339（start/summary/end 三事件统一展开）', 'src/prune-tx.ts:469（checkpoint source 同值）', 'src/prune-tx.ts:513（end 展开）', 'src/factor/slim-emit.ts:88（slim 事务同值）'],
+    reset: '事务尾 finally 清 src/argp-engine.ts:1118（防串账；2026-12-11 入桶批后桶隔离天然防跨会话互清）',
+    lifetime: '消费即清', polarity: '观测' },
+  { name: 'compactRecoveryKind', line: 148,
+    set: ['src/engine-mount.ts:261（request-error 报文驱动 ⇒ endpoint-400）', 'src/engine-trigger.ts:71（钳制闸消费臂 ⇒ clamp）'],
+    consume: ['src/prune-tx.ts:428（compaction/summary.recoveryKind 附加字段）', 'src/engine-trigger.ts:75（clamp 日志回读可见性）'],
+    reset: '调用方 finally 清 src/engine-mount.ts:282 / src/engine-trigger.ts:84（catch 各分支 return 也走 finally）',
+    lifetime: '消费即清', polarity: '观测' },
 ]
 
 // 交互对（策展在册面；未校对对数由矩阵如实报，诞生即进矩阵的流程纪律见治理 §B）。
@@ -219,6 +229,8 @@ export const PAIRS: Pair[] = [
   { a: 'hideStubMode', b: 'hidePending', note: '桩模式作为 planThinkingHide 入参改变处置形态（argp-engine.ts:1755），hidePending 触发同一消费面' },
   { a: 'resolvedWindowTokens', b: 'recallCharsUsed', note: 'recall 预算分母=学习窗口（recall.ts:98-99：5%/10% 线）；窗口重学即改预算尺度' },
   { a: 'prunedNodeIndex', b: 'prunedNodeTotal', note: 'A5 明细上限 × 单调计数：notePrunedNode 同维护，明细按 key 淘汰而总数不回退（session-state.ts:177-195）' },
+  { a: 'compactSourceCommandId', b: 'compactRecoveryKind', note: '事务内瞬态对（2026-12-11 入桶批）：同一 set→prune-tx 读→finally 清纪律，三事件出身/身分归因都要求在事务内可见（prune-tx.ts:339/428/469/513）' },
+  { a: 'clampLatch', b: 'compactRecoveryKind', note: 'clamp 消费臂同句置身分（engine-trigger.ts:71 ⇒ clamp）——闩驱动的事务在 summary 里带 recoveryKind 出身分账' },
 ]
 
 // —— 机器侧 ——

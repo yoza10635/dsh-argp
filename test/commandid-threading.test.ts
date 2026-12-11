@@ -29,8 +29,8 @@ function makeHost(cmd: CommandId | undefined): PruneTxHost {
     log: { info: () => {}, warn: () => {}, error: () => {} },
     stateOf: () => ({
       prunedNodeIndex: new Map(), records: [], lastRealPromptTokens: 0, lastRealAnchorSeq: 0,
+      compactSourceCommandId: cmd,
     }) as never,
-    compactSourceCommandId: cmd,
     charsPerToken: 4,
     telemetryCap: 100,
     bindSession: () => {},

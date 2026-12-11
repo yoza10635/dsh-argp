@@ -317,15 +317,9 @@ export class Engine extends CompactionEngine
   /** 本会话最近解析的有效窗口（桶化随 rt；budget.ts 经 stateOf 直写本桶，见 session-state.ts）。 */
   get resolvedWindowTokens(): number { return this.rt.resolvedWindowTokens }
   set resolvedWindowTokens(v: number) { this.rt.resolvedWindowTokens = v }
-  /** /compact 手动压缩的发起命令 ID（presentation correlation，透传给事务事件）。 */
-  compactSourceCommandId: CommandId | undefined = undefined
-  /**
-   * 溢出回收出身分账（2.3.3）：两个溢出恢复动作点设置、调用方 finally 清；
-   * prune-tx 读它落 compaction/summary 的 recoveryKind 附加字段。
-   * 'endpoint-400' = agent/request-error 报文驱动；'clamp' = 钳制双闸门驱动
-   * （clamp-gate.ts）。语义契约见 PruneTxHost.compactRecoveryKind 文档。
-   */
-  compactRecoveryKind: 'endpoint-400' | 'clamp' | undefined = undefined
+  // /compact 出身命令 ID 与溢出回收身分（compactSourceCommandId/compactRecoveryKind）
+  // 已入会话运行时态桶（session-state.ts，2026-12-11 瞬态位入桶批）——实例字段在多
+  // 会话交错下会互相清掉/错归因，桶化后按 session 隔离。
   /** A7：账本重建后追加的审计警告（供测试断言/诊断；per-session）。 */
   get auditWarnings(): string[] { return this.rt.auditWarnings }
   /** A7：已重建过的 compactionId 集合（per-session 分桶后天然跨会话隔离，幂等 + 告警不重复）。 */
@@ -1062,11 +1056,11 @@ export class Engine extends CompactionEngine
     if (this.yieldedByPreset(agent.session)) return null
     // factor 手动压缩（P6-④：手动 compact 是两信号之一）：全量剪（能剪多少剪多少——
     // 目标 = 全部可剪面，硬保护自然兜底）→ 散文浓缩 → 词表 note 事务收尾。与
-    // compactIfNeeded factor 分发同一动作序；sourceCommandId 经 host 透传三事件
-    // （prune-tx 契约），事务后复位防串账。
+    // compactIfNeeded factor 分发同一动作序；sourceCommandId 经会话桶透传三事件
+    // （prune-tx 契约），事务后 finally 复位防串账（桶化后天然会话隔离）。
     if (signal.aborted) return null
     this.bindSession(agent.session)
-    this.compactSourceCommandId = sourceCommandId
+    this.stateOf(agent.session).compactSourceCommandId = sourceCommandId
     try {
       // 手动压缩必须走 runMaintenance（宿主契约：idle 任务，活跃 turn 中调用会同步
       // throw"already active"）——旧实现经 session-lifecycle.compactNow 有这一层，
@@ -1121,7 +1115,7 @@ export class Engine extends CompactionEngine
         ? await agent.runMaintenance(run)
         : await run(signal)
     } finally {
-      this.compactSourceCommandId = undefined
+      this.stateOf(agent.session).compactSourceCommandId = undefined
     }
   }
 

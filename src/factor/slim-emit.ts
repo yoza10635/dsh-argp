@@ -21,8 +21,8 @@ import { slimResultText, type SlimCandidateInput } from './in-place-slim.ts'
 import type { FactorLedger } from './factor-ledger.ts'
 
 export interface SlimEmitHost {
-  /** 组合根窄宿主（prune-tx 契约面）：日志 / 出身命令身份 / 会话运行时态。 */
-  host: Pick<PruneTxHost, 'log' | 'compactSourceCommandId' | 'stateOf'>
+  /** 组合根窄宿主（prune-tx 契约面）：日志 / 会话运行时态（出身命令 ID 瞬态位在桶内）。 */
+  host: Pick<PruneTxHost, 'log' | 'stateOf'>
   /** 账本（双栖入账面；类成员同名）。 */
   ledgerOf(session: Session): FactorLedger
   /** 会话因子态结构子集（瘦身入账位；与全量 SessionFactorState 同一引用）。 */
@@ -83,8 +83,9 @@ export function emitSlimTxPlan(
   const rangeSeqs = surfaceNodes.slice(startIdx, endIdx + 1) as unknown as number[]
   const compactionId = CompactionId('argp-graph-' + randomUUID())
   const lifecycle = { compactionId, turn: openTurn }
+  const rt = host.host.stateOf(session)
   const sourceCommandIdField: Record<string, unknown> =
-    host.host.compactSourceCommandId === undefined ? {} : { sourceCommandId: host.host.compactSourceCommandId }
+    rt.compactSourceCommandId === undefined ? {} : { sourceCommandId: rt.compactSourceCommandId }
   const startEvent = session.append('compaction/start', { ...lifecycle, ...sourceCommandIdField } as never)
   let ended = false
   try {

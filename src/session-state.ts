@@ -24,6 +24,7 @@ import type { AtomType } from './argp-types.js'
 import type { GraphPruneRecord } from './prune-tx.js'
 import type { NodeState } from './log-access.js'
 import type { RequestCacheSample } from './cache-audit.js'
+import type { CommandId } from '@deepseek-ai/dsh-commands'
 
 /**
  * 已剪节点目录条目（seq -> 元数据）。活体事务（prune-tx）与账本重建写入，/argp 报数读它。
@@ -130,6 +131,21 @@ export interface SessionRuntimeState {
    * 「reasoning_content 必须回传」执法报文 ⇒ 翻桩模式并重发。会话级单调，不回翻。
    */
   hideStubMode: boolean
+  /**
+   * /compact 手动压缩的发起命令 ID（事务内瞬态，2026-12-11 瞬态位入桶批自引擎实例
+   * 字段迁入——原实例字段在多会话交错下 A 的 finally 会清掉 B 的身分，压缩收益
+   * 归因翻错）。compactNow 手动路径设置、finally 清；prune-tx/slim-emit 读它把
+   * sourceCommandId 一致地落 start/summary/end 三事件（宿主 validateSourceCommandId
+   * 契约：三事件必须同值，自动路径恒 undefined）。
+   */
+  compactSourceCommandId?: CommandId
+  /**
+   * 溢出回收出身分账（事务内瞬态，同批入桶）：两个动作点设置——agent/request-error
+   * 报文驱动置 `'endpoint-400'`、钳制双闸门（clamp-gate.ts）驱动置 `'clamp'`——
+   * 调用方 finally 清；prune-tx 读它落 compaction/summary 的 recoveryKind 附加字段。
+   * undefined ⇒ 非溢出恢复事务（手动/出口闸/压力），事件字节与 2.3.2 及以前逐字节一致。
+   */
+  compactRecoveryKind?: 'endpoint-400' | 'clamp'
 }
 
 export function createSessionRuntimeState(): SessionRuntimeState {
