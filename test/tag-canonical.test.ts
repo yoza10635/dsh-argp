@@ -61,6 +61,25 @@ test('canonicalPath: unix 绝对与 ~/ 保留大小写；尾斜杠/双斜杠归�
   assert.equal(slashed.key, 'c:/a/b')
 })
 
+test('canonicalPath: `..` 不折叠（已知洞登记 C1-2——词法折叠跨 symlink 即误并，doctrine 宁留不误并）', () => {
+  const dotdot = canonicalPath('a/b/../c.md')
+  assert.ok(dotdot !== null)
+  assert.equal(dotdot.key, 'rel:a/b/../c.md', '字面 `..` 保留（无 cwd 走 rel: 面），词法等价形不得合并')
+  const folded = canonicalPath('a/c.md')
+  assert.ok(folded !== null)
+  assert.notEqual(dotdot.key, folded.key, '分叉是登记过的保守代价（漏配向）；折叠须另批裁定（realpath 归调用方）')
+  const trail = canonicalPath('a/b/..')
+  assert.ok(trail !== null)
+  assert.equal(trail.key, 'rel:a/b/..', '尾 `..` 同不折——a/b 若为链接目录则 a/b/.. ≠ a')
+  const absUp = canonicalPath('/srv/app/../etc/x.conf')
+  assert.ok(absUp !== null)
+  assert.equal(absUp.key, '/srv/app/../etc/x.conf')
+  const upCwd = canonicalPath('../x.md', '/srv/app')
+  assert.ok(upCwd !== null)
+  assert.equal(upCwd.key, '/srv/app/../x.md', '绑 cwd 拼接形同样不折')
+  assert.equal(upCwd.unboundRel, false)
+})
+
 // ---------------------------------------------------------------------------
 // labelAllowed：fail-closed 注入面
 // ---------------------------------------------------------------------------
