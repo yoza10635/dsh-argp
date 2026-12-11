@@ -263,5 +263,13 @@
     "to": "  const fresh = true // MUT: 新鲜度比对摘除（stale 恒过）",
     "expectTest": "test/latch-registry.test.ts",
     "expectCase": "LL4 矩阵投影确定性 + 新鲜度：同输入两次渲染逐字节等；篡改即 MATRIX-STALE"
+  },
+  {
+    "id": "EV-LL4 锚点核对恒真（死锚全员隐身 ⇒ C1-3 重锚批的回归锁失效）",
+    "file": "scripts/latch-registry.ts",
+    "from": "        const hit = src !== null && src[lineNo - 1] !== undefined && src[lineNo - 1].includes(l.name)",
+    "to": "        const hit = true // MUT: 锚点核对恒真（死锚不显形）",
+    "expectTest": "test/latch-registry.test.ts",
+    "expectCase": "LL6 锚点机械核对（C1-3）：真名册 set/consume 锚全体活；夹具四类死形各自判红、说明形入账"
   }
 ]

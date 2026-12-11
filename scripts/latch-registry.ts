@@ -24,9 +24,10 @@ export type Polarity = (typeof POLARITIES)[number]
 export interface Latch {
   /** 字段名（= session-state.ts SessionRuntimeState 的键）。 */
   name: string
-  /** session-state.ts 里该字段声明的行号（进矩阵锚）。 */
-  line: number
-  /** 置位点：file:line[]，写/累加/覆盖的发生地。 */
+  /**
+   * 置位点：file:line[]，写/累加/覆盖的发生地。锚=仓库相对路径:行号，行内必须含位名
+   * （C1-3 起机械核对，见 {@link checkAnchors}）；无生产写点的如实以「（…）」说明形入账。
+   */
   set: string[]
   /** 消费点：file:line[]，读取并据以决策的发生地（可含 getter 透出）。 */
   consume: string[]
@@ -43,169 +44,170 @@ export interface Pair {
   note: string
 }
 
-// —— 数据源（人工策展；ratchet 10 只保证「在册」，六字段对错靠锁面+人审） ——
+// —— 数据源（人工策展；ratchet 10 保证「在册」+ 锚点机械核对（C1-3：declLineOf 派生声明位 +
+//    checkAnchors 落点验名），六字段**语义**对错仍靠锁面+人审——锚活≠语义对） ——
 export const LATCHES: Latch[] = [
-  { name: 'records', line: 47,
-    set: ['src/prune-tx.ts:519', 'src/session-lifecycle.ts:383'],
-    consume: ['src/argp-engine.ts:272', 'src/argp-command.ts:287'],
+      { name: 'records',
+    set: ['src/prune-tx.ts:510', 'src/session-lifecycle.ts:393'],
+    consume: ['src/argp-engine.ts:275', 'src/argp-command.ts:288'],
     reset: '无显式复位——telemetryCap 滚动淘汰（pushBounded）',
     lifetime: '会话', polarity: '观测' },
-  { name: 'recallCalls', line: 49,
+      { name: 'recallCalls',
     set: ['src/factor/recall-labels.ts:214', 'src/factor/recall-labels.ts:255', 'src/factor/recall-labels.ts:303', 'src/factor/search-history.ts:182', 'src/factor/search-history.ts:292', 'src/factor/search-history.ts:314', 'src/factor/search-history.ts:379'],
-    consume: ['src/argp-engine.ts:273', 'src/argp-command.ts:313'],
+    consume: ['src/argp-engine.ts:275', 'src/argp-command.ts:314'],
     reset: '无显式复位——telemetryCap 滚动淘汰（pushBounded）',
     lifetime: '会话', polarity: '观测' },
-  { name: 'prunedNodeIndex', line: 53,
-    set: ['src/session-state.ts:179（notePrunedNode，幂等按 key）'],
-    consume: ['src/argp-engine.ts:275', 'src/argp-command.ts:303'],
+      { name: 'prunedNodeIndex',
+    set: ['src/session-state.ts:200（notePrunedNode，幂等按 key）'],
+    consume: ['src/argp-engine.ts:285', 'src/argp-engine.ts:285（getter 透出；卡片直读已随批次 3-2 退场）'],
     reset: '明细上限触顶时按最小 key 淘汰（A5；notePrunedNode 内）',
     lifetime: '会话', polarity: '观测' },
-  { name: 'prunedNodeTotal', line: 55,
-    set: ['src/session-state.ts:186（notePrunedNode +1，不随明细淘汰回退）'],
-    consume: ['src/argp-command.ts:304'],
+      { name: 'prunedNodeTotal',
+    set: ['src/session-state.ts:201（notePrunedNode +1，不随明细淘汰回退）'],
+    consume: ['src/argp-command.ts:305'],
     reset: '永不——单调计数与明细上限成对（A5）',
     lifetime: '单调', polarity: '观测' },
-  { name: 'recallCallsThisTurn', line: 57,
+      { name: 'recallCallsThisTurn',
     set: ['src/factor/recall-labels.ts:71（+1）'],
-    consume: ['src/factor/recall-labels.ts:69（≥上限 ⇒ 拒）'],
+    consume: ['src/factor/recall-labels.ts:70（≥上限 ⇒ 拒）'],
     reset: '轮变即归零 src/factor/recall-labels.ts:68（安全阀对·recallTurn 同步）',
     lifetime: '轮', polarity: '保护' },
-  { name: 'recallTurn', line: 59,
+      { name: 'recallTurn',
     set: ['src/factor/recall-labels.ts:67（轮变记录）'],
     consume: ['src/factor/recall-labels.ts:66（轮变判断）'],
     reset: '逐轮覆盖',
     lifetime: '轮', polarity: '保护' },
-  { name: 'recallCharsUsed', line: 61,
+      { name: 'recallCharsUsed',
     set: ['src/recall.ts:132（+= 本次返回字符数）'],
     consume: ['src/recall.ts:100', 'src/recall.ts:119', 'src/recall.ts:121'],
     reset: '轮变归零 src/recall.ts:108 + 压缩成功即清零 src/prune-tx.ts:547（双保险）',
     lifetime: '轮', polarity: '保护' },
-  { name: 'recallBudgetTurn', line: 63,
+      { name: 'recallBudgetTurn',
     set: ['src/recall.ts:107（轮变记录）'],
     consume: ['src/recall.ts:106（轮变判断）'],
     reset: '逐轮覆盖（预算对·recallCharsUsed 同步）',
     lifetime: '轮', polarity: '保护' },
-  { name: 'lastRealPromptTokens', line: 65,
-    set: ['src/engine-mount.ts:158', 'src/argp-engine.ts:486', 'src/argp-engine.ts:496', 'src/prune-tx.ts:558（事务重置）'],
-    consume: ['src/engine-mount.ts:173', 'src/engine-mount.ts:181（钳制闸门面峰=此+out）', 'src/budget.ts:262'],
-    reset: '事务成功后用压缩后 surface 重置 src/prune-tx.ts:558（锚点三件套同清）',
+      { name: 'lastRealPromptTokens',
+    set: ['src/engine-mount.ts:159', 'src/argp-engine.ts:504（锚点失效清零）', 'src/argp-engine.ts:494', 'src/prune-tx.ts:549（事务重置）'],
+    consume: ['src/engine-mount.ts:174', 'src/engine-mount.ts:182（钳制闸 bite 日志：面峰=此+out）', 'src/budget.ts:276（占用算术）'],
+    reset: '事务成功后用压缩后 surface 重置 src/prune-tx.ts:549（锚点三件套同清）',
     lifetime: '会话', polarity: '观测' },
-  { name: 'lastRealOutTokens', line: 68,
-    set: ['src/engine-mount.ts:162', 'src/argp-engine.ts:488', 'src/argp-engine.ts:497', 'src/prune-tx.ts:561', 'src/factor/engine.ts:1396'],
+      { name: 'lastRealOutTokens',
+    set: ['src/engine-mount.ts:163', 'src/argp-engine.ts:505（清零臂）', 'src/argp-engine.ts:496', 'src/prune-tx.ts:552', 'src/factor/slim-emit.ts:149（全量重估清零，B2-4 迁出）'],
     consume: ['src/budget.ts:262', 'src/budget.ts:276（=0 ⇒ 字符估算回退）'],
-    reset: '事务重置 src/prune-tx.ts:561（锚点三件套同清）',
+    reset: '事务重置 src/prune-tx.ts:552（锚点三件套同清）',
     lifetime: '会话', polarity: '观测' },
-  { name: 'lastRealAnchorSeq', line: 70,
-    set: ['src/argp-engine.ts:306', 'src/engine-mount.ts:163', 'src/argp-engine.ts:489', 'src/argp-engine.ts:498', 'src/prune-tx.ts:562'],
-    consume: ['src/argp-engine.ts:502', 'src/budget.ts:249', 'src/budget.ts:266'],
-    reset: '事务重置 src/prune-tx.ts:562（锚点三件套同清）',
+      { name: 'lastRealAnchorSeq',
+    set: ['src/argp-engine.ts:316', 'src/engine-mount.ts:164', 'src/argp-engine.ts:506（清零臂）', 'src/argp-engine.ts:497', 'src/prune-tx.ts:553'],
+    consume: ['src/argp-engine.ts:510（回填日志）', 'src/budget.ts:249', 'src/budget.ts:266'],
+    reset: '事务重置 src/prune-tx.ts:553（锚点三件套同清）',
     lifetime: '会话', polarity: '观测' },
-  { name: 'resolvedWindowTokens', line: 76,
-    set: ['src/argp-engine.ts:554（种子缩放）', 'src/budget.ts:223（resolveScaledBudgets 学习覆盖）'],
-    consume: ['src/recall.ts:98（recall 预算分母）', 'src/argp-command.ts:257'],
+      { name: 'resolvedWindowTokens',
+    set: ['src/argp-engine.ts:562（种子缩放）', 'src/budget.ts:223（resolveScaledBudgets 学习覆盖）'],
+    consume: ['src/recall.ts:98（recall 预算分母）', 'src/argp-command.ts:258'],
     reset: '无显式复位——窗口缩放变更时由 resolveScaledBudgets 重学覆盖',
     lifetime: '会话', polarity: '释放' },
-  { name: 'auditWarnings', line: 78,
-    set: ['src/argp-engine.ts:735', 'src/argp-engine.ts:777', 'src/prune-tx.ts:515（shift 控上限）'],
-    consume: ['src/argp-engine.ts:320（getter）', 'src/argp-command.ts:307'],
+      { name: 'auditWarnings',
+    set: ['src/argp-engine.ts:743', 'src/argp-engine.ts:785', 'src/prune-tx.ts:506（shift 控上限）'],
+    consume: ['src/argp-engine.ts:324（getter）', 'src/argp-command.ts:308'],
     reset: '超 telemetryCap 即 shift（滚动）',
     lifetime: '会话', polarity: '观测' },
-  { name: 'rebuiltCompactionIds', line: 80,
-    set: ['src/session-lifecycle.ts:353', 'src/session-lifecycle.ts:362（重建成功入账）'],
-    consume: ['src/session-lifecycle.ts:347', 'src/session-lifecycle.ts:351（幂等+告警不重复）', 'src/argp-engine.ts:322'],
+      { name: 'rebuiltCompactionIds',
+    set: ['src/session-lifecycle.ts:372', 'src/session-lifecycle.ts:363（重建成功入账）'],
+    consume: ['src/session-lifecycle.ts:357', 'src/session-lifecycle.ts:361（幂等+告警不重复）', 'src/argp-engine.ts:326'],
     reset: '无——幂等守卫集合只增',
     lifetime: '单调', polarity: '保护' },
-  { name: 'shadowedSession', line: 84,
+      { name: 'shadowedSession',
     set: ['src/recall.ts:38（换会话换代）'],
     consume: ['src/recall.ts:37（换代判断）'],
     reset: '换会话即覆盖（四件套原子重建的哨兵）',
     lifetime: '会话', polarity: '保护' },
-  { name: 'shadowedSet', line: 85,
+      { name: 'shadowedSet',
     set: ['src/recall.ts:39（换代重建）', 'src/recall.ts:61（无在途事务快路）', 'src/recall.ts:67（end 成功刷入 pending）'],
     consume: ['src/recall.ts:72（召回排除隐身 seq）', 'src/seq-bitset.ts:6'],
     reset: '换会话清空重建 src/recall.ts:39',
     lifetime: '会话', polarity: '保护' },
-  { name: 'shadowedScanned', line: 86,
+      { name: 'shadowedScanned',
     set: ['src/recall.ts:40（换代归零）', 'src/recall.ts:71（游标推进）'],
     consume: ['src/recall.ts:43（续扫起点）'],
     reset: '换会话归零重建',
     lifetime: '会话', polarity: '保护' },
-  { name: 'shadowedPending', line: 88,
+      { name: 'shadowedPending',
     set: ['src/recall.ts:41（换代 null）', 'src/recall.ts:57（start 开批）', 'src/recall.ts:62（prune 事件累积）'],
     consume: ['src/recall.ts:61', 'src/recall.ts:65（end 成功才刷入 shadowedSet）'],
     reset: 'end 成功刷入后置 null src/recall.ts:68；end 带 error 则滞留待下轮补账',
     lifetime: '消费即清', polarity: '保护' },
-  { name: 'searchIndex', line: 90,
+      { name: 'searchIndex',
     set: ['src/factor/search-history.ts:293（零命中置 null）', 'src/factor/search-history.ts:315', 'src/factor/search-history.ts:380'],
     consume: ['src/factor/search-history.ts:165'],
     reset: '每次查询整体覆盖（刀C 单槽）',
     lifetime: '会话', polarity: '观测' },
-  { name: 'searchQuery', line: 92,
+      { name: 'searchQuery',
     set: ['src/factor/search-history.ts:294', 'src/factor/search-history.ts:316', 'src/factor/search-history.ts:381'],
     consume: ['（无生产消费方——单槽诊断位；test/search-history.test.ts 断言）'],
     reset: '每次查询整体覆盖（与 searchIndex 同写）',
     lifetime: '会话', polarity: '观测' },
-  { name: 'b6Streak', line: 94,
-    set: ['src/argp-engine.ts:1179（terminal-b6 +1）', 'src/argp-engine.ts:1191（summarize 路 =0）', 'src/argp-engine.ts:1214（prune-only 路 =0）', 'src/argp-engine.ts:1239（none·无需压缩 =0）'],
-    consume: ['src/argp-engine.ts:1180（≥3 ⇒ 不空转仅去重上报）'],
+      { name: 'b6Streak',
+    set: ['src/engine-plan.ts:231（terminal-b6 +1）', 'src/engine-plan.ts:243（summarize 路 =0）', 'src/engine-plan.ts:266（prune-only 路 =0）', 'src/engine-plan.ts:291（none·无需压缩 =0 条件清零，旧 :1239 臂随 B2-3 迁此）'],
+    consume: ['src/engine-plan.ts:232（≥3 ⇒ 不空转仅去重上报）'],
     reset: '出现 summarize 形态即归零',
     lifetime: '会话', polarity: '保护' },
-  { name: 'lastPruneRelease', line: 96,
-    set: ['src/argp-engine.ts:1207（prose 瘦身成功置 -1 哨兵）', 'src/argp-engine.ts:1232（= 实释放）'],
-    consume: ['src/argp-engine.ts:1221（churn 第一因子：< 地板 ⇒ 事务无效）'],
-    reset: 'prose 成功置 -1 哨兵 src/argp-engine.ts:1207（churn 对同清）',
+      { name: 'lastPruneRelease',
+    set: ['src/engine-plan.ts:259（prose 瘦身成功置 -1 哨兵）', 'src/engine-plan.ts:284（= 实释放）'],
+    consume: ['src/engine-plan.ts:273（churn 第一因子：< 地板 ⇒ 事务无效）'],
+    reset: 'prose 成功置 -1 哨兵 src/engine-plan.ts:259（churn 对同清）',
     lifetime: '会话', polarity: '保护' },
-  { name: 'lastPruneEntryCtx', line: 98,
-    set: ['src/argp-engine.ts:1208（prose 成功清 0）', 'src/argp-engine.ts:1225（抑制臂只推入场点）', 'src/argp-engine.ts:1233（事务后更新）'],
-    consume: ['src/argp-engine.ts:1222', 'src/argp-engine.ts:1224（churn 第二因子：入场无新面）'],
+      { name: 'lastPruneEntryCtx',
+    set: ['src/engine-plan.ts:260（prose 成功清 0）', 'src/engine-plan.ts:277（抑制臂只推入场点）', 'src/engine-plan.ts:285（事务后更新）'],
+    consume: ['src/engine-plan.ts:276（churn 日志）', 'src/engine-plan.ts:274（churn 第二因子：入场无新面）'],
     reset: 'prose 成功清 0（churn 对同清）',
     lifetime: '会话', polarity: '保护' },
-  { name: 'cacheSamples', line: 103,
-    set: ['src/argp-engine.ts:1492（request 事件 pushBounded）'],
-    consume: ['src/argp-command.ts:320'],
+      { name: 'cacheSamples',
+    set: ['src/argp-engine.ts:1291（request 事件 pushBounded）'],
+    consume: ['src/argp-command.ts:321'],
     reset: '无显式复位——telemetryCap 滚动淘汰',
     lifetime: '会话', polarity: '观测' },
-  { name: 'lastCompaction', line: 105,
-    set: ['src/argp-engine.ts:1399（compaction/end 成功）'],
-    consume: ['src/argp-engine.ts:1478（firstAfter 判定）'],
+      { name: 'lastCompaction',
+    set: ['src/argp-engine.ts:1198（compaction/end 成功）'],
+    consume: ['src/argp-engine.ts:1277（last 读取）'],
     reset: '下一次成功事务覆盖',
     lifetime: '会话', polarity: '观测' },
-  { name: 'compactionAwaitingReply', line: 110,
-    set: ['src/argp-engine.ts:1400（end 成功与 lastCompaction 同写）'],
-    consume: ['src/argp-engine.ts:1479', 'src/argp-engine.ts:1481（firstAfter/stale 判定）'],
+      { name: 'compactionAwaitingReply',
+    set: ['src/argp-engine.ts:1199（end 成功与 lastCompaction 同写）'],
+    consume: ['src/argp-engine.ts:1278（firstAfter 判定）', 'src/argp-engine.ts:1280（stale 判定）'],
     reset: '下一次 request 采样即清 src/argp-engine.ts:1493',
     lifetime: '消费即清', polarity: '观测' },
-  { name: 'clampLatch', line: 116,
-    set: ['src/engine-mount.ts:179（clamp-gate bite）'],
-    consume: ['src/engine-trigger.ts:70（pre-step 处置判据）'],
+      { name: 'clampLatch',
+    set: ['src/engine-mount.ts:180（clamp-gate bite）'],
+    consume: ['src/engine-trigger.ts:68（pre-step 处置判据）'],
     reset: '消费即清 src/engine-trigger.ts:71（事件驱动非循环，与 hidePending 同纪律）',
     lifetime: '消费即清', polarity: '保护' },
-  { name: 'clampBites', line: 118,
-    set: ['src/engine-mount.ts:180（bite +1）'],
+      { name: 'clampBites',
+    set: ['src/engine-mount.ts:181（bite +1）'],
     consume: ['（无生产消费方——单调观测位；test/clamp-gate.test.ts 断言）'],
     reset: '永不',
     lifetime: '单调', polarity: '观测' },
-  { name: 'clampGuardWarned', line: 120,
+      { name: 'clampGuardWarned',
     set: ['src/engine-mount.ts:188（首次 guard-advisory）'],
-    consume: ['src/engine-mount.ts:187（warn-once 守卫）'],
+    consume: ['src/engine-mount.ts:188（warn-once 守卫）'],
     reset: '永不——warn-once 单调',
     lifetime: '单调', polarity: '观测' },
-  { name: 'hidePending', line: 127,
-    set: ['src/engine-mount.ts:145（slim-arrived 事件成功，监听器只写标志）'],
-    consume: ['src/argp-engine.ts:1411（pre-step consumeThinkingHide）'],
+      { name: 'hidePending',
+    set: ['src/engine-mount.ts:146（slim-arrived 事件成功，监听器只写标志）'],
+    consume: ['src/argp-engine.ts:1210（consumeThinkingHide 判据）'],
     reset: '消费即清 src/argp-engine.ts:1412',
     lifetime: '消费即清', polarity: '释放' },
-  { name: 'hideStubMode', line: 132,
+      { name: 'hideStubMode',
     set: ['src/engine-mount.ts:219（400 报文执法「reasoning_content 必须回传」⇒ 翻桩）'],
-    consume: ['src/engine-mount.ts:218（幂等）', 'src/argp-engine.ts:1425（planThinkingHide 入参）'],
+    consume: ['src/engine-mount.ts:219（幂等）', 'src/argp-engine.ts:1224（planThinkingHide 入参）'],
     reset: '永不——400 自愈单调不回翻',
     lifetime: '单调', polarity: '释放' },
-  { name: 'compactSourceCommandId', line: 141,
+      { name: 'compactSourceCommandId',
     set: ['src/argp-engine.ts:1063（compactNow 手动路设发起命令 ID）'],
     consume: ['src/prune-tx.ts:339（start/summary/end 三事件统一展开）', 'src/prune-tx.ts:469（checkpoint source 同值）', 'src/prune-tx.ts:513（end 展开）', 'src/factor/slim-emit.ts:88（slim 事务同值）'],
     reset: '事务尾 finally 清 src/argp-engine.ts:1118（防串账；2026-12-11 入桶批后桶隔离天然防跨会话互清）',
     lifetime: '消费即清', polarity: '观测' },
-  { name: 'compactRecoveryKind', line: 148,
+      { name: 'compactRecoveryKind',
     set: ['src/engine-mount.ts:261（request-error 报文驱动 ⇒ endpoint-400）', 'src/engine-trigger.ts:71（钳制闸消费臂 ⇒ clamp）'],
     consume: ['src/prune-tx.ts:428（compaction/summary.recoveryKind 附加字段）', 'src/engine-trigger.ts:75（clamp 日志回读可见性）'],
     reset: '调用方 finally 清 src/engine-mount.ts:282 / src/engine-trigger.ts:84（catch 各分支 return 也走 finally）',
@@ -216,7 +218,7 @@ export const LATCHES: Latch[] = [
 export const PAIRS: Pair[] = [
   { a: 'recallTurn', b: 'recallCallsThisTurn', note: '安全阀对：recallTurn 判轮变，同句把计数归零（recall-labels.ts:66-68）' },
   { a: 'recallBudgetTurn', b: 'recallCharsUsed', note: '预算对：轮变 syncBudgetTurn 归零字数累计（recall.ts:106-108）；压缩成功另有第二复位（prune-tx.ts:547 双保险）' },
-  { a: 'lastRealPromptTokens', b: 'lastRealOutTokens', note: '锚点三件套：事务成功同清（prune-tx.ts:558-562）；out=0 时预算侧回退字符估算（budget.ts:262-276）' },
+  { a: 'lastRealPromptTokens', b: 'lastRealOutTokens', note: '锚点三件套：事务成功同清（prune-tx.ts:549-553）；out=0 时预算侧回退字符估算（budget.ts:262-276）' },
   { a: 'lastRealOutTokens', b: 'lastRealAnchorSeq', note: '锚点三件套：三枚同写（argp-engine 489-494/816-828）、事务同清（prune-tx.ts:558-562）' },
   { a: 'lastRealPromptTokens', b: 'clampLatch', note: '钳制闸门用锚点面峰（face=lastRealPromptTokens+out）判 bite，咬中才置闩（argp-engine.ts:504-510）' },
   { a: 'clampLatch', b: 'hidePending', note: '同一 pre-step 消费纪律：事件驱动非循环、消费即清（argp-engine.ts:663-664 / 1741-1742）' },
@@ -224,7 +226,7 @@ export const PAIRS: Pair[] = [
   { a: 'lastCompaction', b: 'compactionAwaitingReply', note: 'end 成功同写（argp-engine.ts:1729-1730）；后者下一次 request 采样消费即清（:1823）' },
   { a: 'shadowedSession', b: 'shadowedSet', note: '换会话四件套原子换代：哨兵 shadowedSession 判换代，set/scanned/pending 同句重建（recall.ts:37-41）' },
   { a: 'shadowedPending', b: 'shadowedSet', note: 'end 成功才把 pending 刷入 set（带 error 滞留补账）——隐身账不漏不冒进（recall.ts:61-68）' },
-  { a: 'lastPruneRelease', b: 'lastPruneEntryCtx', note: 'churn 抑制两因子，缺一不可（argp-engine.ts:1549-1555）；prose 成功同清（:1537-1538）' },
+  { a: 'lastPruneRelease', b: 'lastPruneEntryCtx', note: 'churn 抑制两因子，缺一不可（engine-plan.ts:273-276）；prose 成功同清（:259-260）' },
   { a: 'searchIndex', b: 'searchQuery', note: '刀C 单槽：每次查询整体覆盖、同写同清（search-history.ts:293-294/315-316/380-381）' },
   { a: 'hideStubMode', b: 'hidePending', note: '桩模式作为 planThinkingHide 入参改变处置形态（argp-engine.ts:1755），hidePending 触发同一消费面' },
   { a: 'resolvedWindowTokens', b: 'recallCharsUsed', note: 'recall 预算分母=学习窗口（recall.ts:98-99：5%/10% 线）；窗口重学即改预算尺度' },
@@ -248,6 +250,75 @@ export function enumerateFields(stateSrc: string): string[] {
     if (m) fields.push(m[1])
   }
   return fields
+}
+
+/**
+ * 声明行推导（C1-3，2026-12-11）：`line` 手填位曾整体漂移（B1 建册后经 engine-mount/trigger
+ * 拆面，dry-run 实锤 DECL-DEAD 成片）——声明位本就是 SessionRuntimeState 体内可推导事实，
+ * 自此由本函数派生进矩阵，手填退场，此类漂移整族消灭。
+ */
+export function declLineOf(stateSrc: string, name: string): number | null {
+  const lines = stateSrc.split(/\r?\n/)
+  const startIdx = lines.findIndex(l => l.includes('export interface SessionRuntimeState {'))
+  if (startIdx < 0) return null
+  const re = new RegExp('^[ \\t]*(?:readonly\\s+)?' + name + '\\??:')
+  for (let i = startIdx + 1; i < lines.length; i++) {
+    if (lines[i] === '}') return null
+    if (re.test(lines[i])) return i + 1
+  }
+  return null
+}
+
+// —— 六字段锚点机械核对（C1-3）——
+// 判据：set/consume 条目须为 `路径:行号` 前缀且落点行含位名（别名/改名即失效——出锚不出账，
+// 改册不改语义）；`（…）` 说明形=无生产点的如实入账，免验。死锚且不在 ANCHOR_STALE ⇒ 判红
+// （新漂移当场拦）；隔离清单命中且仍死 ⇒ 如实计数不判红；命中但已活 ⇒ 提示删行（只减不增）。
+const ANCHOR_STALE: string[] = []
+
+export interface AnchorCheck {
+  reds: string[]
+  stale: number
+  descriptive: number
+}
+
+export function checkAnchors(readFile: (p: string) => string, latches: Latch[] = LATCHES): AnchorCheck {
+  const reds: string[] = []
+  const cache = new Map<string, string[] | null>()
+  const linesOf = (p: string): string[] | null => {
+    if (cache.has(p)) return cache.get(p) ?? null
+    let v: string[] | null = null
+    try { v = readFile(p).split(/\r?\n/) } catch { v = null }
+    cache.set(p, v)
+    return v
+  }
+  let stale = 0
+  let descriptive = 0
+  for (const l of latches) {
+    for (const [field, arr] of [['set', l.set], ['consume', l.consume]] as const) {
+      for (const entry of arr) {
+        const m = /^((?:src|test|scripts)\/[^:（\s]+):(\d+)/.exec(entry)
+        if (m === null) {
+          if (entry.startsWith('（')) { descriptive++; continue }
+          reds.push('ANCHOR-FMT：' + l.name + '.' + field + ' 锚形不认得且非说明形——须 `路径:行号` 或「（…）」：' + entry)
+          continue
+        }
+        const key = l.name + '.' + field + '@' + entry
+        const src = linesOf(m[1])
+        const lineNo = Number(m[2])
+        const hit = src !== null && src[lineNo - 1] !== undefined && src[lineNo - 1].includes(l.name)
+        if (hit) {
+          if (ANCHOR_STALE.includes(key)) {
+            console.log('[latches] WARN 隔离位已复活，请从 ANCHOR_STALE 删行：' + key)
+          }
+          continue
+        }
+        if (ANCHOR_STALE.includes(key)) { stale++; continue }
+        const why = src === null ? '文件不在' : src[lineNo - 1] === undefined ? '行号越界（现 ' + (src?.length ?? 0) + ' 行）' : '落点行不含位名'
+        reds.push('ANCHOR-DEAD：' + key + '——' + why + '（出锚不出账：重挂真落点，或隔离清单记一笔待清）')
+      }
+    }
+  }
+  return { reds, stale, descriptive }
 }
 
 /** ratchet 10 判据：字段集与注册表双向相等 + 六字段完备 + 枚举合法 + 交互对引用有效。返回红灯清单。 */
@@ -306,7 +377,8 @@ export function renderMatrix(stateSrc: string, latches: Latch[] = LATCHES, pairs
   lines.push('| 位（state.ts:行） | 置位点 | 消费点 | 复位条件 | 存续期 | 作用向 |')
   lines.push('|---|---|---|---|---|---|')
   for (const l of [...latches].sort((a, b) => sortFields(a.name, b.name))) {
-    lines.push('| `' + l.name + '` (:' + l.line + ') | ' + l.set.join('<br>') + ' | ' + l.consume.join('<br>')
+    lines.push('| `' + l.name + '` (:' + (declLineOf(stateSrc, l.name) ?? '?') + ') | '
+      + l.set.join('<br>') + ' | ' + l.consume.join('<br>')
       + ' | ' + l.reset + ' | ' + l.lifetime + ' | ' + l.polarity + ' |')
   }
   lines.push('')
@@ -346,23 +418,26 @@ function main(): void {
   const matrixPath = argVal('--matrix', 'docs/latch-matrix.md')
   const stateSrc = readFileSync(statePath, 'utf8')
   const reds = validate(stateSrc)
+  const anchor = checkAnchors((p) => readFileSync(p, 'utf8'))
+  reds.push(...anchor.reds)
   const body = renderMatrix(stateSrc)
-  if (check) {
-    if (existsSync(matrixPath)) {
-      reds.push(...checkMatrix(readFileSync(matrixPath, 'utf8'), body, matrixPath))
-    }
-    if (reds.length > 0) {
-      for (const r of reds) console.error('RED ' + r)
-      process.exit(1)
-    }
-    console.log('[latches] OK：注册表 ' + LATCHES.length + ' 条 × 6 字段｜交互对 ' + PAIRS.length
-      + '｜ratchet 10 双向相等' + (existsSync(matrixPath) ? '｜矩阵新鲜' : '（矩阵缺席，跳过新鲜度）'))
-    return
-  }
   if (reds.length > 0) {
     for (const r of reds) console.error('RED ' + r)
+    if (check) process.exit(1)
     console.error('[latches] 注册表有红灯，先修再 emit')
     process.exit(1)
+  }
+  if (check) {
+    if (existsSync(matrixPath)) {
+      const mReds = checkMatrix(readFileSync(matrixPath, 'utf8'), body, matrixPath)
+      if (mReds.length > 0) { for (const r of mReds) console.error('RED ' + r); process.exit(1) }
+    }
+    console.log('[latches] OK：注册表 ' + LATCHES.length + ' 条 × 6 字段｜交互对 ' + PAIRS.length
+      + '｜ratchet 10 双向相等｜锚点核对绿'
+      + (anchor.stale > 0 ? '（隔离清单在账 ' + anchor.stale + '，只减不增）' : '')
+      + (anchor.descriptive > 0 ? '｜说明形入账 ' + anchor.descriptive : '')
+      + (existsSync(matrixPath) ? '｜矩阵新鲜' : '（矩阵缺席，跳过新鲜度）'))
+    return
   }
   mkdirSync(dirname(matrixPath), { recursive: true })
   writeFileSync(matrixPath, body, 'utf8')
