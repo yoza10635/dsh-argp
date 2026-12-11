@@ -56,7 +56,7 @@ function makePruneTxHost(states: WeakMap<Session, SessionRuntimeState>): PruneTx
       error: (msg: string) => console.error('[bench-arm-B]', msg),
     },
     stateOf: (session: Session) => stateOfSession(states, session),
-    compactSourceCommandId: undefined,
+    // 瞬态出身位 compactSourceCommandId 已入会话桶（2026-12-11 入桶批）——桶由 stateOf 供给，桩不再挂扁平字段。
     // 遥测换算口径：chars → 真实 token（受控标定除数，token-estimate.ts）。
     charsPerToken: ESTIMATED_TOKEN_CHAR_DIVISOR,
     telemetryCap: 100,

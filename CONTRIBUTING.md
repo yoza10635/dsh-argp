@@ -11,7 +11,7 @@ dsh-argp 是个人维护的开源项目。本项目遵循 **trunk-based 直推 `
 | 单元测试 | `npm test` | `node --test test/*.test.ts`，testkit mock，无模型依赖 |
 | Build | `npm run build` | 产出 `lib/` |
 | **产物一致性** | `git diff --exit-code lib/` | `lib/` 提交进 git（市场扫描直接 clone 使用），**改 `src/` 必须同步 build 并提交 `lib/`**；本地 `npm run check` 末尾即拦（build 后 diff），CI 与发布门再兜底 |
-| **死代码棘轮** | `npm run ratchet` | 临时开 `noUnusedLocals/noUnusedParameters` 跑 build 作用域 tsc，unused 告警**基线 20 只许减不许增**（存量见 `scripts/tsc-ratchet.mjs`，清零后开常设旗删脚本；20=8 存量+B2-1 hooks 面拆出后经窄宿主调用的 11 枚成员（运行时消费方在 `engine-mount.ts`）+B2-3 计划接线面拆出的 `compactByDispatch` 1 枚（契约臂在 `engine-plan.ts`）——皆 tsc 类内读盲区，头注载明细；tsc 子进程异常退出且零输出判红，防崩溃假绿）；已串入 `check` |
+| **死代码棘轮** | `npm run ratchet` | 临时开 `noUnusedLocals/noUnusedParameters` 跑 build 作用域 tsc，unused 告警**基线 2 只许减不许增**（存量见 `scripts/tsc-ratchet.mjs`，清零后开常设旗删脚本；历史：基线 8→19→20=B2-1/B2-3 拆面后窄宿主 host-cast 的 tsc 类内读盲区族 12 枚，**契约锁批 `904b05e` 起 20⇒2**——implements 契约对账使成员转公共、该族整体消散，头注载明细；tsc 子进程异常退出且零输出判红，防崩溃假绿）；已串入 `check` |
 | **import 图棘轮（ratchet 9）** | `npm run graph` | `scripts/import-graph.ts` 双边口径扫 `src/**`：值边=至少一个非 type 结合（含副作用/动态 `import()`/值 re-export），类型边=结合全带 `type`（emit 逐 import 擦除）。**值边环禁增**——白名单 `scripts/import-graph-allowlist.json` 当前 `[]`，入单须经裁定；白名单死条目仅 WARN。类型边环豁免但名册如实报（现 2 枚：`prune-tx↔session-state`、`argp-engine↔session-lifecycle`——皆 `import type` 编译期擦除、发布形 lib 零运行时环，A1 复判定谳手术面=空）；已串入 `check` 与 CI |
 | **闩注册表棘轮（ratchet 10）** | `npm run latches` | `scripts/latch-registry.ts`：`SessionRuntimeState` 字段集与闩注册表**双向相等**——新状态位必登记六字段（置位点/消费点/复位条件/存续期∈轮·会话·单调·消费即清/作用向∈释放·保护·观测），删位必销账。交互对在册 + 矩阵投影 `docs/latch-matrix.md`（本地文档区，`npm run latches:emit` 生成）新鲜度判红；已串入 `check` 与 CI |
 
@@ -19,8 +19,9 @@ dsh-argp 是个人维护的开源项目。本项目遵循 **trunk-based 直推 `
 
 ## 专项回归与上游哨兵
 
-- **一键门禁**：`npm run check`（typecheck + spike typecheck + smoke + 单测 + 构建 + lib 一致性 diff + tsc 死代码棘轮 + import 图棘轮 + 闩注册表棘轮）。改 `src/` 不发 check 全绿不提交。
+- **一键门禁**：`npm run check`（typecheck + spike typecheck + smoke + 单测 + 构建 + lib 一致性 diff + tsc 死代码棘轮 + import 图棘轮 + 闩注册表棘轮）。改 `src/` 不发 check 全绿不提交。**`prepublishOnly` 即本闸**（发布链补闸批起；原形只有 typecheck+spike+test+build，三棘轮与 lib 一致性不在 publish 路径上）——publish 前整链再核一遍，绕不过。
 - **变异台账**：`npm run mutate`（`test/mutation-ledger.json` + `scripts/mutate.mjs`）——「摘锁必红」声称的唯一复放机制：锚点漂移=ANCHOR-MISS、红不对地方=MISSING-CASE、已论证的等价变异显式登记 `expectKill:false`；串入 `prerelease:check`（发布节奏门禁，不进 push CI）。往测试头注写「EV-x 已执行」前先入台账。
+- **活体发布闸**：`npm run live`（`scripts/live-gate.mjs`）——§7.3 铁律「活体层必须每次发布真跑，跑不动要在发布记录里写明原因」的脚本化（铁律此前只在文档里活着，MET-4 断档三批实证）。端点可达 ⇒ 真跑 `test:live` 以实跑退出码过闸（失败判红不放行——「写明原因」只豁免跑不了，不豁免跑不过）；不可达 ⇒ 必给 `ARGP_LIVE_SKIP_REASON=<原因>`，闸把 SKIPPED+原因+端点+版本追加进 `release-post-draft.md` 发布记录，无原因判红。串入 `release` 链（`--tag` 之前的可逆段）。
 - **出口闸矩阵（EG-）**：`test/factor-egress-gate.test.ts` 覆盖 EG- 全组（含压缩阈值比例线 / env 优先级），随全量测试运行；动 `resolveEgress`/egressGate 语义先跑 `node --import ./scripts/ts-import-rewrite-loader.mjs --test test/factor-egress-gate.test.ts` 定向回归（裸 `node --test` 缺 loader 会 `ERR_MODULE_NOT_FOUND`），再补变异验证。
 - **preset 漂移哨兵（独立 workflow `preset-drift`，每日）**：`cordis.patch.yml` 尾部 GENERATED 段是宿主 shipped preset 的**整段替换快照**（宿主 patch 层对 preset 无局部手术语义），漂移发生在**上游**、我们仓库没动静时 push CI 看不见——故独立 workflow + schedule。哨兵从宿主仓库 sparse 拉 `packages/bundle/web-app/presets`，基线 = npm `@deepseek-ai/dsh` 的 `dist-tags.latest` 对应 tag `dsh-v<version>`（**稳定频道用户手里的宿主**；peer 包版本线与宿主不同步，勿拿 `@deepseek-ai/dsh-agent` 当基线），用 `scripts/generate-preset-overrides.ts --check`（只比对不写盘）与包内快照比对。**红灯处置**：人工重跑 `node --import ./scripts/ts-import-rewrite-loader.mjs scripts/generate-preset-overrides.ts <presetsDir>` 重生成并提交——先过目宿主 diff（issue #4 教训：幽灵键被非 strict zod 静默剥离、失效三轮才被发现）。本地 `test/preset-patch-entries.test.ts` 只锁 patch 自身不变量（毒子路径/幽灵键），锁不住宿主漂移，两者互补、都不可省。前瞻未发布宿主线（master / alpha tag）用 workflow_dispatch 的 `ref` 输入，不占红灯。
 - **1.x 退役基线**：graph 引擎已退役，老方案冻结在 npm `1.11.2`（tag `v1.11.2`）；对照老行为从该 tag 检出，不在 main 上维护。
@@ -107,7 +108,7 @@ tag 推送自动触发 CI 中的 Release job（生成 GitHub Release），同步
 npm version X.Y.Z --no-git-tag-version   # bump package.json + lock（不打 tag）
 npm run build                            # 刷新 lib/（提交进 git，市场扫描直接 clone 使用）
 git add -A && git commit -m "chore(release): vX.Y.Z — …"
-npm run release                          # prerelease:check → --tag 建 annotated tag → npm publish → git push origin main --tags
+npm run release                          # prerelease:check（mutate+脏树/版本断言）→ live 活体闸 → --tag 建 annotated tag → npm publish（prepublishOnly=check 全门禁）→ --push 单推（先 main 后 v<version>；绝不 --tags 全量推）
 ```
 
 > 把**不可逆**的 `npm publish` 排在**可逆**的 tag 之后：publish 之后唯一可能失败的是 push，可原样重跑，不再产生「npm 已发布但 tag/push 未完成」的死局（`scripts/prerelease-check.mjs` 的脏树 / 残留 tag 闸门在此把关）。
