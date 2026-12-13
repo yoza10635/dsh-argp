@@ -355,6 +355,12 @@ export declare class Engine extends CompactionEngine implements LifecycleHost, B
      * `sessionProjections` 是 dsh-base 的核心服务（恒在），但 `agentPreset` 这个
      * projection key 由 web-app 的 agent-preset-registry 注册——dsh-argp 不依赖该包，
      * 故经结构类型窄接口读取（避免新增 peer/dep），服务缺失时安全降级为 undefined。
+     *
+     * 2.5.0 刀⑥读面迁移：registry.stateOf(session, key) 已 @deprecated（0.3.0-rc.1 宿主
+     * 对每 key 首次读打一条 ctx.logger.warn 弃用告警）——改走 getProjections(session, keys)
+     * 窄选读。三态语义逐字冻结；新增的面：该 unit 在本会话停摆（meta.error=true，transition
+     * throw 后只剩前缀态）显式 fail-open 归 undefined（=「无 preset 信息」不跳过，与服务
+     * 缺失同臂）。真实现行为锁见 test/active-preset-read.test.ts。
      */
     activePresetOf(session: Session): string | null | undefined;
     /**

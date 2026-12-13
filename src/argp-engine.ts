@@ -667,17 +667,31 @@ export class Engine extends CompactionEngine
    * `sessionProjections` 是 dsh-base 的核心服务（恒在），但 `agentPreset` 这个
    * projection key 由 web-app 的 agent-preset-registry 注册——dsh-argp 不依赖该包，
    * 故经结构类型窄接口读取（避免新增 peer/dep），服务缺失时安全降级为 undefined。
+   *
+   * 2.5.0 刀⑥读面迁移：registry.stateOf(session, key) 已 @deprecated（0.3.0-rc.1 宿主
+   * 对每 key 首次读打一条 ctx.logger.warn 弃用告警）——改走 getProjections(session, keys)
+   * 窄选读。三态语义逐字冻结；新增的面：该 unit 在本会话停摆（meta.error=true，transition
+   * throw 后只剩前缀态）显式 fail-open 归 undefined（=「无 preset 信息」不跳过，与服务
+   * 缺失同臂）。真实现行为锁见 test/active-preset-read.test.ts。
    */
   activePresetOf(session: Session): string | null | undefined {
     // 经 ctx.get() 读取（reflect 层"无需 inject"的读法）：直接属性访问 ctx.sessionProjections
     // 会抛 "cannot get property … without inject"（本插件 static inject 只声明 tools）。
-    // sessionProjections 是 dsh-base 的核心服务（恒在）；服务缺失时 get() 返回 undefined，安全降级。
+    // sessionProjections 是 dsh-base 的核心服务（恒在）；服务/读面缺失时返回 undefined，安全降级。
+    // agentPreset 不在宿主 SessionProjectionMap（web-app 侧 key），窄结构类型承接，keys 面运行时按字面用。
     const projections = (this.ctx as unknown as {
-      get?: (name: string) => { stateOf: (session: Session, key: string) => string | null | undefined } | undefined
+      get?: (name: string) => {
+        getProjections?: (subject: Session, keys?: readonly string[]) => {
+          values: Record<string, unknown>
+          meta: Record<string, { error?: boolean } | undefined>
+        }
+      } | undefined
     }).get?.('sessionProjections')
-    if (projections === undefined) return undefined
+    if (projections?.getProjections === undefined) return undefined
     try {
-      return projections.stateOf(session, 'agentPreset')
+      const snapshot = projections.getProjections(session, ['agentPreset'])
+      if (snapshot.meta['agentPreset']?.error === true) return undefined // 停摆 unit：前缀态不作数（fail-open）
+      return snapshot.values['agentPreset'] as string | null | undefined
     } catch {
       return undefined
     }
