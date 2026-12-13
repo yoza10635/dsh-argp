@@ -10,12 +10,13 @@
  *  ③接管世界接线（CG-I1/2/3）：bite ⇒ 闩上 + 下一 pre-step 消费发 clamp 回收，
  *    compaction/summary 落 recoveryKind='clamp'（与 endpoint-400 分账的字段通道）；
  *    消费即清、护栏降级不闩；
- *  ④旧世界字节级复现（CG-I4，审查 F5 同族契约）：off/shadow 形态零评估零闩。
+ *  ④世界门控退役（CG-I4，C1 退役批）：残留 ARGP_FACTOR_DISPATCH=0/1 直接无视 ⇒
+ *    照常评估照常闩（原 off/shadow 零评估零闩的字节级复现契约随旧世界退场）。
  *
  * 已知盲区（不锁、如实披露）：僵尸小步 stop='toolUse' 形态清白，本闸门失明
  * （clamp-gate.ts 头注）；零伤害识别只有发送前预算算术（τ 线，未实现）。
  */
-import test, { afterEach, beforeEach } from 'node:test'
+import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -208,9 +209,6 @@ function emitPreStep(ctx: Context, agent: unknown): Promise<unknown> {
 }
 
 const DISPATCH_ENV = 'ARGP_FACTOR_DISPATCH'
-let savedDispatch: string | undefined
-beforeEach(() => { savedDispatch = process.env[DISPATCH_ENV]; delete process.env[DISPATCH_ENV] })
-afterEach(() => { if (savedDispatch === undefined) delete process.env[DISPATCH_ENV]; else process.env[DISPATCH_ENV] = savedDispatch })
 
 test('CG-I1 bite 闩上 ⇒ 下一 pre-step 消费发 clamp 回收，summary 落 recoveryKind=clamp，消费即清', async () => {
   const { ctx, internals } = await bootTakeover()
@@ -267,16 +265,22 @@ test('CG-I3 护栏降级：预算 40（5%·W=50 ≥ 40）⇒ 不闩不消费，�
   assert.ok(!summaries.some((e) => (e.data as { recoveryKind?: string }).recoveryKind === 'clamp'), '降级态不得发 clamp 回收')
 })
 
-test('CG-I4 旧世界复现：off 形态同事件零评估零闩（字节级复现契约）', async () => {
+test('CG-I4 残留 ARGP_FACTOR_DISPATCH=0 直接无视：世界门控已删，同事件照常评估照常闩（C1 退役批）', async () => {
+  // 裁定形制 B：残留旗标不设警告不报错、行为与不设一致——原「off 形态零评估零闩」
+  // 的字节级复现契约随旧世界退场，本锁钉死「无视 ⇒ 照常」方向（门控若被悄悄加回即红）。
   process.env[DISPATCH_ENV] = '0'
-  const { ctx, internals } = await bootTakeover()
-  const session = await makeSession('clamp-i4')
-  appendGroups(session)
-  bridgeDeclaredWindow(ctx, session)
-  internals.requestMaxTokens.set(session, 65_536)
-  bridgeWallLengthReply(ctx, session)
-  const st = internals.stateOf(session)
-  assert.equal(st.clampLatch, false)
-  assert.equal(st.clampBites, 0)
-  assert.equal(st.clampGuardWarned, false, 'off 世界连护栏警告都不发')
+  try {
+    const { ctx, internals } = await bootTakeover()
+    const session = await makeSession('clamp-i4')
+    appendGroups(session)
+    bridgeDeclaredWindow(ctx, session)
+    internals.requestMaxTokens.set(session, 65_536)
+    bridgeWallLengthReply(ctx, session)
+    const st = internals.stateOf(session)
+    assert.equal(st.clampLatch, true, '残留旗标被无视：bite 照常评估置闩')
+    assert.equal(st.clampBites, 1)
+    assert.equal(st.clampGuardWarned, false, '正常 bite 不走护栏降级支路')
+  } finally {
+    delete process.env[DISPATCH_ENV]
+  }
 })

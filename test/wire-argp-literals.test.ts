@@ -53,8 +53,10 @@ test('WL2 env 键 ARGP_* 字面名册零漂移（L2 配置面：改名不外溢�
   for (const [, text] of srcTexts()) {
     for (const m of text.matchAll(/ARGP_[A-Z0-9_]+/g)) found.add(m[0])
   }
-  // 名册 buckets：①活读 env 键（env-flags/env-world/dispatch 消费）；②退役臂 env 名
-  // （告警宽容读与历史文案引用）；③前缀拼接片段与常量标识符（非 env 键，如实入册）。
+  // 名册 buckets：①活读 env 键（env-flags/env-world/factor-engine 消费）；②退役臂 env 名
+  // （告警宽容读与历史文案引用——C1 退役批后 DISPATCH/DISPATCH_LOG 即此类：解析器已删，
+  // token 在 src 只存在于退役注文案，照 CLIP/QSCORE/TIER 先例继续在册）；
+  // ③前缀拼接片段与常量标识符（非 env 键，如实入册）。
   // env 面冻结税（治理 §B 流程纪律）：新增/退役一枚 ⇒ 名册更新必须随决策行同批。
   assert.deepEqual([...found].sort(), [
     'ARGP_COMMAND_DESCRIPTION', 'ARGP_COMMAND_NAME', 'ARGP_COMPACTION_ID_PREFIX',

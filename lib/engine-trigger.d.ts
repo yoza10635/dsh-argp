@@ -3,9 +3,10 @@
  *
  * 本文件收编原 `engine-mount.ts` 挂载层里的 `agent/pre-step` 监听器（2026-12-09 B2-2
  * 搬家批，行为逐字节冻结，零语义改动）：让位 → 钳制消费 → 落地瘦身 → 隐思考头侧 →
- * 压力逃生口/出口闸/浓缩闸二（互斥门控）→ 隐思考尾侧 → next()。五步序的**顺序即语义**
+ * 压力逃生口/出口闸（互斥门控）→ 隐思考尾侧 → next()。五步序的**顺序即语义**
  * （preset 让位先于一切破坏性路径、clamp 消费先于计划通道、头尾两次隐思考消费夹住
- * 本步事务落账），改序=改行为，锁面 TH5/EG-/CG-/SL-/RE- 系为裁判。
+ * 本步事务落账），改序=改行为，锁面 TH5/EG-/SL-/RE- 系为裁判。浓缩闸二（CG- 系
+ * 独立通道）已随 C1 退役批（2.5.0）退场——正文浓缩主权单点在分派判据表（接管事务）。
  *
  * 注册委托：挂载层 `installEngineHooks` 末尾调本函数——五监听器注册顺序=原构造器
  * 顺序不变（pre-step 恒最后）。循环 import 规约（ratchet 9 面）：本文件只依赖 dsh 包
@@ -41,7 +42,6 @@ export interface PreStepTriggerHost {
     /** 压缩阈值实时值（volatile thunk / 裸值两态兼容；0 或缺省 = 关）。 */
     readonly compactionThreshold: number;
     egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null): Promise<boolean | 'blocked'>;
-    condenseGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number): Promise<void>;
     consumeThinkingHide(session: Session): void;
 }
 /** 把 pre-step 触发面监听器挂到 ctx 上（挂载层 installEngineHooks 末尾委托；原注册位序不变）。 */

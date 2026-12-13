@@ -6,7 +6,8 @@ import type { Atom } from '../argp-types.ts';
 import { type HostReinjectedMode } from './ua-input.ts';
 import { type AgentRouteHint } from '../llm/llm-adapter.ts';
 /** 散文占比触发线（分母=声明窗，含 system 头）。§9.36 合取双闸之闸一（50% 线原样保留）；
- *  闸二（总上下文 ≥ windowRatio×声明窗）在引擎侧 condenseGate 把关，两闸齐过才开压。 */
+ *  闸二（总上下文 ≥ windowRatio×声明窗）原在引擎侧 condenseGate 把关，已随 C1 退役批
+ *  （2.5.0）退场——发射单点为分派判据表核准的接管事务。 */
 export declare const PROSE_TRIGGER_RATIO = 0.5;
 /** 浓缩节点文本标记（单一事实源：生成与识别同文件——VOCAB_NOTE_MARKER 同款纪律）。 */
 export declare const PROSE_CHECKPOINT_PREFIX = "[\u6563\u6587\u538B\u7F29]";
@@ -115,8 +116,9 @@ export declare class ProseCondenser {
     private readonly cfg;
     constructor(ctx: Context, host: PruneTxHost, config?: ProseCondenserConfig);
     /**
-     * 双闸合取的闸一（散文 ≥50% 线）在本方法内查；闸二（ctx ≥ windowRatio×声明窗）由调用点
-     * 保证（condenseGate / 400 事务天然满足；手动 compactNow 免闸二）。
+     * 双闸合取的闸一（散文 ≥50% 线）在本方法内查；闸二（ctx ≥ windowRatio×声明窗）的
+     * 引擎侧独立通道（condenseGate）已随 C1 退役批（2.5.0）退场——自动发射单点为
+     * 分派判据表核准的接管事务（过线算术在判据表内）；手动 compactNow 免闸二。
      * windowTokens = 触发线（分母口径同旧：声明窗×windowRatio 前的声明值——引擎传缩放后
      * windowTokens，此处仅作分母）；declaredWindow = 适配器声明窗原值（H5 小窗守卫用）。
      * `dispatch`（§B-2/§C 接管）：分派器已按 F/缺口地板/transcript 判据核准浓缩——

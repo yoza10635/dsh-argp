@@ -496,7 +496,8 @@ test('T9 LLM 空输出：保原文零发射', async () => {
 })
 
 // ---------------------------------------------------------------------------
-// 引擎侧双闸之二（condenseGate）与输出预算（H5）
+// 输出预算（H5）。（双闸之二 condenseGate 及其 ctx 闸锁 T12 已随 C1 退役批 2.5.0
+// 退账——独立浓缩通道从 src 删除，触发主权单点在分派判据表，判据级锁在 dispatch.test。）
 // ---------------------------------------------------------------------------
 
 test('T11 输出预算（PC10 锁，§9.36 H5 终裁）：20480 常数帽 + 0.2×声明窗预留收缩', () => {
@@ -506,37 +507,9 @@ test('T11 输出预算（PC10 锁，§9.36 H5 终裁）：20480 常数帽 + 0.2�
   assert.equal(summaryMaxTokensOut(0), 20480, '声明未知=纯防御常数（调用点已挡）')
 })
 
-test('T12 ctx 闸（PC9 锁，§9.36 闸二 + H6 锚点前提）：anchored ≥ 触发线才驱浓缩', async () => {
-  const { internals } = await boot() // 显式 windowTokens=100 ⇒ 触发线=100
-  const session = await makeSession('prose-gate2')
-  internals.bindSession(session)
-  buildHistory(session)
-  const logs: string[] = []
-  ;(internals as unknown as EngineInternals & { log: EngineInternals['log'] }).log = {
-    info: m => { logs.push(m) }, warn: m => { logs.push(m) }, error: m => { logs.push(m) },
-  }
-  const st = internals.stateOf(session) as { lastRealPromptTokens: number; lastRealAnchorSeq: number }
-  const gate = internals as unknown as {
-    condenseGate(agent: { session: Session; options: Record<string, never> }, signal: AbortSignal, incoming: number): Promise<void>
-  }
-  const lastSeq = [...session.surface.nodes].pop() as number
-  const signal = new AbortController().signal
-  // ① 断锚（H6：退 chars/est 估=禁触发破坏性改写，宁缺勿错）
-  st.lastRealPromptTokens = 999; st.lastRealAnchorSeq = -1
-  await gate.condenseGate({ session, options: {} }, signal, 0)
-  assert.ok(!logs.some(l => l.includes('ctx 闸过线')), '断锚数字再大也禁驱（宁缺勿错）')
-  // ② 锚好但未过线（90 < 100）
-  st.lastRealPromptTokens = 90; st.lastRealAnchorSeq = lastSeq
-  await gate.condenseGate({ session, options: {} }, signal, 0)
-  assert.ok(!logs.some(l => l.includes('ctx 闸过线')), '未过触发线不驱')
-  // ③ 过线 ⇒ 驱浓缩调用（route={} ⇒ spec 不可解析 ⇒ disabled 日志=调用真实到达，零网络）
-  st.lastRealPromptTokens = 150
-  await gate.condenseGate({ session, options: {} }, signal, 0)
-  assert.ok(logs.some(l => l.includes('ctx 闸过线')), '≥ windowRatio×声明窗必须驱')
-  assert.ok(logs.some(l => l.includes('LLM 后端不可用')), 'condense 调用真实到达（无路由=disabled 日志，零网络）')
-  // ④ 未发射不写 note 的守卫生效路径：condense 返回 null ⇒ 无浓缩节点落面
-  assert.ok(!surfTextsOf(session).some(t => t.startsWith(PROSE_CHECKPOINT_PREFIX)), 'disabled 路径零改写')
-})
+// T12（ctx 闸 PC9 锁：condenseGate 断锚禁驱/过线驱浓缩）已随 C1 退役批（2.5.0）
+// 退账：condenseGate 整枚从 src 删除，独立通道不复存在；H6 锚点前提（anchored 才驱
+// 破坏性改写）的存活面由出口闸（EG-3/5）与判据表发射路径继续看管。
 
 test('T1b 闸一分母=声明窗：40% 声明窗不触发（旧 windowTokens 分母会误开）', async () => {
   const { ctx, internals } = await boot()

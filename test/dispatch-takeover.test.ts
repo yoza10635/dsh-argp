@@ -7,9 +7,6 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, unlinkSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -110,36 +107,34 @@ test('§C 分派器核准跳闸一：占比不过旧闸一时，approved 仍浓�
   assert.ok(surfTexts(session).some(t => t.startsWith(PROSE_CHECKPOINT_PREFIX)), '检查点落 surface')
 })
 
-test('§B-2b takeover prune-only：按形态发射且不触浓缩链；决策落盘 mode=takeover', async () => {
-  const logf = join(tmpdir(), 'argp-dispatch-tko-' + Date.now() + '.jsonl')
-  process.env['ARGP_FACTOR_DISPATCH'] = '2'
-  process.env['ARGP_FACTOR_DISPATCH_LOG'] = logf
-  try {
-    const { engine } = await boot({ windowTokens: 100_000, retainTokens: 50 })
-    const session = await mkSession('tko-prune')
-    session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
-    ;(engine as unknown as { declaredContextWindows: WeakMap<Session, number> }).declaredContextWindows.set(session, 64_000)
-    ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
-    appendUser(session, '开始任务')
-    appendGroup(session, 1, 'c1', 'read', '{"file_path":"C:/Proj/a.ts"}', 'OLD CONTENT'.repeat(60))
-    appendGroup(session, 2, 'c2', 'read', '{"file_path":"C:/Proj/b.ts"}', 'NEW CONTENT'.repeat(60))
-    appendUser(session, '收尾')
-    const agent = { session, options: {} } as never
-    const result = await engine.compactIfNeeded(agent, 'pressure', new AbortController().signal)
-    assert.ok(result !== null, 'prune-only 形态必须发射组剪')
-    const texts = surfTexts(session)
-    assert.ok(!texts.some(t => t.includes('OLD CONTENT')), '旧 R 随组离场')
-    assert.ok(!texts.some(t => t.startsWith(PROSE_CHECKPOINT_PREFIX)), 'prune-only 不得触浓缩链')
-    const rec = JSON.parse(readFileSync(logf, 'utf-8').trim().split('\n').pop() as string)
-    assert.equal(rec.mode, 'takeover')
-    assert.equal(rec.form, 'prune-only')
-    assert.match(rec.reason, /仅剪/)
-    assert.ok(typeof rec.condensableProseAgedTokens === 'number', '三桶 aged 字段必须随快照落影子流水（观察哨数据面）')
-  } finally {
-    delete process.env['ARGP_FACTOR_DISPATCH']
-    delete process.env['ARGP_FACTOR_DISPATCH_LOG']
-    if (existsSync(logf)) unlinkSync(logf)
-  }
+test('§B-2b takeover prune-only：按形态发射且不触浓缩链；决策行进 log 通道（影子落盘已随 C1 退场）', async () => {
+  const { engine } = await boot({ windowTokens: 100_000, retainTokens: 50 })
+  // 决策记录取证：原 ARGP_FACTOR_DISPATCH_LOG 落盘臂已随 C1 退役批删除，[argp-dispatch]
+  // 行只在 log 通道——捕获 log.info（缺此行=观察哨失明的病灶由本锁的 find 判红继续看管）。
+  const logLines: string[] = []
+  const eng = engine as unknown as { log: { info: (m: string) => void } }
+  eng.log.info = (m: string): void => { logLines.push(m) }
+  const session = await mkSession('tko-prune')
+  session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
+  ;(engine as unknown as { declaredContextWindows: WeakMap<Session, number> }).declaredContextWindows.set(session, 64_000)
+  ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
+  appendUser(session, '开始任务')
+  appendGroup(session, 1, 'c1', 'read', '{"file_path":"C:/Proj/a.ts"}', 'OLD CONTENT'.repeat(60))
+  appendGroup(session, 2, 'c2', 'read', '{"file_path":"C:/Proj/b.ts"}', 'NEW CONTENT'.repeat(60))
+  appendUser(session, '收尾')
+  const agent = { session, options: {} } as never
+  const result = await engine.compactIfNeeded(agent, 'pressure', new AbortController().signal)
+  assert.ok(result !== null, 'prune-only 形态必须发射组剪')
+  const texts = surfTexts(session)
+  assert.ok(!texts.some(t => t.includes('OLD CONTENT')), '旧 R 随组离场')
+  assert.ok(!texts.some(t => t.startsWith(PROSE_CHECKPOINT_PREFIX)), 'prune-only 不得触浓缩链')
+  const line = logLines.find(l => l.startsWith('[argp-dispatch] '))
+  assert.ok(line !== undefined, '决策行必须进 log 通道（缺行=观察哨失明）')
+  const rec = JSON.parse(line.slice('[argp-dispatch] '.length))
+  assert.equal(rec.mode, undefined, 'mode 字段已随 C1 退役批删除（唯一世界无档可显）')
+  assert.equal(rec.form, 'prune-only')
+  assert.match(rec.reason, /仅剪/)
+  assert.ok(typeof rec.condensableProseAgedTokens === 'number', '三桶 aged 字段必须随快照进决策行（观察哨数据面）')
 })
 
 test('§B-2b terminal-b6 连续计数：第 3 轮起不空转（求生剪也停），计数落桶', async () => {
@@ -154,152 +149,127 @@ test('§B-2b terminal-b6 连续计数：第 3 轮起不空转（求生剪也停�
   const st = (engine as unknown as { stateOf: (s: Session) => { b6Streak: number } }).stateOf(session)
   const agent = { session, options: {} } as never
   const signals = async () => new AbortController().signal
-  process.env['ARGP_FACTOR_DISPATCH'] = '2'
-  try {
-    await engine.compactIfNeeded(agent, 'pressure', await signals())
-    assert.equal(st.b6Streak, 1)
-    await engine.compactIfNeeded(agent, 'pressure', await signals())
-    assert.equal(st.b6Streak, 2)
-    const eventsBefore = sessionEvents(session).length
-    const r3 = await engine.compactIfNeeded(agent, 'pressure', await signals())
-    assert.equal(st.b6Streak, 3)
-    assert.equal(r3, null, '第 3 轮起不空转：不发射任何事务')
-    assert.equal(sessionEvents(session).length, eventsBefore, '不空转=零写入')
-  } finally {
-    delete process.env['ARGP_FACTOR_DISPATCH']
-  }
+  await engine.compactIfNeeded(agent, 'pressure', await signals())
+  assert.equal(st.b6Streak, 1)
+  await engine.compactIfNeeded(agent, 'pressure', await signals())
+  assert.equal(st.b6Streak, 2)
+  const eventsBefore = sessionEvents(session).length
+  const r3 = await engine.compactIfNeeded(agent, 'pressure', await signals())
+  assert.equal(st.b6Streak, 3)
+  assert.equal(r3, null, '第 3 轮起不空转：不发射任何事务')
+  assert.equal(sessionEvents(session).length, eventsBefore, '不空转=零写入')
 })
 
-test('§G takeover 主权闭环：快照异常决策缺失 ⇒ 兜底 prune-only（0-LLM），不落旧双闸', async () => {
-  process.env['ARGP_FACTOR_DISPATCH'] = '2'
-  try {
-    const { engine } = await boot({ windowTokens: 100_000, retainTokens: 50 })
-    const session = await mkSession('tko-fallback')
-    session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
-    ;(engine as unknown as { declaredContextWindows: WeakMap<Session, number> }).declaredContextWindows.set(session, 64_000)
-    ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
-    appendUser(session, '开始任务')
-    appendGroup(session, 1, 'c1', 'read', '{"file_path":"C:/Proj/a.ts"}', 'OLD CONTENT'.repeat(60))
-    appendGroup(session, 2, 'c2', 'read', '{"file_path":"C:/Proj/b.ts"}', 'NEW CONTENT'.repeat(60))
-    appendUser(session, '收尾')
-    // 制造决策缺失：快照组成阶段抛异常（b6RiskSummary 是 snapshot 首步之一）。
-    ;(engine as unknown as { b6RiskSummary: () => never }).b6RiskSummary = () => { throw new Error('test-snapshot-throw') }
-    const agent = { session, options: {} } as never
-    const result = await engine.compactIfNeeded(agent, 'pressure', new AbortController().signal)
-    const texts = surfTexts(session)
-    assert.ok(result !== null, '兜底 prune-only 仍须发射求生剪')
-    assert.ok(!texts.some(t => t.includes('OLD CONTENT')), '旧 R 随组离场')
-    assert.ok(!texts.some(t => t.startsWith(PROSE_CHECKPOINT_PREFIX)),
-      '决策缺失时 LLM 通路禁用：不得出现检查点（旧双闸 condense 漏道=g5-focus 实锤）')
-  } finally {
-    delete process.env['ARGP_FACTOR_DISPATCH']
-  }
+test('§G takeover 主权闭环：快照异常决策缺失 ⇒ 兜底 prune-only（0-LLM），不落任何 LLM 通路', async () => {
+  const { engine } = await boot({ windowTokens: 100_000, retainTokens: 50 })
+  const session = await mkSession('tko-fallback')
+  session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
+  ;(engine as unknown as { declaredContextWindows: WeakMap<Session, number> }).declaredContextWindows.set(session, 64_000)
+  ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
+  appendUser(session, '开始任务')
+  appendGroup(session, 1, 'c1', 'read', '{"file_path":"C:/Proj/a.ts"}', 'OLD CONTENT'.repeat(60))
+  appendGroup(session, 2, 'c2', 'read', '{"file_path":"C:/Proj/b.ts"}', 'NEW CONTENT'.repeat(60))
+  appendUser(session, '收尾')
+  // 制造决策缺失：快照组成阶段抛异常（b6RiskSummary 是 snapshot 首步之一）。
+  ;(engine as unknown as { b6RiskSummary: () => never }).b6RiskSummary = () => { throw new Error('test-snapshot-throw') }
+  const agent = { session, options: {} } as never
+  const result = await engine.compactIfNeeded(agent, 'pressure', new AbortController().signal)
+  const texts = surfTexts(session)
+  assert.ok(result !== null, '兜底 prune-only 仍须发射求生剪')
+  assert.ok(!texts.some(t => t.includes('OLD CONTENT')), '旧 R 随组离场')
+  assert.ok(!texts.some(t => t.startsWith(PROSE_CHECKPOINT_PREFIX)),
+    '决策缺失时 LLM 通路禁用：不得出现检查点（旧双闸 condense 漏道=g5-focus 实锤，通路已随 C1 退场）')
 })
 
 test('§F churn 抑制：上次 prune-only 释放不足地板且入场无新面 ⇒ 跳过组剪；新面 ≥ 地板自动解锁', async () => {
-  process.env['ARGP_FACTOR_DISPATCH'] = '2'
-  try {
-    const { engine } = await boot({ windowTokens: 100_000, retainTokens: 50 })
-    const session = await mkSession('tko-churn')
-    session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
-    ;(engine as unknown as { declaredContextWindows: WeakMap<Session, number> }).declaredContextWindows.set(session, 32_768)
-    ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
-    appendUser(session, '开始')
-    appendGroup(session, 1, 'c1', 'read', '{}', 'OLD '.repeat(400)) // ≈400 tok，释放 < 地板 1638
-    appendUser(session, '收尾', 2) // 2.2.2：老组必须非焦点才成组离场（打包带走裁定，半拆不剪）
-    const agent = { session, options: {} } as never
-    const r1 = await engine.compactIfNeeded(agent, 'pressure', new AbortController().signal)
-    assert.ok(r1 !== null, '首轮 prune-only 照常发射（churn 账本记下小释放）')
-    // 第二轮：入场只添一枚小可剪面——增量 < 地板 ∧ 上次释放 < 地板 ⇒ 抑制（g2 的 11 连发形状）。
-    // 2.2.2 注：小面给非焦点轮（组可整组离场），否则 r2 的 null 出自结构无可剪而非 churn 门。
-    appendGroup(session, 2, 'ck', 'read', '{}', 'ping '.repeat(60)) // ≈240 chars < 地板
-    appendUser(session, 'ping', 3)
-    const evBefore = sessionEvents(session).length
-    const r2 = await engine.compactIfNeeded(agent, 'pressure', new AbortController().signal)
-    assert.equal(r2, null, 'churn 抑制：无效连发不成组剪')
-    assert.equal(sessionEvents(session).length, evBefore, '抑制轮零事务写入')
-    // 第三轮：入场出现 ≥ 地板的新可剪面 ⇒ 自动解锁（健康锯齿不误伤的同一机制）
-    appendGroup(session, 3, 'c3', 'read', '{}', 'BIG '.repeat(6000)) // ≈6K tok > 地板
-    appendUser(session, '尾', 4)
-    const r3 = await engine.compactIfNeeded(agent, 'pressure', new AbortController().signal)
-    assert.ok(r3 !== null, '入场新面 ≥ 地板 ⇒ 自动解锁再发射')
-    assert.ok(!surfTexts(session).some(t => t.includes('BIG BIG BIG')), '新组随组剪离场')
-  } finally {
-    delete process.env['ARGP_FACTOR_DISPATCH']
-  }
+  const { engine } = await boot({ windowTokens: 100_000, retainTokens: 50 })
+  const session = await mkSession('tko-churn')
+  session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
+  ;(engine as unknown as { declaredContextWindows: WeakMap<Session, number> }).declaredContextWindows.set(session, 32_768)
+  ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
+  appendUser(session, '开始')
+  appendGroup(session, 1, 'c1', 'read', '{}', 'OLD '.repeat(400)) // ≈400 tok，释放 < 地板 1638
+  appendUser(session, '收尾', 2) // 2.2.2：老组必须非焦点才成组离场（打包带走裁定，半拆不剪）
+  const agent = { session, options: {} } as never
+  const r1 = await engine.compactIfNeeded(agent, 'pressure', new AbortController().signal)
+  assert.ok(r1 !== null, '首轮 prune-only 照常发射（churn 账本记下小释放）')
+  // 第二轮：入场只添一枚小可剪面——增量 < 地板 ∧ 上次释放 < 地板 ⇒ 抑制（g2 的 11 连发形状）。
+  // 2.2.2 注：小面给非焦点轮（组可整组离场），否则 r2 的 null 出自结构无可剪而非 churn 门。
+  appendGroup(session, 2, 'ck', 'read', '{}', 'ping '.repeat(60)) // ≈240 chars < 地板
+  appendUser(session, 'ping', 3)
+  const evBefore = sessionEvents(session).length
+  const r2 = await engine.compactIfNeeded(agent, 'pressure', new AbortController().signal)
+  assert.equal(r2, null, 'churn 抑制：无效连发不成组剪')
+  assert.equal(sessionEvents(session).length, evBefore, '抑制轮零事务写入')
+  // 第三轮：入场出现 ≥ 地板的新可剪面 ⇒ 自动解锁（健康锯齿不误伤的同一机制）
+  appendGroup(session, 3, 'c3', 'read', '{}', 'BIG '.repeat(6000)) // ≈6K tok > 地板
+  appendUser(session, '尾', 4)
+  const r3 = await engine.compactIfNeeded(agent, 'pressure', new AbortController().signal)
+  assert.ok(r3 !== null, '入场新面 ≥ 地板 ⇒ 自动解锁再发射')
+  assert.ok(!surfTexts(session).some(t => t.includes('BIG BIG BIG')), '新组随组剪离场')
 })
 
 test('§F 健康锯齿不误伤：每次事务释放充分（≥地板）时连发不受抑制', async () => {
-  process.env['ARGP_FACTOR_DISPATCH'] = '2'
-  try {
-    const { engine } = await boot({ windowTokens: 100_000, retainTokens: 50 })
-    const session = await mkSession('tko-churn-healthy')
-    session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
-    ;(engine as unknown as { declaredContextWindows: WeakMap<Session, number> }).declaredContextWindows.set(session, 32_768)
-    ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
-    appendUser(session, '开始')
-    appendGroup(session, 1, 'c1', 'read', '{}', 'OLD '.repeat(3000)) // ≈3K tok 释放 > 地板
-    appendUser(session, '收尾', 2) // 2.2.2：老组非焦点化（打包带走裁定下走整组离场）
-    const agent = { session, options: {} } as never
-    const r1 = await engine.compactIfNeeded(agent, 'pressure', new AbortController().signal)
-    assert.ok(r1 !== null, '首轮发射且释放充分')
-    appendGroup(session, 2, 'c2', 'read', '{}', 'NEW '.repeat(3000))
-    appendUser(session, '再收尾', 3)
-    const r2 = await engine.compactIfNeeded(agent, 'pressure', new AbortController().signal)
-    assert.ok(r2 !== null, '上次释放 ≥ 地板 ⇒ 上轮有效，本轮照剪（不是 churn）')
-  } finally {
-    delete process.env['ARGP_FACTOR_DISPATCH']
-  }
+  const { engine } = await boot({ windowTokens: 100_000, retainTokens: 50 })
+  const session = await mkSession('tko-churn-healthy')
+  session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
+  ;(engine as unknown as { declaredContextWindows: WeakMap<Session, number> }).declaredContextWindows.set(session, 32_768)
+  ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
+  appendUser(session, '开始')
+  appendGroup(session, 1, 'c1', 'read', '{}', 'OLD '.repeat(3000)) // ≈3K tok 释放 > 地板
+  appendUser(session, '收尾', 2) // 2.2.2：老组非焦点化（打包带走裁定下走整组离场）
+  const agent = { session, options: {} } as never
+  const r1 = await engine.compactIfNeeded(agent, 'pressure', new AbortController().signal)
+  assert.ok(r1 !== null, '首轮发射且释放充分')
+  appendGroup(session, 2, 'c2', 'read', '{}', 'NEW '.repeat(3000))
+  appendUser(session, '再收尾', 3)
+  const r2 = await engine.compactIfNeeded(agent, 'pressure', new AbortController().signal)
+  assert.ok(r2 !== null, '上次释放 ≥ 地板 ⇒ 上轮有效，本轮照剪（不是 churn）')
 })
 
 test('§F 摘要 no-op 不清 churn 账：浓缩断供轮保留旧账，浅剪连发仍被抑制（2.2.1 重置门修复）', async () => {
   // 变异锁：摘回 summarize 分支的无条件重置（不看 proseResult）⇒ r3 断言红
   //（g2 型浅剪连发复活）。断供形态用 stub 模拟（浓缩异常/barrier 散点不发射同形）；
   // 真 barrier-mid-history fixture 判据级锁在包一（design-2.2.x §1.6）。
-  process.env['ARGP_FACTOR_DISPATCH'] = '2'
-  try {
-    const { engine } = await boot({ windowTokens: 100_000, retainTokens: 50 })
-    const session = await mkSession('tko-churn-noop')
-    session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
-    ;(engine as unknown as { declaredContextWindows: WeakMap<Session, number> }).declaredContextWindows.set(session, 32_768)
-    ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
-    appendUser(session, '开始')
-    appendGroup(session, 1, 'c1', 'read', '{}', 'OLD '.repeat(400)) // ≈400 tok < 地板 1638
-    appendUser(session, '收尾', 2)
-    session.append('turn/start', { turn: 2 })
-    appendGroup(session, 2, 'c2', 'read', '{}', 'KEPT '.repeat(400)) // open turn 保护，留待 r3
-    const agent = { session, options: {} } as never
-    const r1 = await engine.compactIfNeeded(agent, 'pressure', new AbortController().signal)
-    assert.ok(r1 !== null, '首轮 prune-only 发射（账本记 c1 小释放）')
-    const st = (engine as unknown as { stateOf: (s: Session) => { lastPruneRelease: number; lastPruneEntryCtx: number } }).stateOf(session)
-    assert.ok(st.lastPruneRelease >= 0 && st.lastPruneRelease < 1638, 'churn 账本记的是抑制前置形态')
-    // r2：强制 summarize-only + 浓缩断供（null）⇒ 该形态零驱逐零写入，只过重置门。
-    //（summarize-then-prune 的 doGroupPrune 不受 churn 门控——形态语义，本测试不掺入。）
-    ;(engine as unknown as { prose: { condense: () => Promise<null> } }).prose = { condense: async () => null }
-    const eng = engine as unknown as {
-      compactByDispatch: (...a: [never, never, { form: string }, number, number, number, AbortSignal]) => Promise<unknown>
-    }
-    const origDispatch = eng.compactByDispatch.bind(engine)
-    eng.compactByDispatch = (a, s, d, w, rt, inc, sig) => origDispatch(a, s, { ...d, form: 'summarize-only' }, w, rt, inc, sig)
-    appendUser(session, 'ping', 2)
-    const r2 = await engine.compactIfNeeded(agent, 'pressure', new AbortController().signal)
-    assert.equal(r2, null, '断供轮无事务')
-    assert.ok(st.lastPruneRelease >= 0, '★断供轮不清账（修复前此处即 -1）')
-    // r3：关 c2 的轮（turn/start 事件 off-surface，零 token 增长）⇒ 抑制条件依旧成立。
-    session.append('turn/start', { turn: 3 })
-    const evBefore = sessionEvents(session).length
-    const r3 = await engine.compactIfNeeded(agent, 'pressure', new AbortController().signal)
-    assert.equal(r3, null, '无新面 ⇒ churn 抑制必须跨过错过的断供轮继续生效')
-    assert.equal(sessionEvents(session).length, evBefore, '抑制轮零事务写入')
-    // r4 解锁对照：证明 r3 的 null 出自 churn 而非结构无可剪。
-    eng.compactByDispatch = origDispatch as never
-    appendGroup(session, 3, 'c3', 'read', '{}', 'BIG '.repeat(6000)) // ≈6K tok ≥ 地板
-    const r4 = await engine.compactIfNeeded(agent, 'pressure', new AbortController().signal)
-    assert.ok(r4 !== null, '入场新面 ≥ 地板 ⇒ 解锁再发射')
-    assert.ok(!surfTexts(session).some(t => t.includes('KEPT')), 'c2 随解锁轮离场')
-  } finally {
-    delete process.env['ARGP_FACTOR_DISPATCH']
+  const { engine } = await boot({ windowTokens: 100_000, retainTokens: 50 })
+  const session = await mkSession('tko-churn-noop')
+  session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
+  ;(engine as unknown as { declaredContextWindows: WeakMap<Session, number> }).declaredContextWindows.set(session, 32_768)
+  ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
+  appendUser(session, '开始')
+  appendGroup(session, 1, 'c1', 'read', '{}', 'OLD '.repeat(400)) // ≈400 tok < 地板 1638
+  appendUser(session, '收尾', 2)
+  session.append('turn/start', { turn: 2 })
+  appendGroup(session, 2, 'c2', 'read', '{}', 'KEPT '.repeat(400)) // open turn 保护，留待 r3
+  const agent = { session, options: {} } as never
+  const r1 = await engine.compactIfNeeded(agent, 'pressure', new AbortController().signal)
+  assert.ok(r1 !== null, '首轮 prune-only 发射（账本记 c1 小释放）')
+  const st = (engine as unknown as { stateOf: (s: Session) => { lastPruneRelease: number; lastPruneEntryCtx: number } }).stateOf(session)
+  assert.ok(st.lastPruneRelease >= 0 && st.lastPruneRelease < 1638, 'churn 账本记的是抑制前置形态')
+  // r2：强制 summarize-only + 浓缩断供（null）⇒ 该形态零驱逐零写入，只过重置门。
+  //（summarize-then-prune 的 doGroupPrune 不受 churn 门控——形态语义，本测试不掺入。）
+  ;(engine as unknown as { prose: { condense: () => Promise<null> } }).prose = { condense: async () => null }
+  const eng = engine as unknown as {
+    compactByDispatch: (...a: [never, never, { form: string }, number, number, number, AbortSignal]) => Promise<unknown>
   }
+  const origDispatch = eng.compactByDispatch.bind(engine)
+  eng.compactByDispatch = (a, s, d, w, rt, inc, sig) => origDispatch(a, s, { ...d, form: 'summarize-only' }, w, rt, inc, sig)
+  appendUser(session, 'ping', 2)
+  const r2 = await engine.compactIfNeeded(agent, 'pressure', new AbortController().signal)
+  assert.equal(r2, null, '断供轮无事务')
+  assert.ok(st.lastPruneRelease >= 0, '★断供轮不清账（修复前此处即 -1）')
+  // r3：关 c2 的轮（turn/start 事件 off-surface，零 token 增长）⇒ 抑制条件依旧成立。
+  session.append('turn/start', { turn: 3 })
+  const evBefore = sessionEvents(session).length
+  const r3 = await engine.compactIfNeeded(agent, 'pressure', new AbortController().signal)
+  assert.equal(r3, null, '无新面 ⇒ churn 抑制必须跨过错过的断供轮继续生效')
+  assert.equal(sessionEvents(session).length, evBefore, '抑制轮零事务写入')
+  // r4 解锁对照：证明 r3 的 null 出自 churn 而非结构无可剪。
+  eng.compactByDispatch = origDispatch as never
+  appendGroup(session, 3, 'c3', 'read', '{}', 'BIG '.repeat(6000)) // ≈6K tok ≥ 地板
+  const r4 = await engine.compactIfNeeded(agent, 'pressure', new AbortController().signal)
+  assert.ok(r4 !== null, '入场新面 ≥ 地板 ⇒ 解锁再发射')
+  assert.ok(!surfTexts(session).some(t => t.includes('KEPT')), 'c2 随解锁轮离场')
 })
 
 // ── §G：上下文形摘要装配（宿主同款）——ctx.llm stub 捕获请求形状 + usage 回填 ──

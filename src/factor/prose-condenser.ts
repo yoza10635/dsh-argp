@@ -5,8 +5,9 @@
  * 用户裁定（docs §9.22/§9.23 三裁定 + §9.36 改版 + 2026-11-13 组剪裁定）：
  *  - **触发** = 合取双闸（§9.36）：闸一 =（system 头 + **textA 散文字符**）÷ 声明窗 ≥ 50%
  *    （本类内查；toolCallA/rPair 不计入散文，见 ua-input 分类器）；闸二 = 总上下文 ≥
- *    windowRatio(0.8)×声明窗（引擎侧 condenseGate 查，usage 账单锚，事后形）。400 事务内
- *    与手动 compactNow 的调用点保留（手动免闸二）；分母 = 声明窗，声明未知 ⇒ 跳过不猜；
+ *    windowRatio(0.8)×声明窗——引擎侧独立浓缩闸（condenseGate）已随 C1 退役批
+ *    （2.5.0）退场，触发主权单点在分派判据表（接管事务经 dispatch 核准发 summarize
+ *    形，判据表内含过线算术）；分母 = 声明窗，声明未知 ⇒ 跳过不猜；
  *  - **动作** = one-shot、replay 前缀 + 尾部指令；**输入 = U + final A（textA）**，
  *    工具原子（CALL/RESULT）不进摘要（2026-11-13 用户裁定，反转 §9.36 全栈输入）；
  *  - **刀深** = 清扫式合并（§9.36 H2 终裁）：焦点外可驱前缀一轮全吞；容量保证归 factor；
@@ -41,7 +42,8 @@ import { liveBlendCharsPerToken } from '../budget.js'
 import { autoDshLlmSpec, classifyLlmFinish, completeViaDshLlm, type AgentRouteHint, type PeratomLlmFinish } from '../llm/llm-adapter.ts'
 
 /** 散文占比触发线（分母=声明窗，含 system 头）。§9.36 合取双闸之闸一（50% 线原样保留）；
- *  闸二（总上下文 ≥ windowRatio×声明窗）在引擎侧 condenseGate 把关，两闸齐过才开压。 */
+ *  闸二（总上下文 ≥ windowRatio×声明窗）原在引擎侧 condenseGate 把关，已随 C1 退役批
+ *  （2.5.0）退场——发射单点为分派判据表核准的接管事务。 */
 export const PROSE_TRIGGER_RATIO = 0.5
 
 /** 浓缩节点文本标记（单一事实源：生成与识别同文件——VOCAB_NOTE_MARKER 同款纪律）。 */
@@ -383,8 +385,9 @@ export class ProseCondenser {
   }
 
   /**
-   * 双闸合取的闸一（散文 ≥50% 线）在本方法内查；闸二（ctx ≥ windowRatio×声明窗）由调用点
-   * 保证（condenseGate / 400 事务天然满足；手动 compactNow 免闸二）。
+   * 双闸合取的闸一（散文 ≥50% 线）在本方法内查；闸二（ctx ≥ windowRatio×声明窗）的
+   * 引擎侧独立通道（condenseGate）已随 C1 退役批（2.5.0）退场——自动发射单点为
+   * 分派判据表核准的接管事务（过线算术在判据表内）；手动 compactNow 免闸二。
    * windowTokens = 触发线（分母口径同旧：声明窗×windowRatio 前的声明值——引擎传缩放后
    * windowTokens，此处仅作分母）；declaredWindow = 适配器声明窗原值（H5 小窗守卫用）。
    * `dispatch`（§B-2/§C 接管）：分派器已按 F/缺口地板/transcript 判据核准浓缩——

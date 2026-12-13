@@ -25,7 +25,6 @@ import type { Agent, RequestErrorAction } from '@deepseek-ai/dsh-agent'
 import { turnOf } from './log-access.js'
 import { isForeignCompactionId } from './preset-guard.js'
 import { clampGateVerdict, clampStopReasonOf } from './clamp-gate.js'
-import { resolveDispatchMode } from './factor/dispatch.ts'
 import { type FactorEngine, type SlimMode } from './factor/engine.ts'
 import { installPreStepTrigger } from './engine-trigger.js'
 import { isThinkingObligation400 } from './thinking-hide.js'
@@ -104,7 +103,6 @@ export interface EngineHooksHost {
   /** 压缩阈值实时值（volatile thunk / 裸值两态兼容；0 或缺省 = 关）。 */
   readonly compactionThreshold: number
   egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null): Promise<boolean | 'blocked'>
-  condenseGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number): Promise<void>
   consumeThinkingHide(session: Session): void
   emitThinkingHide(session: Session, st: SessionRuntimeState, force?: boolean): void
 }
@@ -165,31 +163,29 @@ export function installEngineHooks(ctx: Context, host: EngineHooksHost): void {
         host.recordCacheSample(session, event, usage)
         // 钳制咬合双闸门（2.3.3）：stop='length' ∧ (face+out)>95%·W_eff ⇒ 闩上，
         // 本 handler 只写标志（sync 纯读，无 await——此处曾有的教训是异步路径
-        // 焦点桶可被换装）。世界门控：off/shadow 是旧世界字节级复现契约
-        // （审查 F5），不评估、不闩。判据与护栏定理见 clamp-gate.ts 头注。
-        if (resolveDispatchMode(process.env) === 'takeover') {
-          const clampOut = usage.outputTokens ?? 0
-          const clampVerdict = clampGateVerdict({
-            stopReason: clampStopReasonOf((event as { data?: { message?: unknown } }).data?.message),
-            faceTokens: usageSt.lastRealPromptTokens,
-            outTokens: clampOut,
-            windowEff: host.effectiveWindowFor(session),
-            budgetTokens: host.requestMaxTokens.get(session),
-          })
-          if (clampVerdict === 'bite') {
-            usageSt.clampLatch = true
-            usageSt.clampBites += 1
-            host.log.info('[argp-clamp-gate] bite: face=' + usageSt.lastRealPromptTokens
-              + ' +out=' + clampOut
-              + ' (occupancy=' + (usageSt.lastRealPromptTokens + clampOut) + ')'
-              + ' winEff=' + host.effectiveWindowFor(session)
-              + ' budget=' + String(host.requestMaxTokens.get(session))
-              + ' → clamp recovery latched（下一 pre-step 处置）')
-          } else if (clampVerdict === 'guard-advisory' && !usageSt.clampGuardWarned) {
-            usageSt.clampGuardWarned = true
-            host.log.warn('[argp-clamp-gate] 贴墙 length 观察但护栏不等式不成立'
-              + '（5%·W_eff ≥ budget 或预算未知）——本会话降级为只观测，不触发事务')
-          }
+        // 焦点桶可被换装）。原 off/shadow 世界门控（审查 F5：旧世界不评估不闩）
+        // 已随 C1 退役批退场——接管为唯一世界，直接评估。判据与护栏定理见 clamp-gate.ts 头注。
+        const clampOut = usage.outputTokens ?? 0
+        const clampVerdict = clampGateVerdict({
+          stopReason: clampStopReasonOf((event as { data?: { message?: unknown } }).data?.message),
+          faceTokens: usageSt.lastRealPromptTokens,
+          outTokens: clampOut,
+          windowEff: host.effectiveWindowFor(session),
+          budgetTokens: host.requestMaxTokens.get(session),
+        })
+        if (clampVerdict === 'bite') {
+          usageSt.clampLatch = true
+          usageSt.clampBites += 1
+          host.log.info('[argp-clamp-gate] bite: face=' + usageSt.lastRealPromptTokens
+            + ' +out=' + clampOut
+            + ' (occupancy=' + (usageSt.lastRealPromptTokens + clampOut) + ')'
+            + ' winEff=' + host.effectiveWindowFor(session)
+            + ' budget=' + String(host.requestMaxTokens.get(session))
+            + ' → clamp recovery latched（下一 pre-step 处置）')
+        } else if (clampVerdict === 'guard-advisory' && !usageSt.clampGuardWarned) {
+          usageSt.clampGuardWarned = true
+          host.log.warn('[argp-clamp-gate] 贴墙 length 观察但护栏不等式不成立'
+            + '（5%·W_eff ≥ budget 或预算未知）——本会话降级为只观测，不触发事务')
         }
       }
       // 一次成功的模型应答 = 溢出恢复序列的终结点：重置该 agent 的重试计数，

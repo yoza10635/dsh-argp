@@ -78,7 +78,6 @@ export interface EngineHooksHost {
     /** 压缩阈值实时值（volatile thunk / 裸值两态兼容；0 或缺省 = 关）。 */
     readonly compactionThreshold: number;
     egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null): Promise<boolean | 'blocked'>;
-    condenseGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number): Promise<void>;
     consumeThinkingHide(session: Session): void;
     emitThinkingHide(session: Session, st: SessionRuntimeState, force?: boolean): void;
 }

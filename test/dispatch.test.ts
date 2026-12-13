@@ -1,5 +1,6 @@
 /**
- * §B-1 压缩分派纯函数单测：决策表全格 + 三域实验地面真值复演 + 影子门。
+ * §B-1 压缩分派纯函数单测：决策表全格 + 三域实验地面真值复演。
+ * （分派模式解析与影子集成臂已随 C1 退役批 2.5.0 退场——接管为唯一世界。）
  *
  * 地面真值（windowscan 2026-11-24，compose.py 快照口径）：
  *  - 工具域（32K/64K）：F ≤ R ∧ 供给足 → 仅剪（0 LLM）；
@@ -14,7 +15,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { planForm, resolveDispatchMode, resolveDispatchShadowLogPath,
+import { planForm,
   DEFAULT_PROSE_MIN_TOKENS, DEFAULT_GAP_FLOOR_RATIO, DEFAULT_INSTRUCTION_TOKENS, DEFAULT_MIN_SUMMARY_OUT_TOKENS,
   SEND_FACE_MARGIN_RATIO,
   type DispatchSnapshot } from '../src/factor/dispatch.ts'
@@ -223,96 +224,5 @@ test('§0 表复演：6 摘要行（aged 足、工具非主导）过新判据；
   }
 })
 
-test('分派模式：缺省即接管（2.2.0 裁定）；0=旧世界逃生口；1=影子；2=显式接管', () => {
-  assert.equal(resolveDispatchMode({}), 'takeover', '未设 ⇒ 接管')
-  assert.equal(resolveDispatchMode({ ARGP_FACTOR_DISPATCH: '0' }), 'off', '显式退回旧双闸世界')
-  assert.equal(resolveDispatchMode({ ARGP_FACTOR_DISPATCH: '1' }), 'shadow')
-  assert.equal(resolveDispatchMode({ ARGP_FACTOR_DISPATCH: '2' }), 'takeover')
-  assert.equal(resolveDispatchShadowLogPath({}), undefined)
-  assert.equal(resolveDispatchShadowLogPath({ ARGP_FACTOR_DISPATCH_LOG: '' }), undefined)
-  assert.equal(resolveDispatchShadowLogPath({ ARGP_FACTOR_DISPATCH_LOG: 'x.jsonl' }), 'x.jsonl')
-})
-
-// ── 集成守卫：影子块只读——开/关两世界 engine.compactIfNeeded 发射逐字节一致 ──
-import { existsSync, readFileSync, unlinkSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { Context } from '@deepseek-ai/cordis'
-import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { Session } from '@deepseek-ai/dsh-session'
-import { mkSession } from './helpers/mk-session.ts'
-import { ArgpEngine } from '../src/argp-engine.ts'
-import { sessionEvents, eventText } from '../src/log-access.ts'
-
-function appendGroup(session: Session, turn: number, callId: string, tool: string, args: string, resultText: string): void {
-  session.append('assistant/message', {
-    stream: [], turn, step: 1,
-    message: createAssistantMessage({
-      source: { provider: 'test', model: 'test' },
-      content: [{ type: 'text', text: 'doing ' + tool }, { type: 'tool-call', id: callId, name: tool, arguments: args } as never],
-    }),
-  } as never, { surfaceOp: 'append' })
-  session.append('tool/call', { turn, callId, name: tool, arguments: args } as never)
-  session.append('tool/result', {
-    turn, step: 1,
-    message: {
-      role: 'user',
-      content: [{ type: 'tool-result', toolCallId: callId, content: [{ type: 'text', text: resultText }], isError: false }],
-      source: { kind: 'tool', callId },
-      id: 'm_' + callId,
-    },
-  } as never, { surfaceOp: 'append' })
-}
-
-async function runOnce(id: string): Promise<string[]> {
-  const ctx = new Context()
-  await mountAgentLoopTestDependencies(ctx, { systemPrompt: { personaPrefix: 'dispatch test persona' } })
-  // windowTokens 显式放大：prose 闸二不满足 → 不触 LLM 通路，纯剪枝发射可确定性对照。
-  await ctx.plugin(ArgpEngine, { windowTokens: 100_000, retainTokens: 50, recencyGuard: 0, maxPasses: 8 })
-  const engine = ctx.compaction as ArgpEngine
-  const session = await mkSession(id)
-  session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
-  ;(engine as unknown as { declaredContextWindows: WeakMap<Session, number> }).declaredContextWindows.set(session, 64_000)
-  ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
-  session.append('user/message', createUserMessage({ content: [{ type: 'text', text: '开始任务' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
-  appendGroup(session, 1, 'c1', 'read', '{"file_path":"C:/Proj/a.ts"}', 'OLD CONTENT'.repeat(60))
-  appendGroup(session, 2, 'c2', 'read', '{"file_path":"C:/Proj/b.ts"}', 'NEW CONTENT'.repeat(60))
-  session.append('user/message', createUserMessage({ content: [{ type: 'text', text: '收尾' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
-  const agent = { session, options: {} } as never
-  const result = await engine.compactIfNeeded(agent, 'pressure', new AbortController().signal)
-  const events = sessionEvents(session) as unknown as Array<{ seq: number; type: string }>
-  // compactionId 是每次事务随机的 UUID——归一化掉，其余必须逐字节一致。
-  const normalized = JSON.stringify(result, (k, v) => k === 'compactionId' ? '<id>' : v)
-  return [normalized, ...events.map(e => e.type), ...[...session.surface.nodes].map(s => eventText(session, s as number))]
-}
-
-test('§B-1 影子集成：旧世界(0)与影子(1)compactIfNeeded 发射逐字节一致；影子决策落盘', async () => {
-  const logf = join(tmpdir(), 'argp-dispatch-shadow-' + Date.now() + '.jsonl')
-  let off: string[]
-  process.env['ARGP_FACTOR_DISPATCH'] = '0'
-  try {
-    off = await runOnce('dispatch-shadow-off')
-  } finally {
-    delete process.env['ARGP_FACTOR_DISPATCH']
-  }
-  process.env['ARGP_FACTOR_DISPATCH'] = '1'
-  process.env['ARGP_FACTOR_DISPATCH_LOG'] = logf
-  let on: string[]
-  try {
-    on = await runOnce('dispatch-shadow-on')
-  } finally {
-    delete process.env['ARGP_FACTOR_DISPATCH']
-    delete process.env['ARGP_FACTOR_DISPATCH_LOG']
-  }
-  try {
-    assert.ok(off.length > 3, '会话确有发射（事件 + surface 文本）')
-    assert.deepEqual(on, off, '影子块不得改变任何发射')
-    assert.ok(existsSync(logf), '设了 LOG 路径时决策应落盘')
-    const rec = JSON.parse(readFileSync(logf, 'utf-8').trim().split('\n').pop() as string)
-    assert.ok(['none', 'prune-only', 'summarize-only', 'summarize-then-prune', 'prune-then-summarize', 'terminal-b6'].includes(rec.form), '落盘记录含合法 form')
-    assert.ok(typeof rec.C_or_floor === 'number' || typeof rec.floorTokens === 'number', '落盘记录含 F 快照')
-  } finally {
-    if (existsSync(logf)) unlinkSync(logf)
-  }
-})
+// 分派模式解析锁与影子集成守卫（旧世界(0)/影子(1) 发射逐字节一致 + 决策落盘）
+// 已随 C1 退役批（2.5.0）退场：接管是唯一世界，无「影子不改发射」可对照。

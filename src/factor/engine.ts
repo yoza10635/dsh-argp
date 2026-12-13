@@ -30,7 +30,6 @@ import { pruneIntervals, type PruneTxHost } from '../prune-tx.ts'
 import type { Atom } from '../argp-types.ts'
 import { focalLabels, hasAttachmentBlocks, sessionCwdFromEvents, supersededMarks, tagRsFromLog, type AtomLike, type EventLike, type RTagInput } from './factor-atoms.ts'
 import { isRecallTool } from './recall-tools.ts'
-import { resolveDispatchMode, resolveDispatchShadowLogPath } from './dispatch.ts'
 import { HOST_REINJECTED_FORMS, HOST_REINJECTED_KINDS } from './ua-input.ts'
 import { FactorLedger, indexKeys, renderVocabulary, type RenderVocabularyResult } from './factor-ledger.ts'
 import { computeScore, planPrune, type PrunePlan, type ScoreInput, type ScoredEntry } from './retention-score.ts'
@@ -154,8 +153,8 @@ export function resolveShadowLogPath(env: NodeJS.ProcessEnv = process.env): stri
  *    2026-11-15 用户裁定：可开启并自行设置比例）；
  *  - env ARGP_FACTOR_EGRESS=1（无设置）= 开，线 = 占用率线（line = W_eff；
  *    2.3.3 占用率线裁定——旧公式线「窗 − 输出预算 − 2%」退役，评测/对照口径同步）；
- *  - 都没设：**接管世界（ARGP_FACTOR_DISPATCH 缺省=takeover）⇒ 开（占用率线）**；
- *    off/shadow 世界 ⇒ 关（撞墙 400 兜底，旧世界发射字节不变）。
+ *  - 都没设：**开（占用率线）**——C1 退役批（2.5.0）后接管为唯一世界，原
+ *    off/shadow 世界的关臂（撞墙 400 兜底、旧世界发射字节不变）随旧发射通路退场。
  *    2026-11-25 翻转依据：宿主把 max_tokens 钳至 窗−估算prompt，钳制线（≈W−输出预算）
  *    低于 pressure 线（0.8W）——大固定面会话落入两线间死亡带时，缺省世界无任何压缩
  *    触发点，轮次被钳到 out=1 空转（台架 6 轮死复现；README 亦记录过真实端点同款
@@ -174,10 +173,8 @@ export function resolveEgress(env: NodeJS.ProcessEnv = process.env, compactionTh
   if (env['ARGP_FACTOR_EGRESS'] === '0') return { enabled: false, lineRatio: null }
   if (compactionThreshold > 0) return { enabled: true, lineRatio: compactionThreshold }
   if (env['ARGP_FACTOR_EGRESS'] === '1') return { enabled: true, lineRatio: null }
-  // 缺省面：接管=开（死亡带唯一防线）；off/shadow=关（旧世界现网行为不变）。
-  return resolveDispatchMode(env) === 'takeover'
-    ? { enabled: true, lineRatio: null }
-    : { enabled: false, lineRatio: null }
+  // 缺省面：开（死亡带唯一防线；off/shadow 世界关臂已随 C1 退役批退场）。
+  return { enabled: true, lineRatio: null }
 }
 
 /** 复用 prune-tx 的窄宿主 + 文件快照探针（可再生性证明原料；缺 ⇒ 永不放行）。 */
@@ -883,9 +880,10 @@ export class FactorEngine
       // 非升级态透传事实门降级集——空集时发射面与旧行为逐字节一致。
       demotedSeqs: decision.focusEscalated ? null : (decision.demotedSeqs.size > 0 ? decision.demotedSeqs : null),
     })
-    // [argp-quota] 影子列（2.2.1 包二，纯遥测）：本笔降级带的组形/名额账。放在事务
-    // 前是因为 dispatch 影子记录早于发射落盘、拿不到组剪后计数；evicted* 为本笔发射
-    // 计划口径（事实门全过 ⇒ 组可驱逐，实际是否随区间落盘受 prune-tx 预检）。
+    // [argp-quota] 观测列（2.2.1 包二，纯遥测）：本笔降级带的组形/名额账。
+    // evicted* 为本笔发射计划口径（事实门全过 ⇒ 组可驱逐，实际是否随区间落盘受
+    // prune-tx 预检）。原 ARGP_FACTOR_DISPATCH_LOG 影子落盘臂已随 C1 退役批（2.5.0）
+    // 退场——本行只走 log 通道。
     if (decision.demotedGroupCount > 0 || decision.quotaBandGroups > 0) {
       const demotedHit = groupPlan.groups.filter(g => decision.demotedSeqs.has(g.aSeq))
       const quotaRecord = {
@@ -896,12 +894,6 @@ export class FactorEngine
         evictedChars: demotedHit.reduce((n, g) => n + g.chars, 0),
       }
       this.host.log.info('[argp-quota] ' + JSON.stringify(quotaRecord))
-      // 影子流水落盘（同 ARGP_FACTOR_DISPATCH_LOG 通道）：台架/评测臂靠这行判
-      // 「名额是否真咬」——log.info 在 bench 取证里不可见，不落盘=观察哨失明。
-      const quotaPath = resolveDispatchShadowLogPath()
-      if (quotaPath !== undefined) {
-        try { appendFileSync(quotaPath, JSON.stringify(quotaRecord) + '\n') } catch { /* 落盘失败不改变任何发射 */ }
-      }
     }
     const intervals: { seqs: number[]; chars: number; atoms: Atom[] }[] = []
     const tombstones: { type: 'user'; text: string }[] = []

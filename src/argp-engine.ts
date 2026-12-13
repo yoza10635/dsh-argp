@@ -799,29 +799,7 @@ export class Engine extends CompactionEngine
   }
 
   /**
-   * §9.36 浓缩通道闸二（ctx 闸；用户裁定 2026-11-13：检查点可在发送之后=usage 账单锚）：
-   * pre-step 位（上一请求 usage 已落锚、下一请求未发）测得总上下文 ≥ 触发线
-   * （windowRatio×声明窗，缺省 0.8）⇒ 驱一发清扫式浓缩（prose.condense 内查闸一）。
-   * 锚点健康前提（H6）：source='anchored'（usage 真锚；断锚退 chars 估=禁触发破坏性
-   * 改写，宁缺勿错）+ 声明窗已知。手动 compactNow 免本闸（手动语义保留）。
-   * 0.2×声明窗留给摘要输出（输出预算=summaryMaxTokensOut(声明窗)）。
-   */
-  async condenseGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number): Promise<void> {
-    const session = agent.session
-    const { windowTokens, declaredKnown } = await this.resolveScaledBudgets(agent)
-    this.bindSession(session) // D2：await 窗口内焦点可能换装——回绑后再读锚点
-    if (!declaredKnown || windowTokens <= 0 || signal.aborted) return
-    const measurement = this.measureTokens(session, incomingTokens)
-    if (measurement.source !== 'anchored') return
-    if (measurement.contextTokens < windowTokens) return
-    this.log.info('[argp-factor-prose] ctx 闸过线: contextTokens=' + measurement.contextTokens
-      + ' ≥ ' + windowTokens + '（声明窗=' + (this.declaredContextWindows.get(session) ?? '?') + '），清扫式浓缩')
-    const res = await this.prose.condense(session, agent.options, windowTokens, signal, this.effectiveWindowFor(session))
-    if (res !== null) await this.refreshFactorNoteSafe(agent) // P6-② note 纪律：变化时机=压缩时机（未发射不写 note）
-  }
-
-  /**
-   * §9.37 出口闸（接管世界缺省开=占用率线；off/shadow 缺省关；env=1 或设置
+   * §9.37 出口闸（缺省开=占用率线；env=1 或设置
    * 「压缩阈值」>0 恒开；env=0 对照硬覆盖）——2026-11-15 裁定「关为缺省」的前提
    * （旧双闸误触发风险 + 真实墙≈声明窗时 400 兜底可达）已被接管判据表实机 +
    * 真实墙≫声明窗端点的钳制饿死证据推翻，2026-11-25 翻转。它根除的链见 P6-④
@@ -857,7 +835,8 @@ export class Engine extends CompactionEngine
    * 不挂（调用点门控）——两 env 各管各的对照世界，不叠乘。
    * 400 overflow 通路在缺省关形态下是主自动触发（网即通路）；开闸时它退为最后兜底
    * （网不拆：声明窗未知/断锚/剪空 → 照发，由 overflow 链接管——严格不差于现状）。
-   * @returns true = 本步已发剪事务（调用方把同 step 的浓缩闸顺延，不吃二次重铸）。
+   * @returns true = 本步已发剪事务（原浓缩闸二顺延语义已随 C1 退役批退场——独立
+   *   浓缩通道不再存在）。
    */
   /** 压缩阈值实时值（volatile thunk / 裸值两态兼容；0 或缺省 = 关）。 */
   get compactionThreshold(): number {

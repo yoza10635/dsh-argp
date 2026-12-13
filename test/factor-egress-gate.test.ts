@@ -5,19 +5,24 @@
  *    ⇒ 请求不发先剪（EG-1/2/17/18）；线不随输出预算下移（三源探测退役，EG-4）；
  *  ②确定性纪律：断锚（chars 估）与声明窗未知**永不**驱动（EG-3/5，P6-④"只有确定性
  *    的才可以"+ 宁缺勿错交 400 兜底网）；
- *  ③pre-step 接线：开闸（env=1）且过线剪 ⇒ 同 step 浓缩闸顺延（EG-6/6c，防同步双重重铸）；
- *  ④缺省关：无 env ⇒ egress 不挂、浓缩闸照旧（EG-6b，M4 锁；2026-11-15 用户裁定对照臂
- *    形态=缺省(本套钉 off 世界)，贴墙交 400 兜底网；'1' 为显式开档；接管世界缺省开见 EG-7（2026-11-25 翻转）。
+ *  ③pre-step 接线：egress 缺省挂且过线剪（EG-6b/15；原「浓缩闸顺延」语义与独立浓缩闸
+ *    （EG-6/6c）已随 C1 退役批（2.5.0）退场——summarize 主权单点在分派判据表）；
+ *  ④缺省开 + env=0 对照硬覆盖：无 env ⇒ egress 挂（EG-6b/M4 重挂）；env=0 ⇒ 零触达交
+ *    400 兜底网（EG-16）；设置比例线优先于 env=1（EG-7/15）。
+ *  C1 退役批随动：本套原「钉 off 世界」钩子与 off/shadow 分派臂已退场（接管唯一世界），
+ *  浓缩闸二（condenseGate）从 src 删除，相关锁面按上述重挂或退役注账。
  *
  * 变异台账（摘除必红；`npm run mutate` 复核 · 最后复核 2026-11-27——M1、M2、
  * EG-14 剪后二次校验三条已入仓内台账，其余 M3–M12 的「必红」声称系 2026-11-13
  * cp 快照回滚的历史人工执行记录，未入台账）：
  *  M1 摘 anchored 守卫 ⇒ EG-3 红；M2 声明窗未知退小窗（必然过线；退大窗在 EG-5 夹具
  *  5k 占用下不可判别，台账取判别形态）⇒ EG-5 红；摘剪后二次校验 ⇒ EG-14 红；
- *  M3 摘 `!egressPruned` ⇒ EG-6 红；M4 摘 egressEnabled 门 ⇒ EG-6b 红；
+ *  M3 摘 `!egressPruned`——浓缩闸二已随 C1 退役批退场，该互斥位不复存在（M3 随 EG-6 退役）；
+ *  M4 摘 egressEnabled 门 ⇒ EG-16 红（缺省开世界里的对照硬覆盖支路）；
  *  M5–M7/M9（输出预算三源探测档）2.3.3 随占用率线整体退役——替锁 EG-4（预算不动线、
  *  摘「线=W_eff」改回窗−预算必红）与 EG-17（锚点 out 精确入账）；
- *  M8 摘浓缩闸二补检 ⇒ EG-12 红（线形塌缩后该带由比例线承载）；M10 摘逃生口互斥 ⇒ EG-11 红；
+ *  M8 摘浓缩闸二补检——旧双闸通路已随 C1 退场，EG-12 现锁「比例线带剪照常、LLM 不发」
+ *  的新主权形态（判据表 aged/线形把关）；M10 摘逃生口互斥 ⇒ EG-11 红；
  *  M11 摘 bind 时的 request/context 回填 ⇒ EG-13 红（冷 resume 闸失明）；
  *  M12 摘 egressGate 的 requestContext() 兜底 ⇒ EG-13b 红。
  *  2026-11-13 R2 修后世界实锤：headless 每轮新进程 resume 时历史 request/context 不在
@@ -44,7 +49,6 @@ interface EgressInternals {
   factor: FactorEngine | null
   bindSession(session: Session): void
   egressGate(agent: unknown, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null): Promise<boolean | 'blocked'>
-  condenseGate(agent: unknown, signal: AbortSignal, incomingTokens: number): Promise<void>
   requestMaxTokens: WeakMap<Session, number>
 }
 
@@ -134,23 +138,16 @@ function emitPreStep(ctx: Context, agent: unknown, messages: unknown[] = []): Pr
 
 const sig = (): AbortSignal => new AbortController().signal
 
-// 缺省关世界（2026-11-15 用户裁定）：门控类 EG 测试显式开闸；env 是构造期快照，
-// 钩子在引擎 mount 前置位、测后还原。
+// 出口闸显式开档：env 是构造期快照，钩子在引擎 mount 前置位、测后还原。
+// （原「钉 off 世界」的 ARGP_FACTOR_DISPATCH 分派臂已随 C1 退役批退场——接管唯一世界。）
 let savedEgress: string | undefined
-let savedDispatch: string | undefined
 beforeEach(() => {
   savedEgress = process.env['ARGP_FACTOR_EGRESS']
   process.env['ARGP_FACTOR_EGRESS'] = '1'
-  // EG 套 = 旧双闸/出口闸语义锁（§9.36 原样）：显式钉 off 世界。takeover 缺省世界曾靠
-  // stub 无 proseStats ⇒ 决策缺失 ⇒ 恰落回旧闸而通过——该漏道已被主权闭环禁用（g5 实锤）。
-  savedDispatch = process.env['ARGP_FACTOR_DISPATCH']
-  process.env['ARGP_FACTOR_DISPATCH'] = '0'
 })
 afterEach(() => {
   if (savedEgress === undefined) delete process.env['ARGP_FACTOR_EGRESS']
   else process.env['ARGP_FACTOR_EGRESS'] = savedEgress
-  if (savedDispatch === undefined) delete process.env['ARGP_FACTOR_DISPATCH']
-  else process.env['ARGP_FACTOR_DISPATCH'] = savedDispatch
 })
 
 // 缺省线（声明窗 1000，2.3.3 占用率线）：line = W_eff = 1000。投影 = 锚点 face + out 真值
@@ -218,11 +215,10 @@ test('EG-11 PRESSURE 逃生口与出口闸互斥：hatch 世界 egress 不挂（
     const session = await heavyAnchoredSession('eg-hatch', 900)
     const calls: string[] = []
     internals.egressGate = async () => { calls.push('egress'); return true }
-    internals.condenseGate = async () => { calls.push('condense') }
     ;(internals as unknown as { factorPressure(agent: unknown, incoming?: number): Promise<void> }).factorPressure =
       async () => { calls.push('pressure') }
     await emitPreStep(ctx, makeAgent(session))
-    assert.deepEqual(calls, ['pressure', 'condense'], 'hatch=旧世界字节级复现：egress 零触达（钩子已置 EGRESS=1，互斥门必须仍然拦住）')
+    assert.deepEqual(calls, ['pressure'], 'hatch=评测逃生口字节级复现：egress 零触达（钩子已置 EGRESS=1，互斥门必须仍然拦住）')
   } finally {
     if (savedP === undefined) delete process.env['ARGP_FACTOR_PRESSURE']
     else process.env['ARGP_FACTOR_PRESSURE'] = savedP
@@ -260,18 +256,10 @@ test('EG-12 [比例线, 0.8×窗) 带：剪照常、LLM 浓缩不发（M8 锁）
   assert.ok(spy.targets.length >= 1)
 })
 
-test('EG-12b 越过 0.8×窗：浓缩照旧跟发（闸二不是禁浓缩，是准入门）', async () => {
-  const { ctx, internals, factor } = await bootFactorScaled()
-  const session = await heavyAnchoredSession('eg-gate2b', 900) // 比例线 500 ≤ 900+1 且 ≥ 800 ⇒ 浓缩准入
-  internals.bindSession(session)
-  bridgeDeclaredWindow(ctx, session, 1000)
-  const prose = stubProse(internals)
-  const spy = spyCompact(factor)
-  const fired = await internals.egressGate(makeAgent(session), sig(), 0, 0.5)
-  assert.equal(fired, true)
-  assert.equal(prose.calls, 1, '事务内浓缩通路保留：≥0.8×窗 与 overflow 一样准入（§9.36 语义原样）')
-  assert.ok(spy.targets.length >= 1)
-})
+// EG-12b（旧「越过 0.8×窗 ⇒ 浓缩照旧跟发」准入锁）已随 C1 退役批（2.5.0）退账：
+// 「≥0.8×窗即准入」是旧双闸闸二语义；接管世界里事务内是否浓缩由 planForm 判据表
+// （aged 开单地板/份额闸/发送可行性）单点决定，准入概念不复存在。
+// 判据表本体行为由 test/dispatch.test.ts 决策面锁与 dispatch-takeover 发射锁裁判。
 
 test('EG-5 声明窗未知 ⇒ 宁缺勿错不驱动（M2 锁）', async () => {
   const { internals, factor } = await bootFactor()
@@ -283,50 +271,31 @@ test('EG-5 声明窗未知 ⇒ 宁缺勿错不驱动（M2 锁）', async () => {
   assert.deepEqual(spy.targets, [])
 })
 
-test('EG-6 pre-step 接线：egress 发剪 ⇒ 同 step 浓缩闸顺延（M3 锁）', async () => {
+// EG-6/EG-6c（egress 发剪 ⇒ 浓缩闸顺延 / 未发剪 ⇒ 浓缩闸照旧）已随 C1 退役批
+// （2.5.0）退账：pre-step 独立浓缩闸（condenseGate）从 src 删除，「同 step 二次
+// 重铸」的另一半不复存在——summarize 只从判据表核准路径发（EG-15 锁其缺省接线）。
+
+test('EG-6b 缺省（无 env）⇒ egress 挂（接管缺省开；M4 重挂：摘 enabled 门则 EG-16 红）', async () => {
+  delete process.env['ARGP_FACTOR_EGRESS'] // 钩子置了 '1'；本测回到真缺省面（还原交钩子）
   const { ctx, internals } = await bootFactor()
-  const session = await heavyAnchoredSession('eg-skip', 900)
+  const session = await heavyAnchoredSession('eg-default-on', 900)
   const calls: string[] = []
   internals.egressGate = async () => { calls.push('egress'); return true }
-  internals.condenseGate = async () => { calls.push('condense') }
   await emitPreStep(ctx, makeAgent(session))
-  assert.deepEqual(calls, ['egress'], '发剪事务的 step 不再叠浓缩（同 step 只吃一次前缀重铸）')
+  assert.deepEqual(calls, ['egress'], '缺省=接管开（2026-11-25 翻转后的唯一缺省世界）')
 })
 
-test('EG-6c pre-step 接线：egress 未发剪 ⇒ 浓缩闸照旧执行', async () => {
-  const { ctx, internals } = await bootFactor()
-  const session = await heavyAnchoredSession('eg-noskip', 100)
-  const calls: string[] = []
-  internals.egressGate = async () => { calls.push('egress'); return false }
-  internals.condenseGate = async () => { calls.push('condense') }
-  await emitPreStep(ctx, makeAgent(session))
-  assert.deepEqual(calls, ['egress', 'condense'], '未发剪不吞浓缩闸（§9.36 通道原样）')
-})
-
-test('EG-6b 缺省（无 env）⇒ egress 不挂、浓缩闸照旧（M4 锁）', async () => {
-  delete process.env['ARGP_FACTOR_EGRESS'] // 钩子置了 '1'；本测显式回到缺省关世界（还原交钩子）
-  const { ctx, internals } = await bootFactor()
-  const session = await heavyAnchoredSession('eg-off', 900)
-  const calls: string[] = []
-  internals.egressGate = async () => { calls.push('egress'); return true }
-  internals.condenseGate = async () => { calls.push('condense') }
-  await emitPreStep(ctx, makeAgent(session))
-  assert.deepEqual(calls, ['condense'], '缺省=对照臂形态（egress 零触达，浓缩闸照旧）')
-})
-
-test('EG-7 resolveEgress：env=0 硬关 > 设置比例线 > env=1 开 > 全无=按分派世界（接管开/旧关）', () => {
-  assert.deepEqual(resolveEgress({}), { enabled: true, lineRatio: null }, '全无+接管缺省世界 = 开（旧公式线；2026-11-25 翻转：贴线饿死带唯一防线）')
-  assert.deepEqual(resolveEgress({ ARGP_FACTOR_DISPATCH: '0' }), { enabled: false, lineRatio: null }, 'off 世界全无 = 关（旧世界现网不变，撞墙 400 兜底）')
-  assert.deepEqual(resolveEgress({ ARGP_FACTOR_DISPATCH: '1' }), { enabled: false, lineRatio: null }, 'shadow 世界全无 = 关（只记录世界不改触发时序）')
-  assert.deepEqual(resolveEgress({ ARGP_FACTOR_EGRESS: '0' }), { enabled: false, lineRatio: null }, 'env=0 = 关（接管世界逃生口）')
-  assert.deepEqual(resolveEgress({ ARGP_FACTOR_EGRESS: 'false' }), { enabled: true, lineRatio: null }, '非法值=未设 ⇒ 随世界缺省（接管开）')
-  assert.deepEqual(resolveEgress({ ARGP_FACTOR_EGRESS: 'false', ARGP_FACTOR_DISPATCH: '0' }), { enabled: false, lineRatio: null }, '非法值+off 世界 ⇒ 关')
-  assert.deepEqual(resolveEgress({ ARGP_FACTOR_DISPATCH: '0', ARGP_FACTOR_EGRESS: '1' }), { enabled: true, lineRatio: null }, 'env=1 恒开：正交于分派世界')
-  assert.deepEqual(resolveEgress({ ARGP_FACTOR_EGRESS: '1' }), { enabled: true, lineRatio: null }, 'env=1 = 开（旧公式线）')
+test('EG-7 resolveEgress：env=0 硬关 > 设置比例线 > env=1 开 > 全无=开（占用率线）', () => {
+  assert.deepEqual(resolveEgress({}), { enabled: true, lineRatio: null }, '全无 = 开（2026-11-25 翻转：贴线饿死带唯一防线；接管为唯一世界）')
+  assert.deepEqual(resolveEgress({ ARGP_FACTOR_EGRESS: '0' }), { enabled: false, lineRatio: null }, 'env=0 = 关（对照逃生口）')
+  assert.deepEqual(resolveEgress({ ARGP_FACTOR_EGRESS: 'false' }), { enabled: true, lineRatio: null }, '非法值=未设 ⇒ 缺省开')
+  assert.deepEqual(resolveEgress({ ARGP_FACTOR_EGRESS: '1' }), { enabled: true, lineRatio: null }, 'env=1 = 开（显式开档，缺省已开）')
   assert.deepEqual(resolveEgress({ ARGP_FACTOR_EGRESS: '0' }, 0.5), { enabled: false, lineRatio: null }, 'env=0 硬覆盖：设置阈值也不开（对照臂优先）')
   assert.deepEqual(resolveEgress({}, 0.5), { enabled: true, lineRatio: 0.5 }, '设置压缩阈值 >0 → 比例线（线 = 窗 × 0.5）')
   assert.deepEqual(resolveEgress({ ARGP_FACTOR_EGRESS: '1' }, 0.5), { enabled: true, lineRatio: 0.5 }, '设置优先于 env=1（用户显式选择）')
-  assert.deepEqual(resolveEgress({ ARGP_FACTOR_DISPATCH: '0' }, 0), { enabled: false, lineRatio: null }, 'off 世界 + 设置 0 = 关（撞墙兜底，档位安全方向）')
+  // 残留 ARGP_FACTOR_DISPATCH=0/1 直接无视（裁定形制 B）：行为与不设一致——缺省开。
+  assert.deepEqual(resolveEgress({ ARGP_FACTOR_DISPATCH: '0' }), { enabled: true, lineRatio: null }, '残留 dispatch=0 无视 ⇒ 缺省开（C1 退役批）')
+  assert.deepEqual(resolveEgress({ ARGP_FACTOR_DISPATCH: '1' }, 0), { enabled: true, lineRatio: null }, '残留 dispatch=1 无视 ⇒ 缺省开')
 })
 
 // EG-13/13b：冷 resume（2026-11-13 R2 实锤）——headless 每轮新进程 resume 时，历史
@@ -386,9 +355,8 @@ test('EG-16 env=0 硬覆盖：设置 compactionThreshold=0.5 也不开（对照�
     internals.bindSession(session)
     const calls: string[] = []
     internals.egressGate = async () => { calls.push('egress'); return true }
-    internals.condenseGate = async () => { calls.push('condense') }
     await emitPreStep(ctx, makeAgent(session))
-    assert.deepEqual(calls, ['condense'], 'env=0 硬关：设置 0.5 不开闸（egressGate 零触达，交 400 兜底）')
+    assert.deepEqual(calls, [], 'env=0 硬关：设置 0.5 不开闸（egressGate 零触达，交 400 兜底；浓缩闸已随 C1 退场）')
   } finally {
     if (savedE === undefined) delete process.env['ARGP_FACTOR_EGRESS']
     else process.env['ARGP_FACTOR_EGRESS'] = savedE
@@ -426,18 +394,18 @@ test('EG-14b 有 claim 用户消息时不得 reject（否则丢 prompt）', asyn
   assert.notDeepEqual(decision, { kind: 'reject' }, '有 user 输入时不得 reject（prompt 会丢）')
 })
 
-// EG-15（2.2.0 发布前审查实锤）：接管世界 pre-step 不挂独立浓缩闸。本闸五参直调
-// prose.condense 不经分派核准——过线时会以旧形（hrMode 退回 prose）绕过判据表发摘要
-// 且对 G2 账单隐形。summarize 杠杆主权在判据表：pressure/egress 事务按核准发 §G 形。
-test('EG-15 takeover ⇒ pre-step 不挂独立浓缩闸（主权归判据表）', async () => {
-  delete process.env['ARGP_FACTOR_DISPATCH'] // 缺省即 takeover（钩子的 '0' 钉是旧世界语义锁）
+// EG-15（2.2.0 发布前审查实锤 → C1 退役批重挂）：接管世界 pre-step 五步序里
+// 独立浓缩闸已整枚退场（condenseGate 从 src 删除），summarize 杠杆主权单点在判据表。
+// 本锁现钉「pre-step 缺省接线 = 只挂 egress、无任何浓缩直通」——若将来谁在
+// pre-step 直调 prose.condense 绕过判据表，prose 桩计数即红。
+test('EG-15 pre-step 缺省接线：egress 挂、无浓缩直通（summarize 主权归判据表）', async () => {
   const { ctx, internals } = await bootFactor()
   const session = await heavyAnchoredSession('eg-sovereign', 100)
   const calls: string[] = []
   internals.egressGate = async () => { calls.push('egress'); return false }
-  internals.condenseGate = async () => { calls.push('condense') }
+  ;(internals as unknown as { prose: unknown }).prose = { condense: async () => { calls.push('condense'); return null } }
   await emitPreStep(ctx, makeAgent(session))
-  assert.deepEqual(calls, ['egress'], 'takeover 下 egress 未发剪也不接浓缩闸——summarize 只从判据表核准路径发')
+  assert.deepEqual(calls, ['egress'], 'egress 未发剪也不接浓缩直通——summarize 只从判据表核准路径发')
 })
 
 // EG-17/18（2.3.3 占用率线裁定）：撤提前量后投影的精确面 = usage 真值——out 分量

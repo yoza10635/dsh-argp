@@ -1,11 +1,12 @@
 /**
  * 世界指纹（A2）：把 ARGP 的 env 逃生口收成**一份可读的实际生效值**。
  *
- * 病灶：生产行为不是 config 的纯函数，而是 `f(config, env)`——7 枚 `ARGP_FACTOR_*`
- * （C10 夹剪 `clip`、§D 量化 `qscore`、T-3 焦点分级 `tier` 已随臂退役 2026-11-30）加 2 枚 peratom 调试开关散在
- * factor/engine、factor/dispatch、llm-adapter 里，
+ * 病灶：生产行为不是 config 的纯函数，而是 `f(config, env)`——5 枚 `ARGP_FACTOR_*`
+ * （C10 夹剪 `clip`、§D 量化 `qscore`、T-3 焦点分级 `tier` 已随臂退役 2026-11-30；
+ * `dispatch`/`dispatch_log` 已随 C1 退役批退场 2026-12-13）加 2 枚 peratom 调试开关散在
+ * factor/engine、llm-adapter 里，
  * 生效时机还不一致（`slim`/`pressure`/`shadow` 是**构造期快照**，
- * 改 env 须重挂引擎；`egress`/`dispatch`/peratom 调试是**每请求活读**）。
+ * 改 env 须重挂引擎；`egress`/peratom 调试是**每请求活读**）。
  * 排障时只看 profile 判断不出当前世界。
  *
  * 本模块**不新增 env、不改名**（老启动脚本/对照臂保持有效），只把既有 resolver
@@ -14,7 +15,6 @@
  * 缺省档，而不是把 `ARGP_FACTOR_TIER=yes` 原样印出来骗人）。
  */
 import { resolveEgress, resolvePressureTriggerEnabled, resolveShadowEnabled, resolveSlimMode } from './factor/engine.ts'
-import { resolveDispatchMode } from './factor/dispatch.ts'
 import { resolvePeratomDebugDir, resolvePresetGuardEnabled } from './env-flags.ts'
 
 /** 生效时机：boot = 构造期快照（改 env 须重挂引擎）；live = 每个请求/调用现读。 */
@@ -44,7 +44,7 @@ export function describeWorld(
 ): WorldFingerprint {
   const egress = resolveEgress(env, compactionThreshold)
   const facts: WorldFact[] = [
-    { name: 'dispatch', value: resolveDispatchMode(env), timing: 'live' },
+    // dispatch 指纹行已随 C1 退役批（2.5.0）退场：接管是唯一世界，无档可显。
     {
       name: 'egress',
       value: egress.enabled

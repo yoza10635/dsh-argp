@@ -2,20 +2,23 @@
  * 计划接线（B2-3 拆分产物，治理 2026-12-09 §B2 三缝之一：`compactIfNeeded` 族调用面）。
  *
  * 本文件收编原 `argp-engine.ts` 组合根的 `compactIfNeeded`（pressure/overflow 双信号
- * 计划接线：分派快照 → takeover 走 `compactByDispatchPlan` 判据表主权，否则 factor
- * 分发发射）与私有 `compactByDispatch`（§B-2b 接管事务：形态发射 + churn 抑制 +
+ * 计划接线：分派快照 → `compactByDispatchPlan` 判据表主权发射）与私有
+ * `compactByDispatch`（§B-2b 接管事务：形态发射 + churn 抑制 +
  * terminal-b6 计数）——2026-12-09 B2-3 搬家批，行为逐字节冻结、零语义改动（本尊为
  * `this`⇒`host` 机械替换 + 去缩进两格，抄本脚本拷贝零转录）。发射/抑制/计数语义
  * 以既有锁面为裁判；组合根只留 override 委托（`this as unknown as CompactPlanHost`
  * 一张契约，循 `ArgpStatusHost`/`LifecycleHost`/`BudgetHost` 窄宿主先例）。
  *
+ * C1 退役批（2.5.0，治理 2026-12-09 §C1）：接管成为唯一世界——旧 factor 分发
+ * 发射通路（原 off/shadow 世界的组剪→native→闸二浓缩→note 序列）与影子决策
+ * 文件 sink 整体退场，分派决策无条件走接管事务；决策缺失兜底 prune-only 不变。
+ *
  * 循环 import 规约（ratchet 9 面）：本文件只依赖叶子模块（dispatch/prose-condenser/
  * engine/session-state）与 dsh 包，绝不回指组合根。
  */
-import { appendFileSync } from 'node:fs'
 import type { CompactionAgentContext, CompactionResult, CompactionTrigger } from '@deepseek-ai/dsh-compaction'
 import type { Session } from '@deepseek-ai/dsh-session'
-import { planForm, resolveDispatchMode, resolveDispatchShadowLogPath, CHURN_MIN_RELEASE_TOKENS, CHURN_RELEASE_FLOOR_RATIO, type DispatchDecision } from './factor/dispatch.ts'
+import { planForm, CHURN_MIN_RELEASE_TOKENS, CHURN_RELEASE_FLOOR_RATIO, type DispatchDecision } from './factor/dispatch.ts'
 import { summarySendTokens, summaryMaxTokensOut, type ProseCondenser } from './factor/prose-condenser.ts'
 import type { FactorEngine } from './factor/engine.ts'
 import type { SessionRuntimeState } from './session-state.js'
@@ -83,19 +86,15 @@ export async function compactIfNeededPlan(
     return null
   }
   let measurement = host.measureTokens(session, incomingTokens)
-  // §B 分派（ARGP_FACTOR_DISPATCH=1 影子 / =2 接管）：只读采快照 → 纯函数定形态。
-  // shadow 只记日志不改发射；takeover 按形态走 compactByDispatch（判据表主权）。
-  const dispatchMode = resolveDispatchMode()
+  // §B 分派（C1 退役批 2.5.0 后唯一世界 = 接管）：只读采快照 → 纯函数定形态，
+  // 无条件走 compactByDispatch（判据表主权）。
   let dispatchDecision: DispatchDecision | null = null
-  if (dispatchMode !== 'off' && (trigger === 'context-overflow' || declaredKnown)) {
+  if (trigger === 'context-overflow' || declaredKnown) {
     try {
       const wEff = host.effectiveWindowFor(session)
       const b6 = host.b6RiskSummary(session)
-      // 'exclude'：宿主再注入三件套不计散文（假量）。takeover 事务开头有结构去重
+      // 'exclude'：宿主再注入三件套不计散文（假量）。接管事务开头有结构去重
       // （dedupeReinjected），旧副本回收通道在接管形态下已闭合。
-      // 口径注记（审查 F5）：shadow 世界照此 'exclude' 采快照，但其实际发射走旧双闸
-      // （hrMode='prose'）——影子行的散文量与旧世界发射口径有系统性小偏差，仅记录面、
-      // 不改发射；影子审计比数时按此折价。
       // 三桶合并扫描（§1.2）：total=旧 proseStats 口径字节不变；aged=span 实际可驱逐。
       const pst = host.prose.scanProseBuckets(session, 'exclude')
       const cpt = Math.max(1, host.liveCharsPerToken(session))
@@ -110,81 +109,24 @@ export async function compactIfNeededPlan(
         toolFaceTokens: Math.ceil(pst.toolFaceChars / cpt),
       }
       dispatchDecision = planForm(snapshot)
-      const record = { t: Date.now(), mode: dispatchMode, ...snapshot, form: dispatchDecision.form, reason: dispatchDecision.reason, outBudget: dispatchDecision.outBudget }
-      host.log.info('[argp-dispatch] ' + JSON.stringify(record))
-      const dispatchLogPath = resolveDispatchShadowLogPath()
-      if (dispatchLogPath !== undefined) {
-        try { appendFileSync(dispatchLogPath, JSON.stringify(record) + '\n') } catch { /* 落盘失败不改变任何发射 */ }
-      }
+      host.log.info('[argp-dispatch] ' + JSON.stringify({ t: Date.now(), ...snapshot, form: dispatchDecision.form, reason: dispatchDecision.reason, outBudget: dispatchDecision.outBudget }))
     } catch (e) {
       const msg = e instanceof Error ? (e.stack ?? e.message) : String(e)
       host.log.warn('[argp-dispatch] 分派决策异常（不影响发射）：' + msg)
-      const failPath = resolveDispatchShadowLogPath()
-      if (failPath !== undefined) {
-        try { appendFileSync(failPath, JSON.stringify({ t: Date.now(), mode: dispatchMode, form: 'decision-failed', reason: msg.split('\n')[0] }) + '\n') } catch { /* 落盘失败不改变任何发射 */ }
-      }
       dispatchDecision = null
     }
   }
-  if (dispatchMode === 'takeover') {
-    // dispatchDecision 非 null 已蕴含进入条件（overflow 或 declaredKnown）。
-    // 主权闭环：决策缺失（快照异常/window 未知）不得落回旧双闸——旧闸 condense 是
-    // legacy transcript 形（缓存不友好、绕过判据主权、G2 不可见，g5-focus 实锤漏道）；
-    // 兜底形 = prune-only 0-LLM 求生剪（dedup+组剪，LLM 杠杆在无决策时禁用）。
-      return await host.compactByDispatch(agent, session,
-      dispatchDecision ?? { form: 'prune-only', reason: 'takeover 兜底：分派决策缺失（快照异常或窗口未知），禁用 LLM 通路' },
-      windowTokens, retainTokens, incomingTokens, signal)
-  }
-  // ── factor 分发（P6-④ 触发收敛后口径）：本方法只被两信号驱进
-  // （手动 compactNow / request-error 钩子的 context-overflow）——pre-step 估算驱动已
-  // 退役（factorPressure 仅存于 ARGP_FACTOR_PRESSURE=1 逃生口）。事务内动作序：
-  // A+R 组剪（0-LLM，整组归零；deficit = 真实口径 − retain）→ 原生 pruner 二次收紧
-  // 剩余大 R（0-LLM，head/middle/tail；焦点/open 轮里组剪动不了的 read）→ 散文浓缩
-  // （(sys+散文)÷声明窗 > 50% 才动，one-shot 原生式，factor 臂唯一 LLM 摘要通路）→
-  // 词表 note 事务收尾（P6-② 违规点整改：note 变化时机 = 压缩时机）。
-  if (trigger === 'context-overflow' || declaredKnown) {
-    // 2026-11-14 用户裁定：先组剪、后 pruner。反序（pruner 先切）会把大 R 变成派生
-    // 克隆，组剪随后按 root 建账认不到克隆，整组反而驱逐不了，留下永久配重。
-    let pruned: CompactionResult | null = null
-    const deficit = measurement.contextTokens - retainTokens
-    if (deficit > 0) {
-      // Issue5：deficit→chars 按 live 面样本混合密度（CJK 重的面同额 token 只需更少字符）
-      // 包二 A1：W_eff 透传 ⇒ 焦点名额按 δ·W_eff 预算收缩（窗未知才回退固化 N）。
-      pruned = host.factor.compactIfNeeded(session, Math.floor(deficit * host.liveCharsPerToken(session)),
-        { windowEffTokens: host.effectiveWindowFor(session) })
-    }
-    let native = { pruned: 0, charsRemoved: 0 }
-    if (trigger === 'context-overflow' || measurement.contextTokens > retainTokens) {
-      native = host.nativePruneToolResults(session)
-    }
-    if (native.pruned > 0) {
-      host.log.info('[argp-factor] 同笔压缩：组剪目标 ' + Math.max(0, deficit) + ' tok → native pruner 二次收紧 '
-        + native.pruned + ' 枚 / ' + native.charsRemoved + ' chars')
-    }
-    let proseResult: CompactionResult | null = null
-    // §9.36 闸二（ctx ≥ windowRatio×声明窗）契约="由调用点保证"：overflow 天然满足
-    // （provider 已拒收）；'pressure' 现由 §9.37 出口闸驱进且线可低至任意 >0（设置
-    // 压缩阈值比例线；占用率线=W_eff 时补检天然成立，2.3.3）——闸二必须在此补检，
-    // LLM 浓缩链不得被自动通路提前触达（审查 F2；手动 compactNow 免闸二不受影响）。
-    const proseGateOk = trigger === 'context-overflow' || measurement.contextTokens >= windowTokens
-    if (declaredKnown && proseGateOk) {
-      try {
-        proseResult = await host.prose.condense(session, agent.options, windowTokens, signal, host.effectiveWindowFor(session))
-      } catch (e) {
-        host.log.warn('[argp-factor-prose] 散文浓缩异常（本轮不处置）：' + (e instanceof Error ? e.message : String(e)))
-      }
-    }
-    // note 只在**真有事务**时刷新：空转（无可剪面且无可浓缩段）也 replace note 会
-    // 让 surface.replaceGeneration 增长——400 恢复钩子会把它误判成"已减量"而重发
-    // 同一超窗请求（并且违背 note 变化时机=压缩时机的前缀纪律）。
-    if (proseResult !== null || pruned !== null) await host.refreshFactorNoteSafe(agent)
-    return proseResult ?? pruned
-  }
-  return null
+  // dispatchDecision 非 null 已蕴含进入条件（overflow 或 declaredKnown）。
+  // 主权闭环：决策缺失（快照异常/window 未知）不得落回任何 LLM 通路（旧双闸发射
+  // 通路已随 C1 退役批整体退场，g5-focus 实锤漏道随之闭合）；
+  // 兜底形 = prune-only 0-LLM 求生剪（dedup+组剪，LLM 杠杆在无决策时禁用）。
+  return await host.compactByDispatch(agent, session,
+    dispatchDecision ?? { form: 'prune-only', reason: 'takeover 兜底：分派决策缺失（快照异常或窗口未知），禁用 LLM 通路' },
+    windowTokens, retainTokens, incomingTokens, signal)
 }
 
 /**
- * §B-2b 接管事务（ARGP_FACTOR_DISPATCH=2）：按分派形态发射，双闸主权在判据表。
+ * §B-2b 接管事务（C1 退役批后唯一发射通路）：按分派形态发射，双闸主权在判据表。
  * 公共前缀：结构去重（宿主再注入旧副本回收，0-LLM）。形态语义：
  *  - prune-only → 组剪 + native 收紧，**不调**浓缩链；
  *  - summarize-then-prune → 先浓缩（dispatchApproved + 分派器输出预算）→ **复测**，

@@ -1,3 +1,21 @@
+/**
+ * 计划接线（B2-3 拆分产物，治理 2026-12-09 §B2 三缝之一：`compactIfNeeded` 族调用面）。
+ *
+ * 本文件收编原 `argp-engine.ts` 组合根的 `compactIfNeeded`（pressure/overflow 双信号
+ * 计划接线：分派快照 → `compactByDispatchPlan` 判据表主权发射）与私有
+ * `compactByDispatch`（§B-2b 接管事务：形态发射 + churn 抑制 +
+ * terminal-b6 计数）——2026-12-09 B2-3 搬家批，行为逐字节冻结、零语义改动（本尊为
+ * `this`⇒`host` 机械替换 + 去缩进两格，抄本脚本拷贝零转录）。发射/抑制/计数语义
+ * 以既有锁面为裁判；组合根只留 override 委托（`this as unknown as CompactPlanHost`
+ * 一张契约，循 `ArgpStatusHost`/`LifecycleHost`/`BudgetHost` 窄宿主先例）。
+ *
+ * C1 退役批（2.5.0，治理 2026-12-09 §C1）：接管成为唯一世界——旧 factor 分发
+ * 发射通路（原 off/shadow 世界的组剪→native→闸二浓缩→note 序列）与影子决策
+ * 文件 sink 整体退场，分派决策无条件走接管事务；决策缺失兜底 prune-only 不变。
+ *
+ * 循环 import 规约（ratchet 9 面）：本文件只依赖叶子模块（dispatch/prose-condenser/
+ * engine/session-state）与 dsh 包，绝不回指组合根。
+ */
 import type { CompactionAgentContext, CompactionResult, CompactionTrigger } from '@deepseek-ai/dsh-compaction';
 import type { Session } from '@deepseek-ai/dsh-session';
 import { type DispatchDecision } from './factor/dispatch.ts';
@@ -53,7 +71,7 @@ export declare function compactIfNeededPlan(host: CompactPlanHost, agent: Compac
 /** 本步已 claim 未落盘的 user 消息估值（轮初专用；其余调用点省略）。 */
 incomingTokens?: number): Promise<CompactionResult | null>;
 /**
- * §B-2b 接管事务（ARGP_FACTOR_DISPATCH=2）：按分派形态发射，双闸主权在判据表。
+ * §B-2b 接管事务（C1 退役批后唯一发射通路）：按分派形态发射，双闸主权在判据表。
  * 公共前缀：结构去重（宿主再注入旧副本回收，0-LLM）。形态语义：
  *  - prune-only → 组剪 + native 收紧，**不调**浓缩链；
  *  - summarize-then-prune → 先浓缩（dispatchApproved + 分派器输出预算）→ **复测**，

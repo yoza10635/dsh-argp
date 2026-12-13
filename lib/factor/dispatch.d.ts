@@ -3,8 +3,8 @@
  *
  * 单次压缩只有四种形态可选：先剪后摘 / 先摘后剪 / 仅剪 / 仅摘；外加两个非形态
  * 终态（none 无事可做 / terminal-b6 物理不可行）。本模块只做**决策**：输入快照、
- * 输出形态+理由，不读会话、不写状态、无 LLM——发射接管（§B-2）与影子日志
- * （ARGP_FACTOR_DISPATCH=1，只记录不改变发射）共用这一个函数。
+ * 输出形态+理由，不读会话、不写状态、无 LLM——C1 退役批（2.5.0）后发射接管（§B-2）
+ * 是唯一消费方（影子日志世界随旧发射通路一并退场）。
  *
  * 判据口径（三域实验锁定，windowscan 2026-11-24）：
  *  - 两个分母各司其职：能不能发摘要求 = **真实上限 W_eff**（物理）；该不该摘 =
@@ -110,19 +110,3 @@ export declare const CHURN_RELEASE_FLOOR_RATIO = 0.05;
  *  5. host prompt 贴窗、留不出像样输出 → 不摘，仅剪求生；下一轮新前缀热起来再判。
  */
 export declare function planForm(s: DispatchSnapshot): DispatchDecision;
-/**
- * §B 分派模式（ARGP_FACTOR_DISPATCH）：
- *  - 未设/其它 ⇒ **'takeover'（2.2.0 裁定：缺省即接管）**——按形态事务（结构去重 →
- *    三形态发射；散文双闸主权移交判据表）。三域实机验收 + 混合世界反例（exclude
- *    分类器必须与接管同进退）背书；
- *  - '0' ⇒ 'off'：显式退回旧双闸世界（逃生口；配 legacy 对照评测/故障回退）；
- *  - '1' ⇒ 'shadow'：只记录决策（日志+文件 sink），不改变发射（用户自发诊断/回归取证）。
- */
-export type DispatchMode = 'off' | 'shadow' | 'takeover';
-export declare function resolveDispatchMode(env?: Record<string, string | undefined>): DispatchMode;
-/**
- * 影子决策落盘路径（ARGP_FACTOR_DISPATCH_LOG）：DSH CLI 的 logger 不进 harness 的
- * stdout/stderr 采集面，实机三域对照必须走文件 sink（§D 影子同口径）。未设 ⇒
- * 仅走 this.log（开发环境肉眼可见），不落盘。
- */
-export declare function resolveDispatchShadowLogPath(env?: Record<string, string | undefined>): string | undefined;
