@@ -25,7 +25,8 @@ import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import { sessionEvents } from '../src/log-access.ts'
 import { FACTOR_COMPACTED_MARKER } from '../src/constants.ts'
@@ -95,8 +96,8 @@ function appendOrphanR(session: Session, turn: number, callId: string, resultTex
   } as never, { surfaceOp: 'append' })
 }
 
-function makeSession(id: string): Session {
-  const session = Session.create(SessionId(id))
+async function makeSession(id: string): Promise<Session> {
+  const session = await mkSession(id)
   session.append('system/message', { content: 'p6iii persona' } as never, { surfaceOp: 'append' })
   return session
 }
@@ -135,7 +136,7 @@ function devCount(session: Session): number {
 
 test('T1 召回对轮闭合后进剪序；在轮 recall R 轮内保护（EV1+EV1b 锁，2026-11-17 P1 修订）', async () => {
   const { internals } = await boot()
-  const session = makeSession('p6iii-recall')
+  const session = await makeSession('p6iii-recall')
   internals.bindSession(session)
   // 旧轮（closed）：正常 bash R + recall_history R（裁定 2：闭合轮召回对无条件进剪序——
   // r0 文本提及焦点文档，focalNonRegenerable 硬保护位被裁定 2 摘除仍须照剪；EV1b 变异=还原 hard 即红。
@@ -165,7 +166,7 @@ test('T1 召回对轮闭合后进剪序；在轮 recall R 轮内保护（EV1+EV1
 
 test('T2 中断轮半截 A 强制驱逐，user 消息保留（EV2 锁）', async () => {
   const { internals } = await boot()
-  const session = makeSession('p6iii-halfa')
+  const session = await makeSession('p6iii-halfa')
   internals.bindSession(session)
   appendUser(session, '中断轮任务', 2)
   appendHalfA(session, 2, 'cX', 'bash', '{"command":"npm run build"}')
@@ -183,7 +184,7 @@ test('T2 中断轮半截 A 强制驱逐，user 消息保留（EV2 锁）', async
 
 test('T3 孤儿 R 强制驱逐（EV2 锁）', async () => {
   const { internals } = await boot()
-  const session = makeSession('p6iii-orphan')
+  const session = await makeSession('p6iii-orphan')
   internals.bindSession(session)
   appendUser(session, '孤儿轮', 2)
   // issuer A 从未存在：interrupted-merge 后 A 被先行事务带走、R 滞留
@@ -200,7 +201,7 @@ test('T3 孤儿 R 强制驱逐（EV2 锁）', async () => {
 
 test('T4 半截 A 的已应答 R 同行驱逐（EV3 锁：不同行即孤儿化）', async () => {
   const { internals } = await boot()
-  const session = makeSession('p6iii-companion')
+  const session = await makeSession('p6iii-companion')
   internals.bindSession(session)
   // 半截 A 与其已应答 R 同在焦点轮（closed）：R 是 focalNonRegenerable 硬保护成员——
   // soft 通道进不了剪序，companion 同行是它入事务的唯一通道。同 A 带未应答 call（半截）。

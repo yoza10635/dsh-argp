@@ -16,7 +16,8 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { compactionSummaryText, estimateSurfaceRelease, type ReportKind } from '../src/compaction-report.ts'
 
 // 五元全档（TXN-16 勘误：injection-dedupe/in-place-slim 两枚此前不入循环面）。
@@ -42,8 +43,8 @@ test('compactionSummaryText：必带「原文还在、可找回」的安全感�
   }
 })
 
-test('estimateSurfaceRelease：CJK 内容不按 4 字/token 低估', () => {
-  const session = Session.create(SessionId('report-release'))
+test('estimateSurfaceRelease：CJK 内容不按 4 字/token 低估', async () => {
+  const session = await mkSession('report-release')
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   const zh = '上下文压缩'.repeat(100) // 500 个汉字 ⇒ 1.7 口径 ≈ 295 tok；4 字口径只有 125
   const ev = session.append('assistant/message', {

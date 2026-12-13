@@ -2,7 +2,6 @@ import type { Context, Volatile } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 import { CompactionEngine } from '@deepseek-ai/dsh-compaction';
 import type { CompactionAgentContext, CompactionResult, CompactionTrigger, ManualCompactAgentContext } from '@deepseek-ai/dsh-compaction';
-import * as dshSession from '@deepseek-ai/dsh-session';
 import type { Session } from '@deepseek-ai/dsh-session';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { CommandId } from '@deepseek-ai/dsh-commands';
@@ -188,7 +187,7 @@ export declare class Engine extends CompactionEngine implements LifecycleHost, B
     /** context-overflow 恢复：每个 agent 的重试计数（assistant/message 成功或 idle 时重置）。 */
     readonly overflowRetries: WeakMap<Agent, number>;
     /** session → agent 映射，供成功后重置重试计数（agent loop 上下文经 session/event 取不到 agent）。 */
-    readonly overflowAgents: WeakMap<dshSession.Session, Agent>;
+    readonly overflowAgents: WeakMap<Session, Agent>;
     /** 最近一次请求的真实 prompt token（usage.inputTokens + cacheReadTokens + cacheWriteTokens，
      *  provider 回报，与 UI ContextMeter 分子同口径）。
      *  pressure check 用它锚定 + 增量估算，替代 tokenMeter 的 chars/4 启发式（低估 30%+，
@@ -198,12 +197,12 @@ export declare class Engine extends CompactionEngine implements LifecycleHost, B
     /** 声明窗口缓存（session → 适配器声明的 contextWindow，来自 request/context 事件）。
      *  真环境联调实证：物理窗口探测（llama.cpp n_ctx=262144）与声明窗口（32000）
      *  在 pre-step 时刻可能错位，声明值缺失时宁可跳过检查也不用物理口径。 */
-    readonly declaredContextWindows: WeakMap<dshSession.Session, number>;
+    readonly declaredContextWindows: WeakMap<Session, number>;
     /** §A observedCap（session → 从数字型 400 报文学到的**真实**上下文上限）。
      *  仅当 provider 在 400 里报了真实 max（如 OpenAI "maximum context length is N tokens"）
      *  才落账；未知 ⇒ 有效窗退回声明（行为不变）。用于 `W_eff = min(声明, observedCap)`，
      *  修「声明窗 > 真实上限 ⇒ 压力/散文闸永不触发」的死锁。 */
-    readonly observedContextWindows: WeakMap<dshSession.Session, number>;
+    readonly observedContextWindows: WeakMap<Session, number>;
     /** 锚点：lastRealPromptTokens 已覆盖的 surface 最大 seq（其后新增内容需增量估算）。 */
     get lastRealAnchorSeq(): number;
     set lastRealAnchorSeq(v: number);
@@ -217,7 +216,7 @@ export declare class Engine extends CompactionEngine implements LifecycleHost, B
     /** 本次请求声明的输出预算（`agent/request` 捕获；适配器的钳制发生在其后，故这里拿到的是请求值）。
      *  2.3.3 起唯一消费者 = 钳制双闸门护栏判据；2.3.3 出口闸占用率线不再探测输出预算
      *  （原三源档②）。 */
-    readonly requestMaxTokens: WeakMap<dshSession.Session, number>;
+    readonly requestMaxTokens: WeakMap<Session, number>;
     session: Session | null;
     /** 会话运行时状态分桶（1-1）：stateOf 懒建；rt = 当前焦点会话的桶（bindRuntimeState 换装）。 */
     private readonly sessionStates;

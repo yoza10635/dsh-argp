@@ -240,7 +240,8 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import { sessionEvents, eventText } from '../src/log-access.ts'
 
@@ -270,7 +271,7 @@ async function runOnce(id: string): Promise<string[]> {
   // windowTokens 显式放大：prose 闸二不满足 → 不触 LLM 通路，纯剪枝发射可确定性对照。
   await ctx.plugin(ArgpEngine, { windowTokens: 100_000, retainTokens: 50, recencyGuard: 0, maxPasses: 8 })
   const engine = ctx.compaction as ArgpEngine
-  const session = Session.create(SessionId(id))
+  const session = await mkSession(id)
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   ;(engine as unknown as { declaredContextWindows: WeakMap<Session, number> }).declaredContextWindows.set(session, 64_000)
   ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)

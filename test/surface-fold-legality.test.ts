@@ -15,7 +15,8 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { assertReleasedV4Relationships } from '@deepseek-ai/dsh-session-format-v3-to-v4'
 import { pruneIntervals, type PruneTxHost } from '../src/prune-tx.ts'
 import { sessionEvents } from '../src/log-access.ts'
@@ -114,8 +115,8 @@ function pruneGroupToCheckpoint(session: Session, group: { aSeq: number; rSeq: n
   assert.notEqual(result, null, 'user 检查点事务必须成功落盘')
 }
 
-test('宿主 oracle 正向：轮间隙（手动 /compact）压缩后日志可被宿主加载', () => {
-  const session = Session.create(SessionId('fold-gap-ok'))
+test('宿主 oracle 正向：轮间隙（手动 /compact）压缩后日志可被宿主加载', async () => {
+  const session = await mkSession('fold-gap-ok')
   const group = seedTurn(session, 4000)
   assert.equal(sessionEvents(session).at(-1)?.type, 'turn/end', '前置：轮间隙')
   pruneGroupToCheckpoint(session, group, 'ARGP 压缩检查点')
@@ -127,16 +128,16 @@ test('宿主 oracle 正向：轮间隙（手动 /compact）压缩后日志可被
   )
 })
 
-test('宿主 oracle 正向：轮内（自动 pre-step）压缩后日志可被宿主加载', () => {
-  const session = Session.create(SessionId('fold-inturn-ok'))
+test('宿主 oracle 正向：轮内（自动 pre-step）压缩后日志可被宿主加载', async () => {
+  const session = await mkSession('fold-inturn-ok')
   const group = seedTurn(session, 4000)
   session.append('turn/start', { turn: 2 } as never)
   pruneGroupToCheckpoint(session, group, 'ARGP 压缩检查点')
   assertHostLoadable(session)
 })
 
-test('宿主 oracle 阴性对照：轮间隙手工补一枚 tool/result replace ⇒ 宿主必须整档拒载', () => {
-  const session = Session.create(SessionId('fold-gap-poison'))
+test('宿主 oracle 阴性对照：轮间隙手工补一枚 tool/result replace ⇒ 宿主必须整档拒载', async () => {
+  const session = await mkSession('fold-gap-poison')
   const group = seedTurn(session, 4000)
   // 直接走 Session.append 复刻 2.2.1 的毒形态：写入侧只校验 content-only
   // （宿主 v4 写入侧 SurfaceManager 的 assertToolResultRewrite），**不校验轮**——
@@ -156,14 +157,14 @@ test('宿主 oracle 阴性对照：轮间隙手工补一枚 tool/result replace 
   )
 })
 
-test('§8-12 正向：倒挂 claim（start>end）+ 同形 replace 是宿主契约内合法形态，加载链必须接受', () => {
+test('§8-12 正向：倒挂 claim（start>end）+ 同形 replace 是宿主契约内合法形态，加载链必须接受', async () => {
   // 复刻归并臂（factor/engine.ts reclaimStubRuns）产生倒挂的真实机理：早先事务剪**靠后**
   // 区段（墓碑 seq 小、落位靠后），晚些事务剪**靠前**区段（墓碑 seq 大、落位靠前）⇒
   // 面上相邻同文游程序 [大seq, 小seq]，prune-tx 取面序首尾 ⇒ shadowedRange 数值倒挂。
   // 宿主契约（dsh-compaction types.ts）明文：shadowedRange 是面位置区间，start 可以大于
   // end。本例钉「宿主今天容忍倒挂」为回归事实——排序式"修复"会打死配对/整档拒载，
   // 任何人改发射前必须先过这条锁。
-  const session = Session.create(SessionId('fold-inverted-claim'))
+  const session = await mkSession('fold-inverted-claim')
   // 单轮内两个**相邻**协议组（两 step），剪完后两枚墓碑在面上直接相邻。
   session.append('turn/start', { turn: 1 } as never)
   session.append('step/start', { turn: 1, step: 1 } as never)

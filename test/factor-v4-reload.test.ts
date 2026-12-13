@@ -27,7 +27,9 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Session, SessionId, KNOWN_SESSION_EVENT_TYPES } from '@deepseek-ai/dsh-session'
+import { KNOWN_SESSION_EVENT_TYPES } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
+import type { Session } from '@deepseek-ai/dsh-session'
 import { sessionFormatCatalog as formatCatalog } from '@deepseek-ai/dsh-session-format-catalog'
 import { assertReleasedV4Relationships, assertV4RowAdmission } from '@deepseek-ai/dsh-session-format-v3-to-v4'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -139,8 +141,8 @@ function makeTxHost(): PruneTxHost {
 // ①②③ 正控：prune-tx 三种区间形态的发射产物都必须过宿主加载链
 // ---------------------------------------------------------------------------
 
-test('① 单节点区间：pruneIntervals 发射的日志经宿主完整加载链通过', () => {
-  const session = Session.create(SessionId('factor-v4-reload-single'))
+test('① 单节点区间：pruneIntervals 发射的日志经宿主完整加载链通过', async () => {
+  const session = await mkSession('factor-v4-reload-single')
   const { uSeq } = buildV4CompressibleTurn(session, 1, 'c1', 'u1:' + 'x'.repeat(400))
   // 压缩事务发生在下一轮已开启时——与真实压缩同构（被剪轮已闭、requireTurn 需开放轮）。
   session.append('turn/start', { turn: 2 })
@@ -151,8 +153,8 @@ test('① 单节点区间：pruneIntervals 发射的日志经宿主完整加载�
   reloadThroughHostLoadChain(session)
 })
 
-test('② 多区间（跨两轮）：summary 总跨度 span + 逐区间 shadow-price 相邻，加载链通过', () => {
-  const session = Session.create(SessionId('factor-v4-reload-multi'))
+test('② 多区间（跨两轮）：summary 总跨度 span + 逐区间 shadow-price 相邻，加载链通过', async () => {
+  const session = await mkSession('factor-v4-reload-multi')
   const t1 = buildV4CompressibleTurn(session, 1, 'c1', 'u1:' + 'x'.repeat(400))
   const t2 = buildV4CompressibleTurn(session, 2, 'c2', 'u2:' + 'y'.repeat(400))
   session.append('turn/start', { turn: 3 })
@@ -169,8 +171,8 @@ test('② 多区间（跨两轮）：summary 总跨度 span + 逐区间 shadow-p
   reloadThroughHostLoadChain(session)
 })
 
-test('③ 整轮区间 [u..r]：单条 checkpoint 墓碑整段 replace（factor 组剪生产形态），加载链通过', () => {
-  const session = Session.create(SessionId('factor-v4-reload-whole-turn'))
+test('③ 整轮区间 [u..r]：单条 checkpoint 墓碑整段 replace（factor 组剪生产形态），加载链通过', async () => {
+  const session = await mkSession('factor-v4-reload-whole-turn')
   const { uSeq, aSeq, rSeq } = buildV4CompressibleTurn(session, 1, 'c1', 'u1:' + 'x'.repeat(400))
   session.append('turn/start', { turn: 2 })
 
@@ -192,8 +194,8 @@ test('③ 整轮区间 [u..r]：单条 checkpoint 墓碑整段 replace（factor 
 // 负控：issue 旧 bug 形态必须被加载链拒绝（判别力证明）
 // ---------------------------------------------------------------------------
 
-test('负控：replace 先于 summary 且 seqs 只含被替换原子 ⇒ 宿主逐字拒绝（issue 报的 stored log is corrupt）', () => {
-  const session = Session.create(SessionId('factor-v4-reload-negctl'))
+test('负控：replace 先于 summary 且 seqs 只含被替换原子 ⇒ 宿主逐字拒绝（issue 报的 stored log is corrupt）', async () => {
+  const session = await mkSession('factor-v4-reload-negctl')
   const { uSeq, rSeq } = buildV4CompressibleTurn(session, 1, 'c1', 'u1:' + 'x'.repeat(400))
   session.append('turn/start', { turn: 2 })
 

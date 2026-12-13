@@ -25,7 +25,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { detectLogReadBackend, eventAt, inspectLogAccess, probeSeqAlignment, sessionEvents } from '../src/log-access.ts'
 
 test('sessionEvents: modern 分支调用 snapshotEvents 且 this 绑定正确', () => {
@@ -60,10 +61,10 @@ test('sessionEvents: 两 API 并存时 modern 分支优先（防 legacy 别名�
   assert.deepEqual([...events], ['modern'], 'snapshotEvents must win when both APIs exist')
 })
 
-test('sessionEvents: 0.2.x 真 Session 走 modern 分支（当前基线实证）', () => {
+test('sessionEvents: 0.2.x 真 Session 走 modern 分支（当前基线实证）', async () => {
   // 基线是 0.2.x：真 Session 只暴露 snapshotEvents，events getter 已移除。
   // 这条同时是"宿主再次改名/移除 snapshotEvents"的哨兵——届时本测试先炸。
-  const session = Session.create(SessionId('session-events-compat'))
+  const session = await mkSession('session-events-compat')
   assert.equal(typeof session.snapshotEvents, 'function',
     'precondition: 0.2.x Session exposes snapshotEvents')
   assert.equal(typeof (session as { events?: unknown }).events, 'undefined',
@@ -108,8 +109,8 @@ test('sessionEvents: 两 API 皆无 → throw 明确的版本兼容错误', () =
   )
 })
 
-test('detectLogReadBackend: 判别集中在一处（modern / legacy / 皆无）', () => {
-  const real = Session.create(SessionId('log-read-backend'))
+test('detectLogReadBackend: 判别集中在一处（modern / legacy / 皆无）', async () => {
+  const real = await mkSession('log-read-backend')
   assert.equal(detectLogReadBackend(real), 'snapshotEvents', 'real Session must be detected as modern')
 
   const legacy = { seq: 0, events: Object.freeze([]) } as unknown as Session
@@ -118,8 +119,8 @@ test('detectLogReadBackend: 判别集中在一处（modern / legacy / 皆无）'
   assert.equal(detectLogReadBackend({} as unknown as Session), null, 'neither API must report null')
 })
 
-test('eventAt: 按 seq 取事件，越界返回 undefined（与宿主同义）', () => {
-  const session = Session.create(SessionId('log-read-event-at'))
+test('eventAt: 按 seq 取事件，越界返回 undefined（与宿主同义）', async () => {
+  const session = await mkSession('log-read-event-at')
   session.append('turn/start', { turn: 1 })
   session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'hi' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
 
@@ -129,8 +130,8 @@ test('eventAt: 按 seq 取事件，越界返回 undefined（与宿主同义）',
   assert.equal(eventAt(session, 0), sessionEvents(session)[0], 'eventAt must read the same single snapshot')
 })
 
-test('inspectLogAccess: boot 探针报告后端与日志长度；缺 API 时报可行动错误', () => {
-  const session = Session.create(SessionId('log-read-inspect'))
+test('inspectLogAccess: boot 探针报告后端与日志长度；缺 API 时报可行动错误', async () => {
+  const session = await mkSession('log-read-inspect')
   session.append('turn/start', { turn: 1 })
   assert.deepEqual(inspectLogAccess(session), { backend: 'snapshotEvents', length: 1 })
 
@@ -146,8 +147,8 @@ test('inspectLogAccess: boot 探针报告后端与日志长度；缺 API 时报�
 // eventAt(seq) + 事件自带 seq 字段对账。分叉形态（fork 继承前缀/重编号）用 stub 实证，
 // 真宿主判 aligned（当前基线事实）。
 
-test('probeSeqAlignment: 真宿主 aligned（seq 从 0 连续、eventAt 读同一快照）', () => {
-  const session = Session.create(SessionId('seq-align-real'))
+test('probeSeqAlignment: 真宿主 aligned（seq 从 0 连续、eventAt 读同一快照）', async () => {
+  const session = await mkSession('seq-align-real')
   session.append('turn/start', { turn: 1 })
   session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'hi' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
   assert.deepEqual(probeSeqAlignment(session), {
@@ -185,12 +186,12 @@ test('probeSeqAlignment: 下标对齐但宿主 eventAt 解析分叉，同样判 
   assert.equal(r.aligned, false, 'eventAt 与快照对象同一性断裂必须判分叉')
 })
 
-test('probeSeqAlignment: 宿主无 eventAt / 空日志如实 checked:false（不造假绿也不假红）', () => {
+test('probeSeqAlignment: 宿主无 eventAt / 空日志如实 checked:false（不造假绿也不假红）', async () => {
   const noResolver = { snapshotEvents: () => Object.freeze([{ type: 'turn/start', seq: 0, time: 1, data: { turn: 1 } }]) } as unknown as Session
   assert.deepEqual(probeSeqAlignment(noResolver), {
     checked: false, aligned: true, length: 1, headSeq: 0, tailSeq: 0,
   })
-  const empty = Session.create(SessionId('seq-align-empty'))
+  const empty = await mkSession('seq-align-empty')
   assert.deepEqual(probeSeqAlignment(empty), {
     checked: false, aligned: true, length: 0, headSeq: undefined, tailSeq: undefined,
   })

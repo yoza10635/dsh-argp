@@ -10,7 +10,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { ArgpEngine } from '../src/argp-engine.ts'
@@ -26,8 +27,8 @@ async function bootFactor(): Promise<{ ctx: Context; engine: ArgpEngine }> {
   return { ctx, engine: ctx.compaction as unknown as ArgpEngine }
 }
 
-function makeSession(id: string): Session {
-  const session = Session.create(SessionId(id))
+async function makeSession(id: string): Promise<Session> {
+  const session = await mkSession(id)
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   return session
 }
@@ -74,7 +75,7 @@ test('CT3 混排：分量加权和精确可加（锁口径=同一 κ 常数）',
 
 test('CT4 anchored 判定面锁（不变量①）：锚点基数零动，latin 增量逐字同旧口径', async () => {
   const { engine } = await bootFactor()
-  const s = makeSession('cjk-anchor')
+  const s = await makeSession('cjk-anchor')
   const host = engine as unknown as BudgetHost
   appendUser(s, 1, LATIN)
   const st = engine.stateOf(s)
@@ -92,16 +93,16 @@ test('CT4 anchored 判定面锁（不变量①）：锚点基数零动，latin �
 
 test('CT5 liveBlend 密度：latin surface 精确回 3.5；CJK surface 落入 (κ, 3.5)；recall 预算随密度收缩', async () => {
   const { engine } = await bootFactor()
-  const lat = makeSession('cjk-blend-lat')
+  const lat = await makeSession('cjk-blend-lat')
   appendUser(lat, 1, LATIN.repeat(20))
-  const cjkS = makeSession('cjk-blend-cjk')
+  const cjkS = await makeSession('cjk-blend-cjk')
   appendUser(cjkS, 1, CJK.repeat(20))
   const stLat = visibleCharStats(lat)
   const stCjk = visibleCharStats(cjkS)
   assert.equal(stCjk.cjk, stCjk.chars)
   assert.ok(stLat.cjk === 0)
   // 空 surface 与 latin surface 精确回退常数密度（floor 不抖）
-  assert.equal(liveBlendCharsPerToken(makeSession('cjk-blend-empty'), 3.5), 3.5)
+  assert.equal(liveBlendCharsPerToken(await makeSession('cjk-blend-empty'), 3.5), 3.5)
   assert.equal(liveBlendCharsPerToken(lat, 3.5), 3.5)
   const blendCjk = liveBlendCharsPerToken(cjkS, 3.5)
   // 纯 CJK 面 blend=chars/(chars/1.7) 理论值恰=κ，浮点可微落于 κ 之下——用 ε 容差防偶发红（ADV-9）
@@ -113,7 +114,7 @@ test('CT5 liveBlend 密度：latin surface 精确回 3.5；CJK surface 落入 (�
 
 test('CT6 b6RiskSummary：CJK 不可剪面按 κ 折算（触发线较旧口径提前）', async () => {
   const { ctx, engine } = await bootFactor()
-  const s = makeSession('cjk-b6')
+  const s = await makeSession('cjk-b6')
   s.append('request/context', { contextWindow: 1000 } as never)
   const evs = s.snapshotEvents()
   ;(ctx as unknown as { emit: (n: string, ...a: unknown[]) => void }).emit('session/event', s, evs[evs.length - 1])

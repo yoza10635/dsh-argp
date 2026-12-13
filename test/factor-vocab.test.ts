@@ -21,7 +21,8 @@ import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import { FactorEngine, VOCAB_NOTE_MARKER } from '../src/factor/engine.ts'
 import { sessionEvents } from '../src/log-access.ts'
@@ -50,8 +51,8 @@ function appendGroup(session: Session, turn: number, callId: string, tool: strin
   } as never, { surfaceOp: 'append' })
 }
 
-function makeSession(id: string): Session {
-  const session = Session.create(SessionId(id))
+async function makeSession(id: string): Promise<Session> {
+  const session = await mkSession(id)
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   return session
 }
@@ -129,7 +130,7 @@ function surfaceNoteSeqs(session: Session): number[] {
 
 test('首注：steer notice 一条词表 note；宿主归类 X（进请求不参剪）；note 不入被剪账本', async () => {
   const { internals, factor } = await bootFactor()
-  const session = makeSession('vocab-first')
+  const session = await makeSession('vocab-first')
   internals.bindSession(session)
   prunedReadPair(session, factor)
   const prunesBefore = (sessionEvents(session) as unknown as Array<{ type: string }>).filter(e => e.type === 'compaction/prune').length
@@ -160,7 +161,7 @@ test('首注：steer notice 一条词表 note；宿主归类 X（进请求不参
 
 test('epoch 未变 = 零写入（steer 不再动用、日志一字不多）（VV1 锁）', async () => {
   const { internals, factor } = await bootFactor()
-  const session = makeSession('vocab-idle')
+  const session = await makeSession('vocab-idle')
   internals.bindSession(session)
   prunedReadPair(session, factor)
   await factor.refreshVocabularyNote(session, steerSpyOf(session, { n: 0 }))
@@ -174,7 +175,7 @@ test('epoch 未变 = 零写入（steer 不再动用、日志一字不多）（VV
 
 test('epoch 变化：单节点 replace 原地重写，surface 恒恰一条（VV4 锁）', async () => {
   const { internals, factor } = await bootFactor()
-  const session = makeSession('vocab-update')
+  const session = await makeSession('vocab-update')
   internals.bindSession(session)
   prunedReadPair(session, factor)
   await factor.refreshVocabularyNote(session, steerSpyOf(session, { n: 0 }))
@@ -196,7 +197,7 @@ test('epoch 变化：单节点 replace 原地重写，surface 恒恰一条（VV4
 
 test('resume：新引擎实例按 marker 找回指针；epoch 一致时零动作零 steer（VV2 锁）', async () => {
   const { internals, factor } = await bootFactor()
-  const session = makeSession('vocab-resume')
+  const session = await makeSession('vocab-resume')
   internals.bindSession(session)
   prunedReadPair(session, factor)
   await factor.refreshVocabularyNote(session, steerSpyOf(session, { n: 0 }))
@@ -210,7 +211,7 @@ test('resume：新引擎实例按 marker 找回指针；epoch 一致时零动作
 
 test('找回判据只认 marker 前缀：他引擎 note 不背锅（VV3 锁）', async () => {
   const { internals, factor } = await bootFactor()
-  const session = makeSession('vocab-marker')
+  const session = await makeSession('vocab-marker')
   internals.bindSession(session)
   prunedReadPair(session, factor)
   await factor.refreshVocabularyNote(session, steerSpyOf(session, { n: 0 }))

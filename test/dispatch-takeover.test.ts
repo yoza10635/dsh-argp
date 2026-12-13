@@ -13,7 +13,8 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import { ProseCondenser, PROSE_CHECKPOINT_PREFIX } from '../src/factor/prose-condenser.ts'
 import { FactorEngine, type FactorEngineHost } from '../src/factor/engine.ts'
@@ -69,7 +70,7 @@ async function boot(config: Record<string, unknown> = {}): Promise<{ ctx: Contex
 
 test('§B-2a 结构去重：宿主再注入旧副本整节点离场，每 kind 保留最新；幂等', async () => {
   const { host, factor } = await boot({ windowTokens: 100_000, retainTokens: 50 })
-  const session = Session.create(SessionId('dedup-1'))
+  const session = await mkSession('dedup-1')
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   host.bindSession(session)
   appendUser(session, '开始任务')
@@ -90,7 +91,7 @@ test('§B-2a 结构去重：宿主再注入旧副本整节点离场，每 kind �
 
 test('§C 分派器核准跳闸一：占比不过旧闸一时，approved 仍浓缩；未核准字节不变', async () => {
   const { ctx, engine } = await boot({ windowTokens: 100_000, retainTokens: 50 })
-  const session = Session.create(SessionId('gate-bypass'))
+  const session = await mkSession('gate-bypass')
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
   for (let t = 1; t <= 3; t++) appendUser(session, '轮次 ' + t + ' 的散文内容 ' + 'x'.repeat(200), t)
@@ -115,7 +116,7 @@ test('§B-2b takeover prune-only：按形态发射且不触浓缩链；决策落
   process.env['ARGP_FACTOR_DISPATCH_LOG'] = logf
   try {
     const { engine } = await boot({ windowTokens: 100_000, retainTokens: 50 })
-    const session = Session.create(SessionId('tko-prune'))
+    const session = await mkSession('tko-prune')
     session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
     ;(engine as unknown as { declaredContextWindows: WeakMap<Session, number> }).declaredContextWindows.set(session, 64_000)
     ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
@@ -143,7 +144,7 @@ test('§B-2b takeover prune-only：按形态发射且不触浓缩链；决策落
 
 test('§B-2b terminal-b6 连续计数：第 3 轮起不空转（求生剪也停），计数落桶', async () => {
   const { engine } = await boot({ windowTokens: 1024, retainTokens: 128 })
-  const session = Session.create(SessionId('tko-b6'))
+  const session = await mkSession('tko-b6')
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   ;(engine as unknown as { declaredContextWindows: WeakMap<Session, number> }).declaredContextWindows.set(session, 1024)
   const bind = engine as unknown as { bindSession: (s: Session) => void }
@@ -152,15 +153,15 @@ test('§B-2b terminal-b6 连续计数：第 3 轮起不空转（求生剪也停�
   appendUser(session, 'U'.repeat(5000))
   const st = (engine as unknown as { stateOf: (s: Session) => { b6Streak: number } }).stateOf(session)
   const agent = { session, options: {} } as never
-  const signals = () => new AbortController().signal
+  const signals = async () => new AbortController().signal
   process.env['ARGP_FACTOR_DISPATCH'] = '2'
   try {
-    await engine.compactIfNeeded(agent, 'pressure', signals())
+    await engine.compactIfNeeded(agent, 'pressure', await signals())
     assert.equal(st.b6Streak, 1)
-    await engine.compactIfNeeded(agent, 'pressure', signals())
+    await engine.compactIfNeeded(agent, 'pressure', await signals())
     assert.equal(st.b6Streak, 2)
     const eventsBefore = sessionEvents(session).length
-    const r3 = await engine.compactIfNeeded(agent, 'pressure', signals())
+    const r3 = await engine.compactIfNeeded(agent, 'pressure', await signals())
     assert.equal(st.b6Streak, 3)
     assert.equal(r3, null, '第 3 轮起不空转：不发射任何事务')
     assert.equal(sessionEvents(session).length, eventsBefore, '不空转=零写入')
@@ -173,7 +174,7 @@ test('§G takeover 主权闭环：快照异常决策缺失 ⇒ 兜底 prune-only
   process.env['ARGP_FACTOR_DISPATCH'] = '2'
   try {
     const { engine } = await boot({ windowTokens: 100_000, retainTokens: 50 })
-    const session = Session.create(SessionId('tko-fallback'))
+    const session = await mkSession('tko-fallback')
     session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
     ;(engine as unknown as { declaredContextWindows: WeakMap<Session, number> }).declaredContextWindows.set(session, 64_000)
     ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
@@ -199,7 +200,7 @@ test('§F churn 抑制：上次 prune-only 释放不足地板且入场无新面 
   process.env['ARGP_FACTOR_DISPATCH'] = '2'
   try {
     const { engine } = await boot({ windowTokens: 100_000, retainTokens: 50 })
-    const session = Session.create(SessionId('tko-churn'))
+    const session = await mkSession('tko-churn')
     session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
     ;(engine as unknown as { declaredContextWindows: WeakMap<Session, number> }).declaredContextWindows.set(session, 32_768)
     ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
@@ -232,7 +233,7 @@ test('§F 健康锯齿不误伤：每次事务释放充分（≥地板）时连�
   process.env['ARGP_FACTOR_DISPATCH'] = '2'
   try {
     const { engine } = await boot({ windowTokens: 100_000, retainTokens: 50 })
-    const session = Session.create(SessionId('tko-churn-healthy'))
+    const session = await mkSession('tko-churn-healthy')
     session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
     ;(engine as unknown as { declaredContextWindows: WeakMap<Session, number> }).declaredContextWindows.set(session, 32_768)
     ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
@@ -258,7 +259,7 @@ test('§F 摘要 no-op 不清 churn 账：浓缩断供轮保留旧账，浅剪�
   process.env['ARGP_FACTOR_DISPATCH'] = '2'
   try {
     const { engine } = await boot({ windowTokens: 100_000, retainTokens: 50 })
-    const session = Session.create(SessionId('tko-churn-noop'))
+    const session = await mkSession('tko-churn-noop')
     session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
     ;(engine as unknown as { declaredContextWindows: WeakMap<Session, number> }).declaredContextWindows.set(session, 32_768)
     ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
@@ -316,12 +317,12 @@ test('§G approved 走上下文装配：system 前缀+区原文+尾指令+tools+
     },
   }
   const shimCtx = { logger: ctx.logger, get: (n: string) => n === 'llm' ? llmStub : undefined } as never
-  const session = Session.create(SessionId('ctx-assembly'))
+  const session = await mkSession('ctx-assembly')
   session.append('system/message', {
     message: { role: 'system', content: [{ type: 'text', text: 'persona prefix' }] },
   } as never, { surfaceOp: 'append' })
   ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
-  session.append('request/header', {
+  session.append('request/header', { reason: 'change' as never,
     header: { config: { provider: 'hdr-p', model: 'hdr-m', reasoningEffort: 'medium' }, tools: [{ name: 'read', description: 'd', parameters: {} }] },
   } as never)
   for (let t = 1; t <= 3; t++) appendUser(session, '轮次 ' + t + ' 的散文内容 ' + 'x'.repeat(200), t)
@@ -370,10 +371,10 @@ test('§G 头原子入队：span 前的领头检查点随前缀入请求（wire 
     },
   }
   const shimCtx = { logger: ctx.logger, get: (n: string) => n === 'llm' ? llmStub : undefined } as never
-  const session = Session.create(SessionId('ctx-headatom'))
+  const session = await mkSession('ctx-headatom')
   session.append('system/message', { message: { role: 'system', content: [{ type: 'text', text: 'persona prefix' }] } } as never, { surfaceOp: 'append' })
   ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
-  session.append('request/header', { header: { config: { provider: 'hdr-p', model: 'hdr-m', reasoningEffort: 'medium' } } } as never)
+  session.append('request/header', { reason: 'change' as never, header: { config: { provider: 'hdr-p', model: 'hdr-m', reasoningEffort: 'medium' } } } as never)
   // 领头历史浓缩节点：excluded+可吞 → 领头零散文 run「跑空」不入 span（g4 实锤 @209
   // 的 msg#1 分叉源）——但它就在 wire 上，回放必须带上。
   session.append('user/message', {
@@ -411,10 +412,10 @@ test('§G 未授权路径形状不变：重建 transcript（U: 前缀）+ 无 to
     },
   }
   const shimCtx = { logger: ctx.logger, get: (n: string) => n === 'llm' ? llmStub : undefined } as never
-  const session = Session.create(SessionId('ctx-legacy'))
+  const session = await mkSession('ctx-legacy')
   session.append('system/message', { message: { role: 'system', content: [{ type: 'text', text: 'persona prefix' }] } } as never, { surfaceOp: 'append' })
   ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
-  session.append('request/header', { header: { config: { provider: 'hdr-p', model: 'hdr-m' } } } as never)
+  session.append('request/header', { reason: 'change' as never, header: { config: { provider: 'hdr-p', model: 'hdr-m' } } } as never)
   for (let t = 1; t <= 3; t++) appendUser(session, '轮次 ' + t + ' 的散文内容 ' + 'x'.repeat(400), t)
   const prose = new ProseCondenser(shimCtx, engine as never, { focalTurns: 1 })
   // 未授权 + 占比过旧闸一（windowTokens 小 ⇒ 触发），走 legacy A 形态
@@ -444,10 +445,10 @@ test("§G form:'host' 不借 approved：宿主装配 + header 路由 + tools 透
     },
   }
   const shimCtx = { logger: ctx.logger, get: (n: string) => n === 'llm' ? llmStub : undefined } as never
-  const session = Session.create(SessionId('ctx-host-form'))
+  const session = await mkSession('ctx-host-form')
   session.append('system/message', { message: { role: 'system', content: [{ type: 'text', text: 'persona prefix' }] } } as never, { surfaceOp: 'append' })
   ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
-  session.append('request/header', {
+  session.append('request/header', { reason: 'change' as never,
     header: { config: { provider: 'hdr-p', model: 'hdr-m' }, tools: [{ name: 'read', description: 'd', parameters: {} }] },
   } as never)
   for (let t = 1; t <= 3; t++) appendUser(session, '轮次 ' + t + ' 的散文内容 ' + 'x'.repeat(400), t)
@@ -480,7 +481,7 @@ test("§G form:'host' 摘要 provider error ⇒ 保原文（null），且不落�
     },
   }
   const shimCtx = { logger: ctx.logger, get: (n: string) => n === 'llm' ? llmStub : undefined } as never
-  const session = Session.create(SessionId('ctx-host-form-error'))
+  const session = await mkSession('ctx-host-form-error')
   session.append('system/message', { message: { role: 'system', content: [{ type: 'text', text: 'persona prefix' }] } } as never, { surfaceOp: 'append' })
   ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
   for (let t = 1; t <= 3; t++) appendUser(session, '轮次 ' + t + ' 的散文内容 ' + 'x'.repeat(400), t)
@@ -504,7 +505,7 @@ test("§G form:'host' 外部取消 + aborted finish ⇒ 抛 AbortError（取消�
     },
   }
   const shimCtx = { logger: ctx.logger, get: (n: string) => n === 'llm' ? llmStub : undefined } as never
-  const session = Session.create(SessionId('ctx-host-form-abort'))
+  const session = await mkSession('ctx-host-form-abort')
   session.append('system/message', { message: { role: 'system', content: [{ type: 'text', text: 'persona prefix' }] } } as never, { surfaceOp: 'append' })
   ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
   for (let t = 1; t <= 3; t++) appendUser(session, '轮次 ' + t + ' 的散文内容 ' + 'x'.repeat(400), t)
@@ -529,7 +530,7 @@ test("§G form:'host' 不绕过散文闸一（未过线仍不浓缩、零 LLM）
     },
   }
   const shimCtx = { logger: ctx.logger, get: (n: string) => n === 'llm' ? llmStub : undefined } as never
-  const session = Session.create(SessionId('ctx-host-form-gate'))
+  const session = await mkSession('ctx-host-form-gate')
   session.append('system/message', { message: { role: 'system', content: [{ type: 'text', text: 'persona prefix' }] } } as never, { surfaceOp: 'append' })
   ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
   for (let t = 1; t <= 3; t++) appendUser(session, '轮次 ' + t + ' 的散文内容 ' + 'x'.repeat(200), t)
@@ -555,7 +556,7 @@ async function mgFixture(id: string) {
     },
   }
   const shimCtx = { logger: ctx.logger, get: (n: string) => n === 'llm' ? llmStub : undefined } as never
-  const session = Session.create(SessionId(id))
+  const session = await mkSession(id)
   session.append('system/message', { message: { role: 'system', content: [{ type: 'text', text: 'persona prefix' }] } } as never, { surfaceOp: 'append' })
   ;(engine as unknown as { bindSession: (s: Session) => void }).bindSession(session)
   const prose = new ProseCondenser(shimCtx, engine as never, { focalTurns: 1 })

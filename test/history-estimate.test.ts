@@ -13,7 +13,8 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { estimateHiddenHistory } from '../src/factor/history-estimate.ts'
 
@@ -29,8 +30,8 @@ function checkpoint(session: Session, shadowSeqs: number[], text = STUB): number
   return (ev as unknown as { seq: number }).seq
 }
 
-test('history-estimate: 桩代表的历史体量（而非桩文本）', () => {
-  const session = Session.create(SessionId('he-origin'))
+test('history-estimate: 桩代表的历史体量（而非桩文本）', async () => {
+  const session = await mkSession('he-origin')
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   const big = 'A'.repeat(7000) // 7000 ASCII 字符 ⇒ 3.5 口径 ≈ 2000 tok
   const origin = session.append('assistant/message', {
@@ -47,8 +48,8 @@ test('history-estimate: 桩代表的历史体量（而非桩文本）', () => {
   assert.ok(est.tokens > 100, '不得退化成桩文本口径')
 })
 
-test('history-estimate: 链式桩解析 + 全局去重（同一历史不被重复计）', () => {
-  const session = Session.create(SessionId('he-chain'))
+test('history-estimate: 链式桩解析 + 全局去重（同一历史不被重复计）', async () => {
+  const session = await mkSession('he-chain')
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   const origin = session.append('assistant/message', {
     stream: [], turn: 1, step: 1,
@@ -64,11 +65,11 @@ test('history-estimate: 链式桩解析 + 全局去重（同一历史不被重�
   assert.equal(est.tokens, Math.ceil(3500 / 3.5))
 })
 
-test('history-estimate: 输入只有最新一枚桩时，不得把中间胖检查点文本也算进历史', () => {
+test('history-estimate: 输入只有最新一枚桩时，不得把中间胖检查点文本也算进历史', async () => {
   // 2026-11-27 rev-search 实测旧实现虚高 3.39×：原文 10,000 字 + 中间检查点 26,000 字全进同一个
   // chars。可达路径真实存在（夹剪组检查点带头尾预览、散文检查点可达 20K，且旧检查点会被后续
   // 散文 span 吞并 ⇒「摘要的摘要」每层多计一层）。旧用例 2 恰好把 ck1 也放进输入集，绕开了这条。
-  const session = Session.create(SessionId('he-fat-chain'))
+  const session = await mkSession('he-fat-chain')
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   const big = 'X'.repeat(10_000)
   const origin = session.append('assistant/message', {

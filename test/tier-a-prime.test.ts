@@ -43,7 +43,8 @@ import type { AgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { LlmAdapter, createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, Message, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { assertReleasedV4Relationships } from '@deepseek-ai/dsh-session-format-v3-to-v4'
 import { ArgpEngine } from '../src/argp-engine.ts'
@@ -231,7 +232,8 @@ function pruneReplacePairs(session: Session): { prune: number; replace: number; 
   const evs = sessionEvents(session) as unknown as { type: string; surfaceOp?: { op?: string } }[]
   return {
     prune: evs.filter(e => e.type === 'compaction/prune').length,
-    replace: evs.filter(e => e.surfaceOp?.op === 'replace').length,
+    // 0.3 宿主 system 头刷 replace 事件不入事务形账（与 bench/lib/analyze.ts 同闸）
+    replace: evs.filter(e => e.surfaceOp?.op === 'replace' && e.type !== 'system/message').length,
     starts: evs.filter(e => e.type === 'compaction/start').length,
     ends: evs.filter(e => e.type === 'compaction/end').length,
   }

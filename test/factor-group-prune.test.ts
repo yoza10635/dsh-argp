@@ -12,7 +12,8 @@ import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createSystemMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import { eventText, sessionEvents } from '../src/log-access.ts'
 import { FACTOR_COMPACTED_MARKER } from '../src/constants.ts'
@@ -31,8 +32,8 @@ async function boot(): Promise<{ ctx: Context; internals: Internals }> {
   return { ctx, internals: ctx.compaction as unknown as Internals }
 }
 
-function makeSession(id: string): Session {
-  const session = Session.create(SessionId(id))
+async function makeSession(id: string): Promise<Session> {
+  const session = await mkSession(id)
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   return session
 }
@@ -101,15 +102,15 @@ function resultOf(session: Session, callId: string): { text: string; seq: number
 
 test('G1 A+R 组整组离场 → 压缩检查点（中性标记、无指针）', async () => {
   const { internals } = await boot()
-  const session = makeSession('group-basic')
+  const session = await makeSession('group-basic')
   internals.bindSession(session)
   appendUser(session, '任务', 1)
   appendGroup(session, 1, 'c1', 'C:/Proj/a.ts', 'OLD CONTENT '.repeat(40))
   appendGroup(session, 2, 'c2', 'C:/Proj/b.ts', 'NEW CONTENT '.repeat(40))
   appendGroup(session, 3, 'c3', 'C:/Proj/focus.ts', 'FOCUS CONTENT')
-  const promptCount = (): number => surfaceEvents(session).filter(e =>
+  const promptCount = async (): Promise<number> => surfaceEvents(session).filter(e =>
     e.type === 'user/message' && (e.data as { source?: { kind?: string } } | undefined)?.source?.kind === 'user').length
-  const usersBefore = promptCount()
+  const usersBefore = await promptCount()
   const result = internals.factor.compactIfNeeded(session, 100_000)
   assert.ok(result !== null, '组剪必须发射事务')
   const texts = surfaceTexts(session)
@@ -123,13 +124,13 @@ test('G1 A+R 组整组离场 → 压缩检查点（中性标记、无指针）',
   for (const c of checkpoints) {
     assert.ok(eventText(session, c.seq).startsWith(FACTOR_COMPACTED_MARKER), '检查点文案=已压缩剪枝次要原子（无指针）')
   }
-  assert.equal(promptCount(), usersBefore, '不新增 user 提示（检查点 source 不是 user）')
+  assert.equal(await promptCount(), usersBefore, '不新增 user 提示（检查点 source 不是 user）')
   assert.ok(!texts.some(t => t.includes('[已剪·因子]') || t.includes('recall_history(')), '零指针/墓碑文本')
 })
 
 test('G2 闭包（2.2.2 打包带走修订）：一个 R 仍 live/hard ⇒ 组不齐，A 与 selected R 都保留活体', async () => {
   const { internals } = await boot()
-  const session = makeSession('group-closure')
+  const session = await makeSession('group-closure')
   internals.bindSession(session)
   appendUser(session, '任务', 1)
   // A 两个 call：c1 普通（可剪），c2 附件（hard）
@@ -183,7 +184,7 @@ test('G2 闭包（2.2.2 打包带走修订）：一个 R 仍 live/hard ⇒ 组�
 
 test('G3 K pack：旧 A+已剪桩组（R 未入选）也被组剪', async () => {
   const { internals } = await boot()
-  const session = makeSession('group-kpack')
+  const session = await makeSession('group-kpack')
   internals.bindSession(session)
   appendUser(session, '任务', 1)
   appendGroup(session, 1, 'c1', 'C:/Proj/a.ts', 'K CONTENT')
@@ -212,7 +213,7 @@ test('G3 K pack：旧 A+已剪桩组（R 未入选）也被组剪', async () => 
 
 test('G4 孤儿 R（issuer 已离场）→ 空 developer，不落 tool 桩', async () => {
   const { internals } = await boot()
-  const session = makeSession('group-orphan')
+  const session = await makeSession('group-orphan')
   internals.bindSession(session)
   appendUser(session, '任务', 1)
   // 无 issuer A 的 tool/result（callId=orphan）
@@ -236,7 +237,7 @@ test('G4 孤儿 R（issuer 已离场）→ 空 developer，不落 tool 桩', asy
 
 test('G5 标签召回：组剪后 recall_history(labels) 仍取回 R 原文', async () => {
   const { ctx, internals } = await boot()
-  const session = makeSession('group-recall')
+  const session = await makeSession('group-recall')
   internals.bindSession(session)
   appendUser(session, '任务', 1)
   appendGroup(session, 1, 'c1', 'C:/Proj/a.ts', 'RECALL-ME CONTENT '.repeat(30))
@@ -251,7 +252,7 @@ test('G5 标签召回：组剪后 recall_history(labels) 仍取回 R 原文', as
 
 test('G6 空 tool/result 克隆仍可 K pack（provenance 判桩，2026-11-13 审查 P0-3）', async () => {
   const { internals } = await boot()
-  const session = makeSession('group-empty-stub')
+  const session = await makeSession('group-empty-stub')
   internals.bindSession(session)
   appendUser(session, '任务', 1)
   session.append('assistant/message', {
@@ -293,7 +294,7 @@ test('G6 空 tool/result 克隆仍可 K pack（provenance 判桩，2026-11-13 �
 
 test('G7 V3 callId（仅 content[0].toolCallId）分组不产生孤儿（审查 P0-4）', async () => {
   const { internals } = await boot()
-  const session = makeSession('group-v3')
+  const session = await makeSession('group-v3')
   internals.bindSession(session)
   appendUser(session, '任务', 1)
   session.append('assistant/message', {
@@ -339,7 +340,7 @@ test('G7 V3 callId（仅 content[0].toolCallId）分组不产生孤儿（审查 
 
 test('G8 附件 R 不得被 forced 组剪吞掉（审查 P0-5）', async () => {
   const { internals } = await boot()
-  const session = makeSession('group-attachment')
+  const session = await makeSession('group-attachment')
   internals.bindSession(session)
   appendUser(session, '任务', 1)
   session.append('assistant/message', {
@@ -367,7 +368,7 @@ test('G8 附件 R 不得被 forced 组剪吞掉（审查 P0-5）', async () => {
 
 test('G9 压缩检查点事件形状可 deriveMessages（宿主 compact-checkpoint）', async () => {
   const { internals } = await boot()
-  const session = Session.create(SessionId('group-dev-shape'))
+  const session = await mkSession('group-dev-shape')
   session.append('system/message', {
     turn: 0, step: 0, message: createSystemMessage('persona'),
   } as never, { surfaceOp: 'append' })
@@ -386,7 +387,7 @@ test('G9 压缩检查点事件形状可 deriveMessages（宿主 compact-checkpoi
 
 test('G10 组区间不连续（A 与 R 夹着官方 X）⇒ 组剪放弃，R 随活体保留（审查 P0-2；2.2.2 空桩分支废止）', async () => {
   const { internals } = await boot()
-  const session = makeSession('group-contiguity')
+  const session = await makeSession('group-contiguity')
   internals.bindSession(session)
   appendUser(session, '任务', 1)
   session.append('assistant/message', {

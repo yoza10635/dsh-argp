@@ -24,7 +24,7 @@ import type {
   ManualCompactAgentContext,
 } from '@deepseek-ai/dsh-compaction'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import * as dshSession from '@deepseek-ai/dsh-session'
+import * as dshStore from '@deepseek-ai/dsh-session-store'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CommandId } from '@deepseek-ai/dsh-commands'
@@ -147,14 +147,15 @@ const DEFAULT_SKIP_PRESETS: readonly string[] = ['minimal']
  * 隐思考 marker 的 ignorable 写入通道（issue #5）。宿主 `session.append()` 的 opts 只
  * 透传 sourceEventSeqs/surfaceOp，写不进 `ignorable`；未知类型不带 ignorable ⇒ 宿主格式
  * 校验整件拒收（触发过隐思考的会话永久拒载，见 CHANGELOG）。唯一公开通道是
- * `appendPluginRecord`（硬写 ignorable、强制 `plugin:` 前缀）。它在 peer 地板 0.2.0-rc.1
- * 与 0.2.3-alpha 线缺席（0.2.2-rc.1 起在位），故走命名空间 import 运行时探测——缺席时
- * 返回 undefined，emitThinkingHide 据此拒写（宁可不隐、绝不写毒），绝不用具名 import
- * （缺导出的宿主上 ESM 链接即崩，整个插件失联，61f93a5 oldest 臂同谱系教训）。
+ * `appendPluginRecord`（硬写 ignorable、强制 `plugin:` 前缀）。宿主 0.3.0 起该通道住在
+ * `@deepseek-ai/dsh-session-store`（Session 具体类同包；0.2 线在 dsh-session，已随
+ * peer 地板 `^0.3.0-rc.1` 出局），故探测命名空间 = store 包。运行时探测而非具名 import
+ * 的纪律不变：通道缺席 ⇒ 返回 undefined，emitThinkingHide 据此拒写（宁可不隐、绝不写
+ * 毒）；store 包本身由 peers/宿主 0.3 线保证在世（具名缺导出即整模块崩载，61f93a5 教训）。
  */
 type PluginRecordWriter = (session: Session, type: string, data: { targets: unknown[] }) => number
 const appendPluginRecordSafe: PluginRecordWriter | undefined =
-  (dshSession as unknown as { appendPluginRecord?: PluginRecordWriter }).appendPluginRecord
+  (dshStore as unknown as { appendPluginRecord?: PluginRecordWriter }).appendPluginRecord
 
 /**
  * factor 压缩的模型侧引导：2.2.3 起动态目录由宿主 `systemPrompt.context` 承担

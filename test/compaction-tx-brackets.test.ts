@@ -26,7 +26,8 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { pruneIntervals } from '../src/prune-tx.ts'
 import type { PruneTxHost } from '../src/prune-tx.ts'
@@ -63,8 +64,8 @@ function makeStubHost(): PruneTxHost {
 }
 
 /** 一个只有两条 user/message 的极小可剪会话：surface = [u1, u2]（无 system 头，故 startIdx=0 不触发受保护头判定）。 */
-function buildPrunableSession(id: string): { session: Session; seqs: number[] } {
-  const session = Session.create(SessionId(id))
+async function buildPrunableSession(id: string): Promise<{ session: Session; seqs: number[] }> {
+  const session = await mkSession(id)
   session.append('turn/start', { turn: 1 })
   const seqs: number[] = []
   for (const text of ['u1:' + 'x'.repeat(400), 'u2:' + 'y'.repeat(400)]) {
@@ -94,8 +95,8 @@ function bracketCounts(session: Session): { starts: number; ends: number; endDat
 // ① 成功 end 之后再抛 ⇒ 不得补第二条 end（守卫回归锁）
 // ---------------------------------------------------------------------------
 
-test('① pruneIntervals：成功 end 之后的语句抛出 ⇒ 恰好一条 end，且不带 error（ended 守卫；旧实现为 2）', () => {
-  const { session, seqs } = buildPrunableSession('tx-brackets-graph-after-end')
+test('① pruneIntervals：成功 end 之后的语句抛出 ⇒ 恰好一条 end，且不带 error（ended 守卫；旧实现为 2）', async () => {
+  const { session, seqs } = await buildPrunableSession('tx-brackets-graph-after-end')
   const host = makeStubHost()
   const intervals = [{ seqs, chars: 800, atoms: [] }]
 
@@ -114,8 +115,8 @@ test('① pruneIntervals：成功 end 之后的语句抛出 ⇒ 恰好一条 end
 // ② 反向对照：成功 end 之前抛 ⇒ 必须补一条带 error 的 end（防守卫过度收紧）
 // ---------------------------------------------------------------------------
 
-test('② pruneIntervals：区间首尾已离面 ⇒ **任何 append 之前**拒发，零事件落盘（2.2.2 落点重导）', () => {
-  const { session, seqs } = buildPrunableSession('tx-brackets-graph-before-end')
+test('② pruneIntervals：区间首尾已离面 ⇒ **任何 append 之前**拒发，零事件落盘（2.2.2 落点重导）', async () => {
+  const { session, seqs } = await buildPrunableSession('tx-brackets-graph-before-end')
   const host = makeStubHost()
   // 故意把区间首 seq 指向一个**不在 surface** 的 seq（turn/start 的 seq=0，非 surface 事件）。
   // 旧行为：start+summary+prune 已落盘，随后 replace 才被写入侧拒 ⇒ **毒 prune 永久留在日志**
@@ -138,8 +139,8 @@ test('② pruneIntervals：区间首尾已离面 ⇒ **任何 append 之前**拒
 // ②b 反向对照（防守卫过度收紧）：落点重导**放行之后**才 throw ⇒ 括号必须闭合
 // ---------------------------------------------------------------------------
 
-test('②b 成功 end 之前 throw（受保护 system head 守卫）⇒ 仍须补一条带 error 的 end', () => {
-  const session = Session.create(SessionId('tx-brackets-system-head'))
+test('②b 成功 end 之前 throw（受保护 system head 守卫）⇒ 仍须补一条带 error 的 end', async () => {
+  const session = await mkSession('tx-brackets-system-head')
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   const seqs: number[] = []
   for (const text of ['u1:' + 'x'.repeat(400), 'u2:' + 'y'.repeat(400)]) {

@@ -18,7 +18,8 @@ import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import { pruneIntervals } from '../src/prune-tx.ts'
 import { createSessionRuntimeState, type SessionRuntimeState } from '../src/session-state.ts'
@@ -37,8 +38,8 @@ async function boot(): Promise<{ engine: ArgpEngine; internals: TestEngine }> {
   return { engine, internals: engine as unknown as TestEngine }
 }
 
-function makeSession(id: string): Session {
-  const session = Session.create(SessionId(id))
+async function makeSession(id: string): Promise<Session> {
+  const session = await mkSession(id)
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   return session
 }
@@ -77,7 +78,7 @@ function prunedReadPair(session: Session, factor: FactorEngine): void {
 
 test('活体事务成功收尾即入账：shadowedSeqs 全数在目录，计数=去重 seq 数', async () => {
   const { internals } = await boot()
-  const session = makeSession('pruned-index-live')
+  const session = await makeSession('pruned-index-live')
   internals.bindSession(session)
   prunedReadPair(session, internals.factor)
   const st = (internals as unknown as { stateOf(s: Session): SessionRuntimeState }).stateOf(session)
@@ -98,7 +99,7 @@ test('活体事务成功收尾即入账：shadowedSeqs 全数在目录，计数=
 
 test('同进程冷重放不双计：重建撞进活体已入账 seq 被幂等吞掉', async () => {
   const { engine, internals } = await boot()
-  const session = makeSession('pruned-index-replay')
+  const session = await makeSession('pruned-index-replay')
   internals.bindSession(session)
   prunedReadPair(session, internals.factor)
   const st = (internals as unknown as { stateOf(s: Session): SessionRuntimeState }).stateOf(session)
@@ -113,7 +114,7 @@ test('同进程冷重放不双计：重建撞进活体已入账 seq 被幂等吞
   assert.equal([...st.prunedNodeIndex.values()][0]?.firstLine, firstLineSample, '重建占位串 (rebuilt from log) 不得覆盖活体真实 firstLine')
 })
 
-test('tombstone-merge 臂 atoms=[] 的明细走日志反查：type/turn 从事件恢复', () => {
+test('tombstone-merge 臂 atoms=[] 的明细走日志反查：type/turn 从事件恢复', async () => {
   // 直接驱动共用咽喉（与桩归并臂同一条 pruneIntervals 路）：intervals 只带 seqs、
   // atoms 置空——元数据必须由日志反查补齐（merge 臂 factor/engine.ts 就是这个形状）。
   const st = createSessionRuntimeState()
@@ -125,7 +126,7 @@ test('tombstone-merge 臂 atoms=[] 的明细走日志反查：type/turn 从事�
     charsPerToken: 3.5,
     telemetryCap: 50,
   }
-  const session = makeSession('pruned-index-merge-arm')
+  const session = await makeSession('pruned-index-merge-arm')
   appendGroup(session, 7, 'c9', 'bash', '{"command":"npm run probe"}', 'OUT ' + 'x'.repeat(300))
   const nodes = [...session.surface.nodes]
   const aSeq = nodes[nodes.length - 2] as number

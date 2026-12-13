@@ -8,7 +8,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { ArgpEngine } from '../src/argp-engine.ts'
@@ -21,8 +22,8 @@ async function bootFactor(): Promise<{ ctx: Context; engine: ArgpEngine }> {
   return { ctx, engine: ctx.compaction as unknown as ArgpEngine }
 }
 
-function makeSession(id: string): Session {
-  const session = Session.create(SessionId(id))
+async function makeSession(id: string): Promise<Session> {
+  const session = await mkSession(id)
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   return session
 }
@@ -59,7 +60,7 @@ const BIG = 'X'.repeat(3000) // 3000 chars ⇒ ceil(3000/3.5)=858 tok
 
 test('B6 正控：不可剪 U 面 ≥0.8×声明窗 ⇒ warn=true 且读数可控', async () => {
   const { ctx, engine } = await bootFactor()
-  const s = makeSession('b6-warn')
+  const s = await makeSession('b6-warn')
   bridgeDeclaredWindow(ctx, s, 1000) // 风险线=800 tok；U 面 858 tok
   appendUser(s, 1, BIG)
   const r = engine.b6RiskSummary(s)
@@ -70,7 +71,7 @@ test('B6 正控：不可剪 U 面 ≥0.8×声明窗 ⇒ warn=true 且读数可�
 
 test('B6 负控一：同不可剪面但声明窗宽大 ⇒ warn=false', async () => {
   const { ctx, engine } = await bootFactor()
-  const s = makeSession('b6-below')
+  const s = await makeSession('b6-below')
   bridgeDeclaredWindow(ctx, s, 10_000) // 线=8000 tok
   appendUser(s, 1, BIG)
   assert.equal(engine.b6RiskSummary(s).warn, false)
@@ -78,7 +79,7 @@ test('B6 负控一：同不可剪面但声明窗宽大 ⇒ warn=false', async ()
 
 test('B6 负控二：大量可剪 R 面（正常压缩场景）不计入不可剪 ⇒ 无提示', async () => {
   const { ctx, engine } = await bootFactor()
-  const s = makeSession('b6-prunable')
+  const s = await makeSession('b6-prunable')
   bridgeDeclaredWindow(ctx, s, 1000) // 线=800 tok；若 R 被误计=不可剪，必误报
   for (let i = 0; i < 4; i++) appendReadGroup(s, 1 + i, 'c' + i, BIG) // 4×3000 chars 全可剪
   const r = engine.b6RiskSummary(s)
@@ -88,7 +89,7 @@ test('B6 负控二：大量可剪 R 面（正常压缩场景）不计入不可�
 
 test('B6 声明窗未知 ⇒ 零告警（宁缺勿错，交 400 兜底网口径）', async () => {
   const { engine } = await bootFactor()
-  const s = makeSession('b6-undeclared')
+  const s = await makeSession('b6-undeclared')
   appendUser(s, 1, BIG)
   const r = engine.b6RiskSummary(s)
   assert.deepEqual(r, { declaredWindow: 0, nonPrunableTokens: 0, ratioPct: 0, warn: false })
@@ -96,10 +97,10 @@ test('B6 声明窗未知 ⇒ 零告警（宁缺勿错，交 400 兜底网口径�
 
 test('B6 状态卡：正控有「B-6 盲区」行、负控二无（zh 渲染）', async () => {
   const { ctx, engine } = await bootFactor()
-  const warnS = makeSession('b6-card-warn')
+  const warnS = await makeSession('b6-card-warn')
   bridgeDeclaredWindow(ctx, warnS, 1000)
   appendUser(warnS, 1, BIG)
-  const okS = makeSession('b6-card-ok')
+  const okS = await makeSession('b6-card-ok')
   bridgeDeclaredWindow(ctx, okS, 1000)
   for (let i = 0; i < 4; i++) appendReadGroup(okS, 1 + i, 'c' + i, BIG)
   const host = engine as unknown as ArgpStatusHost
@@ -113,7 +114,7 @@ test('B6 状态卡：正控有「B-6 盲区」行、负控二无（zh 渲染）'
 
 test('B6 只读红线锁（ADV-6）：b6RiskSummary+卡面渲染对压缩状态零写', async () => {
   const { ctx, engine } = await bootFactor()
-  const s = makeSession('b6-readonly')
+  const s = await makeSession('b6-readonly')
   bridgeDeclaredWindow(ctx, s, 1000)
   appendUser(s, 1, BIG)
   appendReadGroup(s, 1, 'c0', BIG)

@@ -14,13 +14,14 @@ import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import { FactorEngine, VOCAB_NOTE_MARKER } from '../src/factor/engine.ts'
 import { sessionEvents } from '../src/log-access.ts'
 
-function makeSession(id: string): Session {
-  const session = Session.create(SessionId(id))
+async function makeSession(id: string): Promise<Session> {
+  const session = await mkSession(id)
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   return session
 }
@@ -91,7 +92,7 @@ test('同一请求：pre-step 前装配 → 事务收尾刷新 → refreshContex
   const prevSlim = process.env.ARGP_FACTOR_SLIM
   process.env.ARGP_FACTOR_SLIM = 'off'
   const { ctx, internals } = await boot()
-  const session = makeSession('vocab-context-refresh')
+  const session = await makeSession('vocab-context-refresh')
   internals.bindSession(session)
   const sp = (ctx as unknown as {
     systemPrompt: {
@@ -132,7 +133,7 @@ function surfaceHasVocabularyNote(session: Session): boolean {
 
 test('目录携带置信语义：证据被剪既不算确认也不算反驳，复核走召回', async () => {
   const { ctx, internals } = await boot()
-  const session = makeSession('vocab-context-confidence')
+  const session = await makeSession('vocab-context-confidence')
   internals.bindSession(session)
   prunedReadPair(session, internals.factor)
   await internals.refreshFactorNoteSafe({ session })
@@ -146,7 +147,7 @@ test('目录携带置信语义：证据被剪既不算确认也不算反驳，�
 
 test('压缩事务收尾：systemPrompt.context 可见目录，且不再重复写 note', async () => {
   const { ctx, internals } = await boot()
-  const session = makeSession('vocab-context-prune')
+  const session = await makeSession('vocab-context-prune')
   internals.bindSession(session)
   assert.ok(internals.vocabContextRegistered, 'systemPrompt 已挂载时 context 必须注册')
   prunedReadPair(session, internals.factor)
@@ -161,7 +162,7 @@ test('压缩事务收尾：systemPrompt.context 可见目录，且不再重复�
 
 test('快照只在事务收尾刷新：账本已前进但未 refresh 时 context 保持旧字节', async () => {
   const { ctx, internals } = await boot()
-  const session = makeSession('vocab-context-freeze')
+  const session = await makeSession('vocab-context-freeze')
   internals.bindSession(session)
   prunedReadPair(session, internals.factor)
   await internals.refreshFactorNoteSafe({ session })
@@ -185,8 +186,8 @@ test('快照只在事务收尾刷新：账本已前进但未 refresh 时 context
 test('多会话隔离：A 的目录不得泄漏到 B', async () => {
   const { ctx, internals } = await boot()
   const bind = (s: Session): void => internals.bindSession(s)
-  const a = makeSession('vocab-context-a')
-  const b = makeSession('vocab-context-b')
+  const a = await makeSession('vocab-context-a')
+  const b = await makeSession('vocab-context-b')
   bind(a)
   prunedReadPair(a, internals.factor)
   await internals.refreshFactorNoteSafe({ session: a })

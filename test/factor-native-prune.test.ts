@@ -22,7 +22,8 @@ import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import { sessionEvents } from '../src/log-access.ts'
 
@@ -39,8 +40,8 @@ interface PrunerInternals {
   factor: { compactIfNeeded(session: Session, targetReleaseChars: number): unknown }
 }
 
-function makeSession(id: string): Session {
-  const session = Session.create(SessionId(id))
+async function makeSession(id: string): Promise<Session> {
+  const session = await mkSession(id)
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   return session
 }
@@ -163,7 +164,7 @@ function appendBigFocusGroup(session: Session): { callId: string; result: string
 test('NP1 同一笔压缩：pruner 全局切大 R + 组剪赶旧 A+R，两层都落', async () => {
   const { ctx, engine } = await boot()
   const state = installFakePruner(ctx)
-  const session = makeSession('native-np1')
+  const session = await makeSession('native-np1')
   appendUser(session, 1, '开始任务')
   appendGroup(session, 1, 'old', 'C:/Proj/old.ts', 'OLD-TEXT '.repeat(300))
   appendUser(session, 2, '读焦点文件')
@@ -183,7 +184,7 @@ test('NP1 同一笔压缩：pruner 全局切大 R + 组剪赶旧 A+R，两层都
 test('NP2 服务缺失：no-op，组剪照常（零行为变化）', async () => {
   const { ctx, engine } = await boot()
   installFakePruner(ctx, { omit: true })
-  const session = makeSession('native-np2')
+  const session = await makeSession('native-np2')
   appendUser(session, 1, '开始任务')
   appendGroup(session, 1, 'old', 'C:/Proj/old.ts', 'OLD-TEXT '.repeat(300))
   appendUser(session, 2, '继续')
@@ -199,7 +200,7 @@ test('NP2 服务缺失：no-op，组剪照常（零行为变化）', async () =>
 test('NP3 无 open turn：pruner 跳过（tool/result replace 只允许 open turn），组剪照常', async () => {
   const { ctx, engine } = await boot()
   const state = installFakePruner(ctx)
-  const session = makeSession('native-np3')
+  const session = await makeSession('native-np3')
   appendUser(session, 1, '开始任务')
   appendGroup(session, 1, 'old', 'C:/Proj/old.ts', 'OLD-TEXT '.repeat(300))
   appendUser(session, 2, '继续') // 不 append turn/start ⇒ detectOpenTurn=null
@@ -213,7 +214,7 @@ test('NP3 无 open turn：pruner 跳过（tool/result replace 只允许 open tur
 test('NP4 pruner 异常：不阻断，组剪照常', async () => {
   const { ctx, engine } = await boot()
   const state = installFakePruner(ctx, { throw: true })
-  const session = makeSession('native-np4')
+  const session = await makeSession('native-np4')
   appendUser(session, 1, '开始任务')
   appendGroup(session, 1, 'old', 'C:/Proj/old.ts', 'OLD-TEXT '.repeat(300))
   appendUser(session, 2, '继续')
@@ -228,7 +229,7 @@ test('NP4 pruner 异常：不阻断，组剪照常', async () => {
 test('NP5 pruner 的裸 compaction/prune 不并进组剪事务账（resume 重建安全）', async () => {
   const { ctx, engine } = await boot()
   const state = installFakePruner(ctx)
-  const session = makeSession('native-np5')
+  const session = await makeSession('native-np5')
   appendUser(session, 1, '开始任务')
   appendGroup(session, 1, 'old', 'C:/Proj/old.ts', 'OLD-TEXT '.repeat(300))
   appendUser(session, 2, '继续')
@@ -256,7 +257,7 @@ test('NP7 组剪目标按真实缺口计算（pruner 不再缩小目标）：先
     const { ctx, engine } = await boot()
     const order: string[] = []
     installFakePruner(ctx, withPruner ? { onCall: () => order.push('pruner') } : { omit: true })
-    const session = makeSession('native-np7-' + String(withPruner))
+    const session = await makeSession('native-np7-' + String(withPruner))
     appendUser(session, 1, '开始任务')
     appendGroup(session, 1, 'old', 'C:/Proj/old.ts', 'OLD-TEXT '.repeat(300))
     appendUser(session, 2, '继续')
@@ -279,7 +280,7 @@ test('NP7 组剪目标按真实缺口计算（pruner 不再缩小目标）：先
 test('NP8 pruner 切片在下一笔压缩可被整组驱逐（残留配重修复锁）', async () => {
   const { ctx, engine } = await boot()
   const state = installFakePruner(ctx)
-  const session = makeSession('native-np8')
+  const session = await makeSession('native-np8')
   appendUser(session, 1, '开始任务')
   session.append('turn/start', { turn: 2 })
   appendBigFocusGroup(session) // turn 2 的焦点大 read：第一笔组剪动不了
@@ -303,7 +304,7 @@ test('NP8 pruner 切片在下一笔压缩可被整组驱逐（残留配重修复
 test('NP6 surface 文本判据：无 pruner 时大 R 原文仍在（变异对照锚）', async () => {
   const { ctx, engine } = await boot()
   installFakePruner(ctx, { omit: true })
-  const session = makeSession('native-np6')
+  const session = await makeSession('native-np6')
   appendUser(session, 2, '继续')
   session.append('turn/start', { turn: 2 })
   const { result } = appendBigFocusGroup(session)
@@ -315,8 +316,8 @@ test('NP6 surface 文本判据：无 pruner 时大 R 原文仍在（变异对照
 /** NP10 共享形态（真实 46 轮账本 T42 型「稳态事务」的缩小镜像）：缺口只需赶 t1 旧组
  *  （目标按 NP7 wrap 先例钉 3500 chars），surface 上同时留 t2（闭轮）与 t3（open 轮）
  *  各一枚 >8192 超限 R——闭轮超限 R 是组剪当笔没赶走、pruner 又动不了的那类。 */
-function buildNp10(engine: PrunerInternals, id: string): Session {
-  const session = makeSession(id)
+async function buildNp10(engine: PrunerInternals, id: string): Promise<Session> {
+  const session = await makeSession(id)
   appendUser(session, 1, '开始任务')
   appendGroup(session, 1, 'old', 'C:/Proj/old.ts', 'OLD-TEXT '.repeat(700))
   appendUser(session, 2, '查旧档')
@@ -333,7 +334,7 @@ function buildNp10(engine: PrunerInternals, id: string): Session {
 test('NP10a 老轮超限 R：宿主拒 open-turn 外 replace ⇒ pruneSession fail-fast 吞掉不阻断；超限面漏剪=基线', async () => {
   const { ctx, engine } = await boot()
   const state = installFakePruner(ctx, { rejectOutsideOpenTurn: true })
-  const session = buildNp10(engine, 'native-np10a')
+  const session = await buildNp10(engine, 'native-np10a')
   const out = await engine.compactIfNeeded(makeAgent(session), 'context-overflow', new AbortController().signal)
   assert.ok(out !== null, '组剪必须发射（t1 可赶；pruner 异常不阻断事务）')
   assert.equal(state.calls, 1, 'pruner 必须被调用（全表面扫描 oldest-first 撞上 t2 老超限 R）')
@@ -348,7 +349,7 @@ test('NP10a 老轮超限 R：宿主拒 open-turn 外 replace ⇒ pruneSession fa
 test('NP10c 超限形态下 pruner 孤儿 compaction/prune 不入组剪事务账（NP5 复验）', async () => {
   const { ctx, engine } = await boot()
   const state = installFakePruner(ctx, { rejectOutsideOpenTurn: true })
-  const session = buildNp10(engine, 'native-np10c')
+  const session = await buildNp10(engine, 'native-np10c')
   await engine.compactIfNeeded(makeAgent(session), 'context-overflow', new AbortController().signal)
   const evs = sessionEvents(session) as unknown as Array<{ type: string; seq?: number; data?: { shadowedSeqs?: number[] } }>
   const starts = evs.filter(e => e.type === 'compaction/start').length

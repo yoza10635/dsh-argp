@@ -29,7 +29,8 @@ import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { CompactionId } from '@deepseek-ai/dsh-compaction'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
 import { asSeq, asSeqs, scanShadowedSeqs, sessionEvents } from '../src/log-access.ts'
 import { createSessionRuntimeState, notePrunedNode } from '../src/session-state.ts'
@@ -84,15 +85,15 @@ function appendGroup(session: Session, turn: number, callId: string, filePath: s
   } as never, { surfaceOp: 'append' })
 }
 
-function makeSession(id: string): Session {
-  const session = Session.create(SessionId(id))
+async function makeSession(id: string): Promise<Session> {
+  const session = await mkSession(id)
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   return session
 }
 
 test('L1 召回安全阀 per-turn：turn/start 归零，21 次后下一轮仍可用', async () => {
   const { ctx, internals } = await boot()
-  const session = makeSession('lock-recall-turn')
+  const session = await makeSession('lock-recall-turn')
   internals.bindSession(session)
   appendUser(session, '任务')
   for (let i = 0; i < 20; i += 1) {
@@ -108,8 +109,8 @@ test('L1 召回安全阀 per-turn：turn/start 归零，21 次后下一轮仍可
 
 test('L2 被剪账本按会话隔离：B 会话不得取到 A 的 seq/内容', async () => {
   const { ctx, internals } = await boot()
-  const a = makeSession('lock-ledger-a')
-  const b = makeSession('lock-ledger-b')
+  const a = await makeSession('lock-ledger-a')
+  const b = await makeSession('lock-ledger-b')
   internals.bindSession(a)
   appendUser(a, '任务 A')
   appendGroup(a, 1, 'a1', 'C:/Proj/a.ts', 'A-ONLY CONTENT '.repeat(30))
@@ -132,7 +133,7 @@ test('L2 被剪账本按会话隔离：B 会话不得取到 A 的 seq/内容', a
 
 test('L3 焦点重绑不重放账目：A→B→A 后 records 不增长', async () => {
   const { internals } = await boot()
-  const a = makeSession('lock-rebind-a')
+  const a = await makeSession('lock-rebind-a')
   appendUser(a, 'shadowed one')
   const u = 1
   const startSeq = a.snapshotEvents().length
@@ -152,7 +153,7 @@ test('L3 焦点重绑不重放账目：A→B→A 后 records 不增长', async (
   internals.bindSession(a)
   const n1 = internals.stateOf(a).records.length
   assert.equal(n1, 1, '首绑重建 1 笔')
-  const b = makeSession('lock-rebind-b')
+  const b = await makeSession('lock-rebind-b')
   internals.bindSession(b)
   internals.bindSession(a)
   assert.equal(internals.stateOf(a).records.length, 1, '切回 A 不得重复追加（LL3）')
@@ -160,7 +161,7 @@ test('L3 焦点重绑不重放账目：A→B→A 后 records 不增长', async (
 
 test('L4 事务后锚点不被日志旧 usage 复活：焦点切回不重剪', async () => {
   const { internals } = await boot()
-  const a = makeSession('lock-anchor-a')
+  const a = await makeSession('lock-anchor-a')
   appendUser(a, '任务')
   a.append('assistant/message', {
     stream: [], turn: 1, step: 1,
@@ -173,7 +174,7 @@ test('L4 事务后锚点不被日志旧 usage 复活：焦点切回不重剪', a
   const st = internals.stateOf(a)
   st.lastRealPromptTokens = 40_000
   st.lastRealAnchorSeq = a.seq
-  internals.bindSession(makeSession('lock-anchor-b'))
+  internals.bindSession(await makeSession('lock-anchor-b'))
   internals.bindSession(a)
   assert.equal(st.lastRealPromptTokens, 40_000, '内存锚点必须优先（LL4：回填旧 usage 会让出口闸按压缩前规模重剪）')
 })
@@ -181,7 +182,7 @@ test('L4 事务后锚点不被日志旧 usage 复活：焦点切回不重剪', a
 test('L5 measureTokens 锚点输出不丢：out 真值直入账（2.3.3），out 未知回退锚点文本估算（`>=`）', async () => {
   const { internals } = await boot()
   const text = 'x'.repeat(700) // 700 chars / 3.5 = 200 tok
-  const session = makeSession('lock-anchor-message')
+  const session = await makeSession('lock-anchor-message')
   session.append('assistant/message', {
     stream: [], turn: 1, step: 1,
     usage: { inputTokens: 1000, outputTokens: 10 },
@@ -193,7 +194,7 @@ test('L5 measureTokens 锚点输出不丢：out 真值直入账（2.3.3），out
   assert.equal(m.contextTokens, 1010, '1000 usage + out 真值 10：out 有读数时锚点文本不再字符估算（真值含 reasoning，比 200 tok 文本估算更准）')
   // LL5 原始病灶仍锁死：out 未知（无 outputTokens）⇒ 回退 `>=` 锚文本字符估算，
   // 若实现误用 `>` 会漏掉这 200 tok（assistant 消息属于下一请求）。
-  const noOut = makeSession('lock-anchor-message-noout')
+  const noOut = await makeSession('lock-anchor-message-noout')
   noOut.append('assistant/message', {
     stream: [], turn: 1, step: 1,
     usage: { inputTokens: 1000 },
@@ -207,7 +208,7 @@ test('L6 skipPresets 在 pre-step 三通道前生效：minimal 下 pre-step 不�
   // 控制组：pressure 逃生口打开（第一通道必进）；无 skip 时它确实会发事务。
   const run = async (skipped: boolean): Promise<number> => {
     const { ctx, internals } = await boot(skipped ? { skipPresets: ['minimal'] } : {})
-    const session = makeSession('lock-preset-' + String(skipped))
+    const session = await makeSession('lock-preset-' + String(skipped))
     internals.bindSession(session)
     appendUser(session, '任务')
     appendGroup(session, 1, 'c1', 'C:/Proj/a.ts', 'OLD '.repeat(200))
@@ -239,7 +240,7 @@ test('L7 附件判据递归：tool-result 嵌套 image/file 也识别（文本+�
 
 test('L8 手动 compactNow 走 runMaintenance（活跃 turn 不得交错）+ 事务真实落地', async () => {
   const { ctx, internals } = await boot()
-  const session = makeSession('lock-manual')
+  const session = await makeSession('lock-manual')
   internals.bindSession(session)
   appendUser(session, '任务')
   appendGroup(session, 1, 'c1', 'C:/Proj/a.ts', 'OLD '.repeat(200))
@@ -263,7 +264,7 @@ test('L8 手动 compactNow 走 runMaintenance（活跃 turn 不得交错）+ 事
 
 test('L8b 手动 compactNow 回执带份额前导（工具主导 ⇒「不低于 50%」+ 已剪 N/TOTAL）', async () => {
   const { ctx, internals } = await boot()
-  const session = makeSession('lock-manual-share')
+  const session = await makeSession('lock-manual-share')
   internals.bindSession(session)
   appendUser(session, '任务')
   appendGroup(session, 1, 'c1', 'C:/Proj/a.ts', 'OLD '.repeat(200))
@@ -282,8 +283,8 @@ test('L8b 手动 compactNow 回执带份额前导（工具主导 ⇒「不低于
   assert.match(text, /^工具内容占比 \d+\.\d%（不低于 50%），已剪 \d+\/2 次工具调用/, '★手动剪枝回执必须带份额前导与 N/TOTAL：' + text)
 })
 
-test('L9 error-end 事务的 prune 声称不入 shadowed 账（live 节点不得被谎报已剪）', () => {
-  const session = makeSession('lock-error-end')
+test('L9 error-end 事务的 prune 声称不入 shadowed 账（live 节点不得被谎报已剪）', async () => {
+  const session = await makeSession('lock-error-end')
   appendUser(session, 'LIVE NODE')
   const live = 1
   session.append('compaction/start', { compactionId: CompactionId('argp-lock-err'), turn: 1 })
@@ -298,7 +299,7 @@ test('L9 error-end 事务的 prune 声称不入 shadowed 账（live 节点不得
   const got = shadowedSeqsOf({ stateOf: () => st, charsPerToken: 3.5 }, session)
   assert.equal(got.has(live), false, '增量账本同口径')
   // 控制组：成功 end 正常入账
-  const ok = makeSession('lock-ok-end')
+  const ok = await makeSession('lock-ok-end')
   appendUser(ok, 'SHADOWED')
   ok.append('compaction/start', { compactionId: CompactionId('argp-lock-ok'), turn: 1 })
   ok.append('compaction/prune', { shadowedRange: { start: asSeq(1), end: asSeq(1) }, shadowedSeqs: asSeqs([1]), shadowedTokenCount: 5 })
@@ -308,7 +309,7 @@ test('L9 error-end 事务的 prune 声称不入 shadowed 账（live 节点不得
 
 test('L10 冷 resume 首召回：进程内账本为空时必须先从日志重放（不谎报 0 条）', async () => {
   const { ctx, internals } = await boot()
-  const session = makeSession('lock-recall-resume')
+  const session = await makeSession('lock-recall-resume')
   internals.bindSession(session)
   appendUser(session, '任务')
   appendGroup(session, 1, 'r1', 'C:/Proj/a.ts', 'RESUME-VISIBLE CONTENT '.repeat(30))
@@ -335,18 +336,18 @@ test('L7 冷恢复声明窗→桶播种：出口闸关+零解析进程里 16,384
   await mountAgentLoopTestDependencies(ctx, { systemPrompt: { personaPrefix: 'seed persona' } })
   await ctx.plugin(ArgpEngine, { engine: 'factor' } as never)
   const internals = ctx.compaction as unknown as Internals
-  const declared = makeSession('lock-seed-declared')
+  const declared = await makeSession('lock-seed-declared')
   declared.append('request/context', { contextWindow: 262144 } as never)
   internals.bindSession(declared)
   assert.equal(internals.stateOf(declared).resolvedWindowTokens, Math.floor(262144 * DEFAULT_WINDOW_RATIO),
     'bindSession 即播种 0.8×声明窗（LL7：摘播种则停在 16,384，散文 cap 缩 1/16）')
   // 日志无声明窗 ⇒ 种子不动（宁缺勿错，不凭空造窗）。
-  const bare = makeSession('lock-seed-bare')
+  const bare = await makeSession('lock-seed-bare')
   internals.bindSession(bare)
   assert.equal(internals.stateOf(bare).resolvedWindowTokens, DEFAULT_WINDOW_TOKENS)
   // 显式窗配置 ⇒ 播种让位显式值（显式值由首次 resolve 落桶，restore 不抢权）。
   const { internals: ex } = await boot()
-  const exp = makeSession('lock-seed-explicit')
+  const exp = await makeSession('lock-seed-explicit')
   exp.append('request/context', { contextWindow: 262144 } as never)
   ex.bindSession(exp)
   assert.equal(ex.stateOf(exp).resolvedWindowTokens, DEFAULT_WINDOW_TOKENS, '显式窗世界不播种')
@@ -380,7 +381,7 @@ test('L12 preset 冲突自检 v2：外来压缩事务会话整会话让位；unc
     const config: Record<string, unknown> = {}
     if (opts.presetGuard === false) config.presetGuard = false
     const { ctx, internals } = await boot(config)
-    const session = makeSession('lock-pguard-' + opts.preset
+    const session = await makeSession('lock-pguard-' + opts.preset
       + (opts.foreignTx === true ? '-foreign' : '') + (opts.argpTx === true ? '-argp' : '')
       + (opts.presetGuard === false ? '-off' : ''))
     if (opts.foreignTx === true || opts.argpTx === true) {

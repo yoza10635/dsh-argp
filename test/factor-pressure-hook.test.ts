@@ -16,7 +16,8 @@ import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import type { FactorEngine } from '../src/factor/engine.ts'
@@ -36,8 +37,8 @@ async function bootFactor(): Promise<{ ctx: Context; engine: ArgpEngine; interna
   return { ctx, engine, internals, factor: internals.factor as FactorEngine }
 }
 
-function makeSession(id: string): Session {
-  const session = Session.create(SessionId(id))
+async function makeSession(id: string): Promise<Session> {
+  const session = await mkSession(id)
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   return session
 }
@@ -76,8 +77,8 @@ function spyCompact(factor: FactorEngine): { targets: number[]; restore(): void 
   return { targets, restore: () => { (factor as unknown as { compactIfNeeded: unknown }).compactIfNeeded = orig } }
 }
 
-function heavySession(id: string): Session {
-  const session = makeSession(id)
+async function heavySession(id: string): Promise<Session> {
+  const session = await makeSession(id)
   session.append('user/message', { ...createUserMessage({ content: [{ type: 'text', text: '开始任务' }], source: { kind: 'user' } }), turn: 1 } as never, { surfaceOp: 'append' })
   appendGroup(session, 1, 'c1', '{"file_path":"C:/Proj/a.ts"}', 'OLD CONTENT'.repeat(200))
   appendGroup(session, 2, 'c2', '{"file_path":"C:/Proj/b.ts"}', 'NEW CONTENT'.repeat(200))
@@ -86,7 +87,7 @@ function heavySession(id: string): Session {
 
 test('deficit≤0 ⇒ compactIfNeeded 根本不进（压力门槛）', async () => {
   const { internals, factor } = await bootFactor()
-  const session = makeSession('low-deficit')
+  const session = await makeSession('low-deficit')
   internals.bindSession(session)
   const spy = spyCompact(factor)
   await internals.factorPressure(makeAgent(session), 0)
@@ -96,7 +97,7 @@ test('deficit≤0 ⇒ compactIfNeeded 根本不进（压力门槛）', async () 
 
 test('deficit>0 ⇒ 按 deficit×charsPerToken 调 compactIfNeeded 并真发射', async () => {
   const { internals, factor } = await bootFactor()
-  const session = heavySession('with-deficit')
+  const session = await heavySession('with-deficit')
   internals.bindSession(session)
   const spy = spyCompact(factor)
   await internals.factorPressure(makeAgent(session), 0)
@@ -107,7 +108,7 @@ test('deficit>0 ⇒ 按 deficit×charsPerToken 调 compactIfNeeded 并真发射'
 
 test('systemPrompt.context 生效时 steer 抛错不得影响压力剪（2.2.3 目录迁移锁）', async () => {
   const { internals, factor } = await bootFactor()
-  const session = heavySession('steer-boom')
+  const session = await heavySession('steer-boom')
   internals.bindSession(session)
   // context 路径下目录由事务快照承担，steer 不再是必需依赖；boomAgent 也不得阻断压力剪。
   factor.compactIfNeeded(session, 1000)
@@ -122,7 +123,7 @@ test('R 剪不动（pruned=null）⇒ 无摘要兜底即本轮终态（factor-ua
   // 可剪面占满（只剩焦点轮 R，协议未闭合被硬保）→ compactIfNeeded 返回 null：
   // 退役后没有 UA 兜底，factorPressure 必须平静返回，且不发射第二笔。
   const { internals, factor } = await bootFactor()
-  const session = makeSession('no-fallback')
+  const session = await makeSession('no-fallback')
   internals.bindSession(session)
   session.append('user/message', { ...createUserMessage({ content: [{ type: 'text', text: '只看这个文件' }], source: { kind: 'user' } }), turn: 1 } as never, { surfaceOp: 'append' })
   appendGroup(session, 2, 'c1', '{"file_path":"C:/Proj/a.ts"}', '') // 空结果=attachment 硬保 ⇒ 可剪面占满
@@ -149,7 +150,7 @@ function emitPreStep(ctx: Context, agent: unknown, messages: unknown[] = []): Pr
 
 test('TC-A 缺省触发收敛：pre-step 巨额 deficit 也不进 compactIfNeeded（TC1 锁）', async () => {
   const { ctx, internals, factor } = await bootFactor()
-  const session = heavySession('tc-default')
+  const session = await heavySession('tc-default')
   internals.bindSession(session)
   const spy = spyCompact(factor)
   try {
@@ -169,7 +170,7 @@ test('TC-B env 逃生口：ARGP_FACTOR_PRESSURE=1 恢复旧估算驱动路径（
     await ctx.plugin(ArgpEngine, { engine: 'factor', windowTokens: 100, retainTokens: 50, recencyGuard: 0 })
     const internals = ctx.compaction as unknown as EngineInternals & { factor: FactorEngine | null }
     const factor = internals.factor as FactorEngine
-    const session = heavySession('tc-hatch')
+    const session = await heavySession('tc-hatch')
     internals.bindSession(session)
     const spy = spyCompact(factor)
     try {
@@ -187,7 +188,7 @@ test('TC-B env 逃生口：ARGP_FACTOR_PRESSURE=1 恢复旧估算驱动路径（
 
 test('逃生口估算冻结在 1.x 朴素密度（ADV-1：legacyPlain 接线锁）', async () => {
   const { internals, factor } = await bootFactor()
-  const session = makeSession('pressure-legacy-pin')
+  const session = await makeSession('pressure-legacy-pin')
   internals.bindSession(session)
   const cjk = '压缩召回测试内容段落'.repeat(400) // 纯 CJK 大 surface：加权口径必高于朴素口径
   session.append('user/message', {

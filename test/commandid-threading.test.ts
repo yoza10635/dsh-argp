@@ -14,7 +14,8 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { assertReleasedV4Relationships } from '@deepseek-ai/dsh-session-format-v3-to-v4'
 import type { CommandId } from '@deepseek-ai/dsh-commands'
@@ -97,8 +98,8 @@ function pruneGroup(session: Session, group: { aSeq: number; rSeq: number }, hos
     [{ type: 'user', text: 'ARGP 压缩检查点' }], 'factor-prune')
 }
 
-test('CID1 成功路正控：start/summary/checkpoint/end 四事件同值 ⇒ 宿主 fold oracle 收口', () => {
-  const session = Session.create(SessionId('cid1-pos'))
+test('CID1 成功路正控：start/summary/checkpoint/end 四事件同值 ⇒ 宿主 fold oracle 收口', async () => {
+  const session = await mkSession('cid1-pos')
   const group = seedTurn(session)
   const result = pruneGroup(session, group, makeHost(CMD))
   assert.notEqual(result, null, '事务必须成功落盘')
@@ -119,8 +120,8 @@ test('CID1 成功路正控：start/summary/checkpoint/end 四事件同值 ⇒ �
   assertHostLoadable(session)
 })
 
-test('CID2 失败路：catch error-end 与 start 同值（五事件第五处）', () => {
-  const session = Session.create(SessionId('cid2-err'))
+test('CID2 失败路：catch error-end 与 start 同值（五事件第五处）', async () => {
+  const session = await mkSession('cid2-err')
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   const seqs: number[] = []
   for (const text of ['u1:' + 'x'.repeat(400), 'u2:' + 'y'.repeat(400)]) {
@@ -143,8 +144,8 @@ test('CID2 失败路：catch error-end 与 start 同值（五事件第五处）'
   assert.ok(typeof end.data?.error === 'string' && (end.data?.error as string).length > 0)
 })
 
-test('CID3 自动压缩负形：undefined ⇒ 四事件键一致缺席，缺席态同样可加载', () => {
-  const session = Session.create(SessionId('cid3-abs'))
+test('CID3 自动压缩负形：undefined ⇒ 四事件键一致缺席，缺席态同样可加载', async () => {
+  const session = await mkSession('cid3-abs')
   const group = seedTurn(session)
   assert.notEqual(pruneGroup(session, group, makeHost(undefined)), null)
   const evs = evsOf(session)

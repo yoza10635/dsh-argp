@@ -38,7 +38,8 @@ import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import { FactorEngine, type FactorEngineHost } from '../src/factor/engine.ts'
 import { FactorLedger, renderVocabulary } from '../src/factor/factor-ledger.ts'
@@ -104,8 +105,8 @@ function appendMultiCallGroup(session: Session, turn: number, calls: Array<{ cal
   }
 }
 
-function makeSession(id: string): Session {
-  const session = Session.create(SessionId(id))
+async function makeSession(id: string): Promise<Session> {
+  const session = await mkSession(id)
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   return session
 }
@@ -246,7 +247,7 @@ test('renderVocabulary 无 isInteractive 注入 ⇒ 全部 tool 行落普通段�
 
 test('ZT1：未知工具被剪 ⇒ 倒排+词表含 tool:<注册名>（原样含字面冒号名）', async () => {
   const { host, factor } = await boot()
-  const session = makeSession('zt1')
+  const session = await makeSession('zt1')
   host.bindSession(session)
   appendUser(session, '开始')
   appendGroup(session, 1, 'c1', 'tool:jobs', '{"job":"watch"}', 'JOB OUTPUT BODY '.repeat(30))
@@ -260,7 +261,7 @@ test('ZT1：未知工具被剪 ⇒ 倒排+词表含 tool:<注册名>（原样含
 
 test('ZT6：在线 vs 新引擎实例日志重建，preview 与词表逐字节一致（重建走同一点提取）', async () => {
   const { host, factor } = await boot()
-  const session = makeSession('zt6')
+  const session = await makeSession('zt6')
   host.bindSession(session)
   appendUser(session, '开始')
   appendGroup(session, 1, 'a1', 'ask_user_question', ASK_ARGS, ASK_RESULT.repeat(10))
@@ -276,7 +277,7 @@ test('ZT6：在线 vs 新引擎实例日志重建，preview 与词表逐字节�
 
 test('ZT7/ZT10：交互组检查点专段带地址；措辞只提在场成员', async () => {
   const { host, factor } = await boot()
-  const session = makeSession('zt7')
+  const session = await makeSession('zt7')
   host.bindSession(session)
   appendUser(session, '开始')
   // 两枚候选都 < 目标 1000 ⇒ plan 必须连剪两组（focalTurns=1 只护 turn3）
@@ -300,7 +301,7 @@ test('ZT7/ZT10：交互组检查点专段带地址；措辞只提在场成员', 
 
 test('ZT9：孤儿 R（issuer 缺失 ⇒ tool 名空）倒排/词表两面不产空尾键（焦点面由 ZT3 结构锁）', async () => {
   const { host, factor } = await boot()
-  const session = makeSession('zt9')
+  const session = await makeSession('zt9')
   host.bindSession(session)
   appendUser(session, '开始')
   // 无 tool/call 事件的孤儿 R（callId 配不到 issuer ⇒ tool:''，实测常态）
@@ -341,7 +342,7 @@ test('ZT3：focalLabels 对 U/A 文本直调也永不产出 tool: 前缀（结�
 async function bootPruned() {
   const { ctx, factor, stateOf } = await bootRecall()
   const internals = ctx.compaction as unknown as { bindSession(s: Session): void }
-  const session = makeSession('kr')
+  const session = await makeSession('kr')
   internals.bindSession(session)
   appendUser(session, '开始')
   // 两枚候选各自 < 目标 1000 ⇒ plan 连剪 ask+keep（turn3 受焦点保护）
@@ -444,7 +445,7 @@ test('list_labels：category=tool 放行且行去重 last:；交互键可列', a
 
 test('MARKER 不变：普通组检查点仍逐字 `已压缩剪枝次要原子`', async () => {
   const { host, factor } = await boot()
-  const session = makeSession('marker')
+  const session = await makeSession('marker')
   host.bindSession(session)
   appendUser(session, '开始')
   appendGroup(session, 1, 'c1', 'read', '{"file_path":"C:/Proj/a.ts"}', 'OLD CONTENT '.repeat(50))

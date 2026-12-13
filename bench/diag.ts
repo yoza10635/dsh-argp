@@ -1,7 +1,7 @@
 /** 标定诊断：读最新 runs.jsonl，打印每轮面的字符量、累计估算 tok、压缩事务落点。 */
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { foldSurface } from '@deepseek-ai/dsh-session'
+import { foldSurface } from '@deepseek-ai/dsh-session-store'
 
 const dir = readdirSync(join('bench', 'out')).sort().at(-1)
 if (dir === undefined) throw new Error('no runs')

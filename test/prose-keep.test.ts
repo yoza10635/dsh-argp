@@ -14,7 +14,8 @@ import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import { atomize } from '../src/atomize.ts'
 import { eventText } from '../src/log-access.ts'
@@ -34,8 +35,8 @@ async function boot(): Promise<{ internals: Internals }> {
   return { internals: ctx.compaction as unknown as Internals }
 }
 
-function makeSession(id: string): Session {
-  const session = Session.create(SessionId(id))
+async function makeSession(id: string): Promise<Session> {
+  const session = await mkSession(id)
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   return session
 }
@@ -106,8 +107,8 @@ test('PK-U3 超上限截断：2000 字 + 省略号，2001 起原文不入检查�
 // PK-A1 atomize 投影面
 // ---------------------------------------------------------------------------
 
-test('PK-A1 A 原子 proseText = text 块逐字投影（不含 args），无 text 块不带字段', () => {
-  const session = makeSession('prose-keep-atomize')
+test('PK-A1 A 原子 proseText = text 块逐字投影（不含 args），无 text 块不带字段', async () => {
+  const session = await makeSession('prose-keep-atomize')
   appendUser(session, '任务', 1)
   appendGroupP(session, 1, 'c1', 'C:/Proj/a.ts', 'RESULT', '前半段\n后半段')
   session.append('assistant/message', {
@@ -134,7 +135,7 @@ test('PK-A1 A 原子 proseText = text 块逐字投影（不含 args），无 tex
 
 test('PK-I1 qualifying 旧组检查点携散文（逐字），亚阈值组仍纯标记，R/args 照常离场', async () => {
   const { internals } = await boot()
-  const session = makeSession('prose-keep-group')
+  const session = await makeSession('prose-keep-group')
   internals.bindSession(session)
   appendUser(session, '任务', 1)
   const keep = 'KEEP-'.repeat(30) // 恰 150 字符 ⇒ qualifying

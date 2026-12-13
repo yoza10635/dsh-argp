@@ -24,7 +24,8 @@ import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import { PROSE_CHECKPOINT_PREFIX, ProseCondenser, planProseEviction, summaryMaxTokensOut, type ProseEventProbe } from '../src/factor/prose-condenser.ts'
 import type { Atom } from '../src/argp-types.ts'
@@ -74,8 +75,8 @@ function appendGroup(session: Session, turn: number, callId: string, tool: strin
   } as never, { surfaceOp: 'append' })
 }
 
-function makeSession(id: string): Session {
-  const session = Session.create(SessionId(id))
+async function makeSession(id: string): Promise<Session> {
+  const session = await mkSession(id)
   session.append('system/message', { content: 'prose persona' } as never, { surfaceOp: 'append' })
   return session
 }
@@ -229,7 +230,7 @@ test('planProseEviction ⑤：因子桩（STUB_PREFIX 族）可吞（§9.36—�
 
 test('T1 触发门控（闸一）：散文占比 ≤ 50% 声明窗 ⇒ 不动作零调用（PC1 锁）', async () => {
   const { ctx, internals } = await boot()
-  const session = makeSession('prose-gate')
+  const session = await makeSession('prose-gate')
   internals.bindSession(session)
   appendUser(session, '短')
   appendGroup(session, 1, 'c1', 'bash', '{"command":"ls"}', 'ok')
@@ -246,7 +247,7 @@ test('T1 触发门控（闸一）：散文占比 ≤ 50% 声明窗 ⇒ 不动作
 
 test('T2 端到端：整轮段单浓缩节点 + kind 标记 + <compacted-summary>（PC3 锁）', async () => {
   const { ctx, internals } = await boot()
-  const session = makeSession('prose-e2e')
+  const session = await makeSession('prose-e2e')
   internals.bindSession(session)
   buildHistory(session)
   const nodesBefore = (session.surface.nodes as readonly number[]).length
@@ -271,7 +272,7 @@ test('T2 端到端：整轮段单浓缩节点 + kind 标记 + <compacted-summary
 
 test('T3 破段轮：不可吞 X 破段 → textA 原样保留（无指针），后续轮不动（2026-11-13 裁定）', async () => {
   const { ctx, internals } = await boot()
-  const session = makeSession('prose-partial')
+  const session = await makeSession('prose-partial')
   internals.bindSession(session)
   appendUser(session, 'T1-user：' + '散'.repeat(100), 1)
   appendGroup(session, 1, 'c1', 'bash', '{"command":"npm test"}', 'R1-' + 'out'.repeat(60))
@@ -301,7 +302,7 @@ test('T3 破段轮：不可吞 X 破段 → textA 原样保留（无指针），
 
 test('T4 输入形状（2026-11-13 用户裁定）：摘要请求只含 U + final A，toolCallA/R 不进（反转 §9.36 全栈锁）', async () => {
   const { ctx, internals } = await boot()
-  const session = makeSession('prose-input')
+  const session = await makeSession('prose-input')
   internals.bindSession(session)
   appendUser(session, 'T1-user：' + '散'.repeat(100), 1)
   appendGroup(session, 1, 'c1', 'bash', '{"command":"npm test"}', 'R1-' + 'out'.repeat(60))
@@ -335,7 +336,7 @@ test('T4 输入形状（2026-11-13 用户裁定）：摘要请求只含 U + fina
 
 test('P-span 配对闭包：A 在 barrier 前、R 在后 ⇒ 不浓缩（审查 P0-2）', async () => {
   const { ctx, internals } = await boot()
-  const session = makeSession('prose-span-pair')
+  const session = await makeSession('prose-span-pair')
   internals.bindSession(session)
   appendUser(session, 'T1-user：' + '散'.repeat(100), 1)
   session.append('assistant/message', {
@@ -377,7 +378,7 @@ test('P-span 配对闭包：A 在 barrier 前、R 在后 ⇒ 不浓缩（审查 
 
 test('T10 清扫式刀深（PC7 锁，§9.36 H2 终裁）：span 顶到焦点线一轮全吞，不按"需量"收刀', async () => {
   const { ctx, internals } = await boot()
-  const session = makeSession('prose-sweep')
+  const session = await makeSession('prose-sweep')
   internals.bindSession(session)
   buildHistory(session)
   let capturedPrompt = ''
@@ -398,7 +399,7 @@ test('T10 清扫式刀深（PC7 锁，§9.36 H2 终裁）：span 顶到焦点线
 
 test('T13 桩族：已贴桩 R 不进散文摘要（tool 原子归 factor；零指针替位）', async () => {
   const { ctx, internals } = await boot()
-  const session = makeSession('prose-stub')
+  const session = await makeSession('prose-stub')
   internals.bindSession(session)
   buildHistory(session)
   // 现场贴桩 turn2 的 R：与生产同账目形——compaction/prune（带 shadowedSeqs）→ 紧邻替位事件
@@ -429,7 +430,7 @@ test('T13 桩族：已贴桩 R 不进散文摘要（tool 原子归 factor；零�
 
 test('T14 闸一分子只认 textA：toolCallA 的 args 不计入散文（2026-11-13 裁定）', async () => {
   const { ctx, internals } = await boot()
-  const session = makeSession('prose-gate-texta')
+  const session = await makeSession('prose-gate-texta')
   internals.bindSession(session)
   appendUser(session, '短问题：' + '问'.repeat(20), 1)
   // 4K 的 write args（toolCallA）——旧口径会把它们算散文 ⇒ 闸一误开、白付 LLM。
@@ -447,7 +448,7 @@ test('T14 闸一分子只认 textA：toolCallA 的 args 不计入散文（2026-1
 
 test('T7 声明窗守卫：windowTokens<=0（声明未知）⇒ 不动作不猜（PC5 锁）', async () => {
   const { ctx, internals } = await boot()
-  const session = makeSession('prose-window')
+  const session = await makeSession('prose-window')
   internals.bindSession(session)
   buildHistory(session)
   let calls = 0
@@ -462,7 +463,7 @@ test('T7 声明窗守卫：windowTokens<=0（声明未知）⇒ 不动作不猜�
 
 test('T8 open 轮位置守卫：进行中轮的散文不驱逐（PC6 锁）', async () => {
   const { ctx, internals } = await boot()
-  const session = makeSession('prose-open')
+  const session = await makeSession('prose-open')
   internals.bindSession(session)
   buildHistory(session)
   // open turn 6（日志尾 turn/start 未闭合）
@@ -481,7 +482,7 @@ test('T8 open 轮位置守卫：进行中轮的散文不驱逐（PC6 锁）', as
 
 test('T9 LLM 空输出：保原文零发射', async () => {
   const { ctx, internals } = await boot()
-  const session = makeSession('prose-empty')
+  const session = await makeSession('prose-empty')
   internals.bindSession(session)
   buildHistory(session)
   const nodesBefore = (session.surface.nodes as readonly number[]).length
@@ -507,7 +508,7 @@ test('T11 输出预算（PC10 锁，§9.36 H5 终裁）：20480 常数帽 + 0.2�
 
 test('T12 ctx 闸（PC9 锁，§9.36 闸二 + H6 锚点前提）：anchored ≥ 触发线才驱浓缩', async () => {
   const { internals } = await boot() // 显式 windowTokens=100 ⇒ 触发线=100
-  const session = makeSession('prose-gate2')
+  const session = await makeSession('prose-gate2')
   internals.bindSession(session)
   buildHistory(session)
   const logs: string[] = []
@@ -539,7 +540,7 @@ test('T12 ctx 闸（PC9 锁，§9.36 闸二 + H6 锚点前提）：anchored ≥ 
 
 test('T1b 闸一分母=声明窗：40% 声明窗不触发（旧 windowTokens 分母会误开）', async () => {
   const { ctx, internals } = await boot()
-  const session = makeSession('prose-gate-denom')
+  const session = await makeSession('prose-gate-denom')
   internals.bindSession(session)
   // 散文合计 ≈1460 字（persona 13 + turn1 1450 + turn2 10）：占声明 1000 的 42%
   // （>40% 旧 windowTokens 分母线，<50% 声明窗新线）。turn2 是焦点轮（不驱逐），
@@ -632,7 +633,7 @@ test('planProseEviction ⑩：spanProseChars=整轮 span 实际可驱量（三�
 test('SB1 scanProseBuckets barrier-mid-history：aged 只计 span 晋升段，barrier/截断/焦点全落 fresh；total=旧口径字节不变', async () => {
   const { ctx, internals } = await boot()
   const prose = new ProseCondenser(ctx, internals as never, { focalTurns: 1, complete: async () => '不该被调用' })
-  const session = makeSession('sb1-barrier-mid')
+  const session = await makeSession('sb1-barrier-mid')
   internals.bindSession(session)
   appendUser(session, 'U1-'.padEnd(60, '文'), 1) // turn1：整轮可晋升 → aged
   appendUser(session, 'U2-'.padEnd(60, '文'), 2) // turn2 与附件 R 同轮 ⇒ 破段 → partial 位（不计 aged）

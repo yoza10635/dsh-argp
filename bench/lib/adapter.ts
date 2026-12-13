@@ -13,7 +13,7 @@
  */
 import { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, Message, StreamChunk } from '@deepseek-ai/dsh-llm'
-import { ReasoningEffortId } from '@deepseek-ai/dsh-llm/brand'
+import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { serializeWireMessages } from '../../src/llm/llm-adapter.ts'
 import { estimateTokens } from './token-estimate.ts'
 import type { ScriptedCall } from './types.ts'

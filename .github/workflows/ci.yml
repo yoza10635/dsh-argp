@@ -62,21 +62,27 @@ jobs:
           fi
           node scripts/check-commit-msg.mjs "$BASE..HEAD"
 
-  # 批次 3-4：宿主契约矩阵（评审 §7 第 3 层）——最低/最新 DSH 线 × Node 22/24 × Win/Linux。
-  # oldest 线 = peer 下限 0.2.0-rc.1（peer 地板挪动时同步更新此清单）；latest = devDeps 现行钉版。
-  # 跑全量测试（矩阵上不重复完整 check，主线 job 已覆盖）+ 单元格 tarball 安装冒烟。
+  # 批次 3-4：宿主契约矩阵（评审 §7 第 3 层）——Win/Linux × Node × DSH 线，全量测试
+  # + tarball 安装冒烟（矩阵上不重复完整 check，主线 job 已覆盖）。
+  # 宿主 0.3.0 适配批（2026-12-13）起矩阵收缩：peer 地板=devDeps 钉版（皆 0.3.0-rc.1），
+  # oldest≠latest 的分化不存在——oldest 格（原 v1.11.0-beta.0 的 0.2 树锚点）退役，
+  # 将来 peer 地板低于钉版的发版重新引入（锚点 tag=确立该地板的发版版本）；
+  # node 22 格随 engines 排除 22 线退役。ARGP_OLDEST_DSH_LINE 旗标与 bench-smoke 的
+  # 按需导入骨架保留（flag 缺席时行为不变）。
+  # node 24 取 runner 最高 24.x；低于 engines 的 24.22.3 时 npm 仅 EBADENGINE 告警
+  # （engine-strict 未开）——engines.node 镜像宿主声明，CI 不被未分发的补丁版卡死。
   matrix:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        node: [22, 24]
-        dsh: [oldest, latest]
+        node: [24]
+        dsh: [latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
         with:
-          # oldest 格要从 v1.11.0-beta.0 tag 取原始 lockfile——需要完整历史+tags
+          # commit 信息与将来 oldest 格取历史 lockfile 都需要完整历史+tags
           fetch-depth: 0
 
       - uses: actions/setup-node@v4
@@ -87,23 +93,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # oldest 线 = peer 地板 0.2.0-rc.1 的**完整自洽树**：直接复用 v1.11.0-beta.0 tag 的
-      # package.json + package-lock（npm ci 校验二者同步；部分降级会留混合树——rc.1 包
-      # 的传递依赖 dsh-scope/dsh-attachment 断层）。peer 地板挪动时改锚点 tag。
-      - name: Install oldest DSH line (exact 0.2.0-rc.1 tree from v1.11.0-beta.0)
-        if: matrix.dsh == 'oldest'
-        shell: bash
-        run: |
-          git show v1.11.0-beta.0:package.json > package.json
-          git show v1.11.0-beta.0:package-lock.json > package-lock.json
-          # .npmrc 的 legacy-peer-deps 会让 npm 跳过 peer 自动安装——0.2.0-rc.1 树的
-          # dsh-scope 等正是 "peer": true 条目，被跳过则全量测试 import 断层；
-          # oldest 格显式关掉 legacy，恢复 peer 自动安装（2026-11-30 CI 实锤）。
-          npm ci --no-audit --no-fund --no-legacy-peer-deps
-
       - name: Unit tests (${{ matrix.dsh }} DSH line)
         env:
-          # oldest 树不装 bench 竞品包：bench-smoke 的 runner 组（S1–S5）显式跳过，S6 照跑
+          # oldest 树（退役中）不装 bench 竞品包：bench-smoke 的 runner 组（S1–S5）显式跳过，S6 照跑
           ARGP_OLDEST_DSH_LINE: ${{ matrix.dsh == 'oldest' && '1' || '' }}
         run: npm test
 

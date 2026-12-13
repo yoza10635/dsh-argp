@@ -14,7 +14,8 @@ import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import { FactorEngine, type FactorEngineHost } from '../src/factor/engine.ts'
 import { tagRsFromLog, type EventLike } from '../src/factor/factor-atoms.ts'
@@ -43,8 +44,8 @@ function appendGroupV4(session: Session, turn: number, callId: string, tool: str
   } as never, { surfaceOp: 'append' })
 }
 
-function makeSession(id: string): Session {
-  const session = Session.create(SessionId(id))
+async function makeSession(id: string): Promise<Session> {
+  const session = await mkSession(id)
   session.append('system/message', { content: 'v4 persona' } as never, { surfaceOp: 'append' })
   return session
 }
@@ -62,8 +63,8 @@ async function makeV4Factor(): Promise<{ host: FactorEngineHost; factor: FactorE
   return { host, factor: new FactorEngine(host, {}) }
 }
 
-test('tagRsFromLog V4 形：顶层 toolCallId 提取 callId + 经 tool/call 归名（V3 fixture 对照）', () => {
-  const session = makeSession('v4-atoms')
+test('tagRsFromLog V4 形：顶层 toolCallId 提取 callId + 经 tool/call 归名（V3 fixture 对照）', async () => {
+  const session = await makeSession('v4-atoms')
   appendUser(session, 1, '看两个文件')
   appendGroupV4(session, 1, 'c1', 'read', '{"file_path":"C:/Proj/a.ts"}', 'V4 CONTENT ' + 'A'.repeat(300))
   // SessionEvent 各变体的 data 是具体消息类型（无索引签名）；tagRsFromLog 的门面类型
@@ -78,7 +79,7 @@ test('tagRsFromLog V4 形：顶层 toolCallId 提取 callId + 经 tool/call 归�
 
 test('端到端 V4 形会话：compactIfNeeded 真落 replace 事务（发射不再静默空转）', async () => {
   const { factor } = await makeV4Factor()
-  const session = makeSession('v4-e2e')
+  const session = await makeSession('v4-e2e')
   appendUser(session, 1, '先看 a 再看 b')
   appendGroupV4(session, 1, 'c1', 'read', '{"file_path":"C:/Proj/a.ts"}', 'OLD ' + 'A'.repeat(900))
   appendGroupV4(session, 2, 'c2', 'read', '{"file_path":"C:/Proj/b.ts"}', 'NEW ' + 'B'.repeat(900))

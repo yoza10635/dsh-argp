@@ -17,7 +17,8 @@ import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import { ArgpUserSettingsSchema } from '../src/session-lifecycle.ts'
 import type { FactorEngine } from '../src/factor/engine.ts'
@@ -49,8 +50,8 @@ function appendGroup(session: Session, turn: number, callId: string, tool: strin
   } as never, { surfaceOp: 'append' })
 }
 
-function makeSession(id: string): Session {
-  const session = Session.create(SessionId(id))
+async function makeSession(id: string): Promise<Session> {
+  const session = await mkSession(id)
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   return session
 }
@@ -129,7 +130,7 @@ test('ZK3 退役键不生效：读取点与召回缺省仍按常量（1/9/7 全�
   assert.equal(internals.retainRatio, 0.2, 'retainRatio 固化为 0.2')
   assert.equal(internals.charsPerToken, 3.5, 'charsPerToken 固化为 3.5')
   const factor = internals.factor as FactorEngine
-  const session = makeSession('zero-knob-recall')
+  const session = await makeSession('zero-knob-recall')
   internals.bindSession(session)
   appendUser(session, '批量读')
   for (let i = 1; i <= 9; i += 1) {
@@ -150,7 +151,7 @@ test('ZK3 退役键不生效：读取点与召回缺省仍按常量（1/9/7 全�
 test('ZK3b 词表 topN 固化为 10：vocabTopN=1 不再压成 1 行', async () => {
   const { internals } = await bootFactor({ vocabTopN: 1 })
   const factor = internals.factor as FactorEngine
-  const session = makeSession('zero-knob-vocab')
+  const session = await makeSession('zero-knob-vocab')
   internals.bindSession(session)
   appendUser(session, '读三个文件')
   appendGroup(session, 1, 'c1', 'read', '{"file_path":"C:/Proj/a.ts"}', 'AAA'.repeat(60))
@@ -236,7 +237,7 @@ test('A2 describeWorld：显式 env 按派生档显示（非法值显示缺省�
   ], '显式 env 原样回显（含 0 值与退役臂残留键）')
 })
 
-test('A2 describeWorld：设置「压缩阈值」>0 压过分派缺省（线 = 比例）', () => {
+test('A2 describeWorld：设置「压缩阈值」>0 压过分派缺省（线 = 比例）', async () => {
   const w = describeWorld({ ARGP_FACTOR_EGRESS: '0' }, 0)
   assert.equal(w.facts.find(f => f.name === 'egress')?.value, 'off', '显式 0 硬关优先')
   assert.equal(describeWorld({}, 0.6).facts.find(f => f.name === 'egress')?.value, 'on(0.6)')
@@ -248,7 +249,7 @@ test('A2 /argp：世界行随指纹打印（含 @boot/@live 与显式 env）', a
   try {
     const { ctx } = await bootFactor({})
     const engine = ctx.compaction as ArgpEngine
-    const session = Session.create(SessionId('world-card'))
+    const session = await mkSession('world-card')
     const res = renderArgpStatus(engine as unknown as ArgpStatusHost, { agent: { session } } as never, 'zh')
     const text = res.text ?? ''
     assert.ok(text.includes('世界：'), '世界行在场')

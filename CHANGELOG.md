@@ -14,6 +14,10 @@
 ### Fixed
 - prune-tx: 修复多会话同进程交错时压缩出身错归因（瞬态位入会话桶按 session 隔离）
 
+### 提示
+- 注意：需宿主 ≥ 0.3.0-rc.1（peer/engines 全线换 0.3 线，0.2 线宿主停止支持）与 Node ^24.22.3 || >=26.13.1（镜像宿主 engines）；仍在 0.2 宿主或 Node 22 的部署请勿升级
+- deps: 依赖面整体切到宿主 0.3.0-rc.1 训练线（cordis 4.2.0 / schemastery 3.20.0），测试夹具与面重建随宿主新形制（`Session` 型导出、fixture 工厂、`foldSurface` 迁入 store 包）；生产代码零 API 断裂
+
 ## [2.4.1] - 2026-12-09（patch 直发：issue #5 修复——隐思考 marker 改走 appendPluginRecord ignorable 通道，2.4.0 触发即整件拒载）
 
 > **版本号记账注**：2.4.0 已发布（tag `v2.4.0`、npm publish 戳已落 registry），本批不可复用该号（`scripts/prerelease-check.mjs` 拦 tag 复用）⇒ 单枚 fix 走 semver patch bump **2.4.1**。

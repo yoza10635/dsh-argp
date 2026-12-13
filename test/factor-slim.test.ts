@@ -48,7 +48,9 @@ import { Context } from '@deepseek-ai/cordis'
 import { toolPairingBalancedAfter } from '@deepseek-ai/dsh-compaction'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, KNOWN_SESSION_EVENT_TYPES } from '@deepseek-ai/dsh-session'
+import { KNOWN_SESSION_EVENT_TYPES } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
+import type { Session } from '@deepseek-ai/dsh-session'
 import { sessionFormatCatalog as formatCatalog } from '@deepseek-ai/dsh-session-format-catalog'
 import { assertReleasedV4Relationships, assertV4RowAdmission } from '@deepseek-ai/dsh-session-format-v3-to-v4'
 import { ArgpEngine } from '../src/argp-engine.ts'
@@ -69,10 +71,10 @@ async function makeSlimEngine(slimMode: SlimMode): Promise<{ host: FactorEngineH
   return { host, factor: new FactorEngine(host, { slimMode }) }
 }
 
-function makeSession(id: string): Session {
+async function makeSession(id: string): Promise<Session> {
   // 与 factor-v4-reload 同款从 turn/start 起步：system/message 头在 encode 面要求
   // turn 字段、且非加载链正控所需——夹具最小化，不引入无谓形态。
-  return Session.create(SessionId(id))
+  return await mkSession(id)
 }
 
 /**
@@ -269,7 +271,7 @@ function appendOpenStep(session: Session, turn: number, step: number, g: GroupSp
 
 test('SA1 即落即桩锁：游标后新落大 R 在开轮内照桩；冷启动不追改历史；二遍幂等；双栖即时', async () => {
   const { host, factor } = await makeSlimEngine('arrived')
-  const session = makeSession('slim-sa1')
+  const session = await makeSession('slim-sa1')
   host.bindSession(session)
   buildStandard(session, true) // turn3 开放
   factor.slimArrivals(session)
@@ -318,7 +320,7 @@ test('SA1 即落即桩锁：游标后新落大 R 在开轮内照桩；冷启动�
 
 test('SA2 召回副本豁免锁：tool=recall_history 的大结果不瘦（反递归环闸），同批正控照瘦', async () => {
   const { host, factor } = await makeSlimEngine('arrived')
-  const session = makeSession('slim-sa2')
+  const session = await makeSession('slim-sa2')
   host.bindSession(session)
   buildStandard(session, true)
   factor.slimArrivals(session)
@@ -333,7 +335,7 @@ test('SA2 召回副本豁免锁：tool=recall_history 的大结果不瘦（反�
 
 test('SA3 附件豁免锁：含 image 块的大 R 不瘦（图片不可文本召回）', async () => {
   const { host, factor } = await makeSlimEngine('arrived')
-  const session = makeSession('slim-sa3')
+  const session = await makeSession('slim-sa3')
   host.bindSession(session)
   buildStandard(session, true)
   factor.slimArrivals(session)
@@ -347,7 +349,7 @@ test('SA3 附件豁免锁：含 image 块的大 R 不瘦（图片不可文本召
 test('SA4 模式隔离锁：off 态 slimArrivals 零动作（字节不变；retention 态已退役，两态不塌）', async () => {
   for (const mode of ['off'] as const) {
     const { host, factor } = await makeSlimEngine(mode)
-    const session = makeSession('slim-sa4-' + mode)
+    const session = await makeSession('slim-sa4-' + mode)
     host.bindSession(session)
     buildStandard(session, true)
     factor.slimArrivals(session)
@@ -361,7 +363,7 @@ test('SA4 模式隔离锁：off 态 slimArrivals 零动作（字节不变；rete
 
 test('SA5 arrived 开轮门控：轮间隙新落大 R 拒瘦（豁免取消 ≠ 门控取消）', async () => {
   const { host, factor } = await makeSlimEngine('arrived')
-  const session = makeSession('slim-sa5')
+  const session = await makeSession('slim-sa5')
   host.bindSession(session)
   buildStandard(session, false) // 全程无开放轮
   appendOpenStepGuarded(session)
@@ -400,7 +402,7 @@ test('SA6 arrived 指南锁：会话开局静态文案（诞生与压缩解耦�
 
 test('SA8 加载链正控（原 SL8 迁移）：arrived 发射产物过宿主 strict/transformed 完整加载链', async () => {
   const { host, factor } = await makeSlimEngine('arrived')
-  const session = makeSession('slim-sa8')
+  const session = await makeSession('slim-sa8')
   host.bindSession(session)
   buildStandard(session, true)
   factor.slimArrivals(session)
@@ -417,7 +419,7 @@ test('SA9 工作集豁免锁：read/write/edit/grep/glob 落地不瘦（操作�
     assert.ok(!isWorkingSetTool(t), t + ' 不入工作集族（档案族/召回族/测试域工具）')
   }
   const { host, factor } = await makeSlimEngine('arrived')
-  const session = makeSession('slim-sa9')
+  const session = await makeSession('slim-sa9')
   host.bindSession(session)
   buildStandard(session, true)
   factor.slimArrivals(session) // 基线游标
@@ -438,7 +440,7 @@ test('SA9 工作集豁免锁：read/write/edit/grep/glob 落地不瘦（操作�
 
 test('SA10 墙时机夹剪锁：压缩触发时留存集的工作集大 R 就地夹剪（豁免的截断时机补位）；档案族整枚离场；二遍幂等；加载链正控', async () => {
   const { host, factor } = await makeSlimEngine('arrived')
-  const session = makeSession('slim-sa10')
+  const session = await makeSession('slim-sa10')
   host.bindSession(session)
   buildStandard(session, true) // turn1 bash 大 R + turn2 两枚 read 大 R + 开轮
   factor.slimArrivals(session) // 基线游标：历史不动（豁免下 read 本也不会被落地瘦）
@@ -466,7 +468,7 @@ test('SA10 墙时机夹剪锁：压缩触发时留存集的工作集大 R 就地
 
 test('SA11 wall 开轮门控：轮间隙时墙夹剪拒发（非 append tool/result 无合法表达），且不破坏既有面', async () => {
   const { host, factor } = await makeSlimEngine('arrived')
-  const session = makeSession('slim-sa11')
+  const session = await makeSession('slim-sa11')
   host.bindSession(session)
   buildStandard(session, false) // 全程无开放轮
   factor.slimArrivals(session)
@@ -485,7 +487,7 @@ test('SA11 wall 开轮门控：轮间隙时墙夹剪拒发（非 append tool/res
 
 test('SL-F1 emitSlimTx 失败面：事务中途抛 ⇒ 恰一条 error-end、零 replace、锚点与账本零污染、不外抛', async () => {
   const { host, factor } = await makeSlimEngine('arrived')
-  const session = makeSession('slim-f1')
+  const session = await makeSession('slim-f1')
   host.bindSession(session)
   buildStandard(session, true)
   factor.slimArrivals(session) // 基线游标定到尾
@@ -520,7 +522,7 @@ test('SL-F1 emitSlimTx 失败面：事务中途抛 ⇒ 恰一条 error-end、零
 
 test('SL-F2 失败后主流程隔离：游标已推不重吃同面；新落大 R 照常成桩（成功路逐字节不变）', async () => {
   const { host, factor } = await makeSlimEngine('arrived')
-  const session = makeSession('slim-f2')
+  const session = await makeSession('slim-f2')
   host.bindSession(session)
   buildStandard(session, true)
   factor.slimArrivals(session)

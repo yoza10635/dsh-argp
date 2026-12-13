@@ -11,7 +11,8 @@ import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { CompactionId } from '@deepseek-ai/dsh-compaction'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { asSeq, asSeqs } from '../src/log-access.ts'
 import type { SeqSet } from '../src/seq-bitset.ts'
 import { ArgpEngine } from '../src/argp-engine.ts'
@@ -34,7 +35,7 @@ function appendUser(session: Session, text: string): void {
 }
 
 /** 模拟真实事务事件形状：compaction/start → compaction/prune → tombstone(replace) → compaction/end */
-function pushTransaction(session: Session, id: string): { startSeq: number; pruneSeq: number; endSeq: number; shadowedSeqs: number[] } {
+async function pushTransaction(session: Session, id: string): Promise<{ startSeq: number; pruneSeq: number; endSeq: number; shadowedSeqs: number[] }> {
   const u1 = session.snapshotEvents().length
   appendUser(session, 'shadowed user text ' + id)
   const a1 = session.snapshotEvents().length
@@ -76,7 +77,7 @@ test('rebuildLedgerFromLog: no-op when session is null', async () => {
 test('rebuildLedgerFromLog: unclosed start produces audit warning (A7)', async () => {
   const { ctx, engine } = await makeEngine()
   try {
-    const session = Session.create(SessionId('crash-unclosed'))
+    const session = await mkSession('crash-unclosed')
     engine.setSession(session)
     // 只注入 compaction/start，没有 prune/end → 未闭合（崩溃注入场景）
     const startSeq = session.snapshotEvents().length
@@ -96,9 +97,9 @@ test('rebuildLedgerFromLog: unclosed start produces audit warning (A7)', async (
 test('rebuildLedgerFromLog: complete transaction rebuilds records + prunedNodeIndex (A7)', async () => {
   const { ctx, engine } = await makeEngine()
   try {
-    const session = Session.create(SessionId('crash-complete'))
+    const session = await mkSession('crash-complete')
     engine.setSession(session)
-    const { startSeq, pruneSeq, endSeq, shadowedSeqs } = pushTransaction(session, 'c2')
+    const { startSeq, pruneSeq, endSeq, shadowedSeqs } = await pushTransaction(session, 'c2')
     // 事务在 setSession 之后注入：记录在真实运行时由 pruneIntervals 推送，
     // 但此处模拟「账目丢失、仅日志在」的 resume 场景 → 显式清空 records 再重建
     engine.records.length = 0
@@ -126,9 +127,9 @@ test('rebuildLedgerFromLog: complete transaction rebuilds records + prunedNodeIn
 test('rebuildLedgerFromLog: idempotent — second call does not duplicate records', async () => {
   const { ctx, engine } = await makeEngine()
   try {
-    const session = Session.create(SessionId('crash-idem'))
+    const session = await mkSession('crash-idem')
     engine.setSession(session)
-    pushTransaction(session, 'c3')
+    await pushTransaction(session, 'c3')
     engine.records.length = 0
     engine.rebuildLedgerFromLog()
     const firstCount = engine.records.length
@@ -143,11 +144,11 @@ test('rebuildLedgerFromLog: idempotent — second call does not duplicate record
 test('rebuildLedgerFromLog: multiple transactions each produce one record', async () => {
   const { ctx, engine } = await makeEngine()
   try {
-    const session = Session.create(SessionId('crash-multi'))
+    const session = await mkSession('crash-multi')
     engine.setSession(session)
-    pushTransaction(session, 'tx-a')
-    pushTransaction(session, 'tx-b')
-    pushTransaction(session, 'tx-c')
+    await pushTransaction(session, 'tx-a')
+    await pushTransaction(session, 'tx-b')
+    await pushTransaction(session, 'tx-c')
     engine.records.length = 0
     engine.rebuildLedgerFromLog()
     assert.equal(engine.records.length, 3, '3 个完整事务 → 3 条 record')
@@ -162,7 +163,7 @@ test('resume flow: new engine binding an old session auto-rebuilds ledger via bi
   let session!: Session
   try {
     // 先造一个含完整事务的 session（模拟崩溃前写入的日志）
-    session = Session.create(SessionId('crash-resume'))
+    session = await mkSession('crash-resume')
     writer.setSession(session)
     const u1 = session.snapshotEvents().length
     appendUser(session, 'shadowed resume user ' + 'x'.repeat(40))
@@ -212,7 +213,7 @@ test('resume flow: unclosed start on an old session produces warning once (Q3)',
   const { ctx, engine: writer } = await makeEngine()
   let session!: Session
   try {
-    session = Session.create(SessionId('crash-resume-unclosed'))
+    session = await mkSession('crash-resume-unclosed')
     writer.setSession(session)
     appendUser(session, 'shadowed text ' + 'z'.repeat(40))
     session.append('compaction/start', { compactionId: CompactionId('argp-graph-tx-orphan'), turn: 1 })

@@ -9,7 +9,7 @@
  *  - 散文浓缩 = summary 文本带 [散文压缩] 前缀（仅 D 的散文通路会带）。
  *  - 面重建用宿主 foldSurface 对事件前缀重放（权威折叠，不自写重放——retired-1x/47 教训）。
  */
-import { foldSurface } from '@deepseek-ai/dsh-session'
+import { foldSurface } from '@deepseek-ai/dsh-session-store'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { PROSE_CHECKPOINT_PREFIX } from '../../src/factor/prose-condenser.ts'
 import type { Arm, BenchTask, ProbeForm, RunAnalysis, RunRecord } from './types.ts'
@@ -224,7 +224,9 @@ export function analyzeRun(task: BenchTask, arm: Arm, record: RunRecord): RunAna
       const out = Number(usage?.['outputTokens'] ?? 0)
       if (shadowed > 0 && out > 0) summaryRatios.push(shadowed / out)
     }
-    if (e.surfaceOp !== undefined && (e.surfaceOp as { op?: string }).op === 'replace') replaces += 1
+    // 0.3 起宿主每步以 system/message replace 刷 system 头（refreshContext 通路）——
+    // 事务形账只数引擎自己的 replace（工具/散文副本），宿主头刷不入账。
+    if (e.surfaceOp !== undefined && (e.surfaceOp as { op?: string }).op === 'replace' && e.type !== 'system/message') replaces += 1
   }
 
   const irretrievable = task.verifyIrretrievable === undefined ? null : task.verifyIrretrievable(record.domainFinal)

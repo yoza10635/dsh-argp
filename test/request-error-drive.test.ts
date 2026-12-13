@@ -24,15 +24,16 @@ import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { agentEvents } from '@deepseek-ai/dsh-agent'
 import { CONTEXT_WINDOW_EXCEEDED_CODE, createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
-import * as dshSessionNs from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
+import * as dshStoreNs from '@deepseek-ai/dsh-session-store'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import { THINKING_HIDE_EVENT } from '../src/thinking-hide.ts'
 import { sessionEvents } from '../src/log-access.ts'
 
 /** oldest 线（0.2.0-rc.1）无 ignorable 写通道：RE5 的 marker 断言按通道在位性条件化
  *  （retry/翻桩/配额断言与通道无关——emitThinkingHide 拒写也照返 retry）。 */
-const HAS_HIDE_CHANNEL = typeof (dshSessionNs as unknown as { appendPluginRecord?: unknown }).appendPluginRecord === 'function'
+const HAS_HIDE_CHANNEL = typeof (dshStoreNs as unknown as { appendPluginRecord?: unknown }).appendPluginRecord === 'function'
 
 interface REInternals {
   declaredContextWindows: WeakMap<Session, number>
@@ -51,7 +52,7 @@ async function makeRig(id: string, declared: number): Promise<{
   await ctx.plugin(ArgpEngine, { windowTokens: 4000, retainTokens: 50, recencyGuard: 0, maxPasses: 8 })
   const engine = ctx.compaction as ArgpEngine
   const internals = engine as unknown as REInternals
-  const session = Session.create(SessionId(id))
+  const session = await mkSession(id)
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   internals.declaredContextWindows.set(session, declared)
   internals.bindSession(session)

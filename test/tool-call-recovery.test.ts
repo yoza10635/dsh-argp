@@ -34,15 +34,17 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Session, SessionId, interruptedTurnClosers } from '@deepseek-ai/dsh-session'
+import { interruptedTurnClosers } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
+import type { Session } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { ToolCallId, createAssistantMessage, createToolResultMessage } from '@deepseek-ai/dsh-llm'
 import { asSeq, asSeqs } from '../src/log-access.ts'
 
 const CALL_ID = 'call-argp-tool-recovery'
 
-function makeSession(id: string): Session {
-  const session = Session.create(SessionId(`argp-tool-recovery-${id}`))
+async function makeSession(id: string): Promise<Session> {
+  const session = await mkSession(`argp-tool-recovery-${id}`)
   session.append('turn/start', { turn: 1 })
   session.append('step/start', { turn: 1, step: 1 } as never)
   return session
@@ -92,8 +94,8 @@ function appendToolResultReplace(session: Session, seq: number, text: string): v
   })
 }
 
-test('argp replace 形态的 tool/result 不会让宿主误判未应答（跑宿主真实 interruptedTurnClosers）', () => {
-  const session = makeSession('replace')
+test('argp replace 形态的 tool/result 不会让宿主误判未应答（跑宿主真实 interruptedTurnClosers）', async () => {
+  const session = await makeSession('replace')
   appendToolCallAssistant(session, 1, 1)
   const rSeq = appendToolResultAppend(session, 1, 1, 'ok: real tool output')
   // argp per-atom 压缩：以 replace 形态重写该 tool/result（复用同 callId + 覆盖原 seq）
@@ -109,8 +111,8 @@ test('argp replace 形态的 tool/result 不会让宿主误判未应答（跑宿
   assert.ok(closers.some(e => e.type === 'turn/end'), '未闭合 turn 仍应被闭合')
 })
 
-test('判别力对照：同一条日志，仅把 surfaceOp 由 append 改成 replace ⇒ 宿主立刻补结果', () => {
-  const session = makeSession('replace-only')
+test('判别力对照：同一条日志，仅把 surfaceOp 由 append 改成 replace ⇒ 宿主立刻补结果', async () => {
+  const session = await makeSession('replace-only')
   appendToolCallAssistant(session, 1, 1)
   appendToolResultAppend(session, 1, 1, 'ok: real tool output')
 

@@ -56,8 +56,9 @@ import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
-import * as dshSession from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
+import * as dshStore from '@deepseek-ai/dsh-session-store'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import { FactorEngine, type FactorEngineHost } from '../src/factor/engine.ts'
 import { detectOpenTurn, sessionEvents } from '../src/log-access.ts'
@@ -67,19 +68,20 @@ import {
 
 /**
  * 写通道能力探测（oldest CI 线 = 0.2.0-rc.1 树，与产线 argp-engine.ts 的
- * `appendPluginRecordSafe` 探测同纪律）：rc.1 无 `appendPluginRecord`——具名 import
- * 缺失的 ESM 导出会**整模块崩载**（正是产线用 namespace import 规避的坑，CI
- * 2026-12-09 实锤：oldest 四格全红于 import）。旧线产线探测拒写 marker，夹具无从
+ * `appendPluginRecordSafe` 探测同纪律）：宿主 0.3 线通道在 `dsh-session-store`
+ * （0.2 线在 dsh-session 且旧树无 store 包——oldest 臂将来复活须锚 ≥0.3 树的 tag，
+ * 否则本 import 即崩载，CI 2026-12-09 教训同源）。具名 import 缺失的 ESM 导出会
+ * **整模块崩载**（产线用 namespace import 规避的坑）。通道缺席树产线探测拒写 marker，夹具无从
  * 同源 ⇒ 依赖写通道的锁（TH2/3/5/6/7/8/9/11/12/13）在旧线 skip；计划面/谓词锁
  * （TH1/TH4/TH10）不落笔、照常跑。按能力探测而非 ARGP_OLDEST_DSH_LINE 环境变量
  * 判skip——锁的是通道真实存在性，环境变量撒谎即失真。
  */
-const appendPluginRecord = (dshSession as unknown as {
+const appendPluginRecord = (dshStore as unknown as {
   appendPluginRecord?: (session: Session, type: string, data: Record<string, unknown>) => unknown
 }).appendPluginRecord
 const HIDE_CHANNEL_MISSING = typeof appendPluginRecord !== 'function'
 const HIDE_SKIP = HIDE_CHANNEL_MISSING
-  ? 'oldest 线（0.2.0-rc.1）无 appendPluginRecord 写通道（产线探测同源拒写）'
+  ? '该宿主线无 appendPluginRecord 写通道（store 面探测空，产线拒写同源）'
   : false
 
 async function makeHideEngine(): Promise<FactorEngine> {
@@ -141,8 +143,8 @@ function appendBareAssistant(session: Session, turn: number, step: number, cid: 
   } as never, { surfaceOp: 'append' })
 }
 
-function makeHideSession(id: string): Session {
-  return Session.create(SessionId(id), [], undefined, undefined, [thinkingHideProjection])
+async function makeHideSession(id: string): Promise<Session> {
+  return mkSession(id, { projections: [thinkingHideProjection] })
 }
 
 /** 按 assistant 的 text 块找 seq（fixture 文本唯一）。 */
@@ -193,7 +195,7 @@ function commitMarker(session: Session, targets: Array<{ seq: number; mode: 'del
 
 test('TH1 裁决面：跨轮 del、开轮出槽 stub、槽内不点名、无组裸 A 出槽 stub', async () => {
   const factor = await makeHideEngine()
-  const s = makeHideSession('th1')
+  const s = await makeHideSession('th1')
   buildStandard(s)
   const plan = factor.planThinkingHide(s, { windowEffTokens: 50 })
   const bySeq = new Map(plan.targets.map(t => [t.seq, t.mode]))
@@ -212,7 +214,7 @@ test('TH1 裁决面：跨轮 del、开轮出槽 stub、槽内不点名、无组�
 
 test('TH2 投影字节序：del 去块保真、stub 逐字节、槽内逐字、marker 非 compaction', { skip: HIDE_SKIP }, async () => {
   const factor = await makeHideEngine()
-  const s = makeHideSession('th2')
+  const s = await makeHideSession('th2')
   buildStandard(s)
   // 基线：thinking 全在面。
   assert.equal(reasoningTexts(derivedBlocks(s, 'c1')).length, 1)
@@ -240,7 +242,7 @@ test('TH2 投影字节序：del 去块保真、stub 逐字节、槽内逐字、m
 
 test('TH3 逐枚唯一：桩文本互异且各含自身 seq', { skip: HIDE_SKIP }, async () => {
   const factor = await makeHideEngine()
-  const s = makeHideSession('th3')
+  const s = await makeHideSession('th3')
   buildStandard(s)
   const plan = factor.planThinkingHide(s, { windowEffTokens: 50 })
   commitMarker(s, plan.targets)
@@ -253,7 +255,7 @@ test('TH3 逐枚唯一：桩文本互异且各含自身 seq', { skip: HIDE_SKIP 
 
 test('TH4 红线不变量：targets 不存在「del ∧ 开轮」（开轮 reasoning_content 义务）', async () => {
   const factor = await makeHideEngine()
-  const s = makeHideSession('th4')
+  const s = await makeHideSession('th4')
   buildStandard(s)
   const openTurn = detectOpenTurn(s)
   assert.equal(openTurn, 3)
@@ -271,7 +273,7 @@ test('TH4 红线不变量：targets 不存在「del ∧ 开轮」（开轮 reaso
 
 test('TH5 覆盖幂等：同模式空手；stubMode 翻档只重点名历史 del', { skip: HIDE_SKIP }, async () => {
   const factor = await makeHideEngine()
-  const s = makeHideSession('th5')
+  const s = await makeHideSession('th5')
   buildStandard(s)
   const plan1 = factor.planThinkingHide(s, { windowEffTokens: 50 })
   commitMarker(s, plan1.targets)
@@ -287,7 +289,7 @@ test('TH5 覆盖幂等：同模式空手；stubMode 翻档只重点名历史 del
 
 test('TH6 脏 marker 不炸：未知 seq/非 assistant/非法 mode 全跳，其余面逐字节不变', { skip: HIDE_SKIP }, async () => {
   const factor = await makeHideEngine()
-  const s = makeHideSession('th6')
+  const s = await makeHideSession('th6')
   buildStandard(s)
   const plan = factor.planThinkingHide(s, { windowEffTokens: 50 })
   commitMarker(s, plan.targets)
@@ -307,7 +309,7 @@ test('TH6 脏 marker 不炸：未知 seq/非 assistant/非法 mode 全跳，其�
 
 test('TH7 后到覆盖：del 后补 stub marker ⇒ 字段以桩补回（自愈重发形）', { skip: HIDE_SKIP }, async () => {
   const factor = await makeHideEngine()
-  const s = makeHideSession('th7')
+  const s = await makeHideSession('th7')
   buildStandard(s)
   const a1 = findAssistantSeq(s, 'c1')
   commitMarker(s, [{ seq: a1, mode: 'del' }])
@@ -318,18 +320,18 @@ test('TH7 后到覆盖：del 后补 stub marker ⇒ 字段以桩补回（自愈�
 
 test('TH8 冷重放同解：全事件 seed 重开 ⇒ derived 与 live 逐消息一致', { skip: HIDE_SKIP }, async () => {
   const factor = await makeHideEngine()
-  const s = makeHideSession('th8')
+  const s = await makeHideSession('th8')
   buildStandard(s)
   const plan = factor.planThinkingHide(s, { windowEffTokens: 50 })
   commitMarker(s, plan.targets)
   const live = JSON.stringify([...s.deriveMessages()])
-  const replay = Session.create(SessionId('th8-replay'),
-    [...sessionEvents(s)] as never, undefined, undefined, [thinkingHideProjection] as never)
+  const replay = await mkSession('th8-replay',
+    { seed: [...sessionEvents(s)] as never, projections: [thinkingHideProjection] as never })
   assert.equal(JSON.stringify([...replay.deriveMessages()]), live)
 })
 
 test('TH9 纯 reasoning 消息：del 整条离面（不产空壳）；stub 侧字段必在', { skip: HIDE_SKIP }, async () => {
-  const s = makeHideSession('th9')
+  const s = await makeHideSession('th9')
   s.append('turn/start', { turn: 1 })
   s.append('user/message', createUserMessage({
     content: [{ type: 'text', text: '只想一下' }], source: { kind: 'user' },
@@ -390,7 +392,7 @@ test('TH11 让位不介入：外来事务照常置闩 ⇒ 常规消费零落笔�
   await ctx.plugin(ArgpEngine, { windowTokens: 100, retainTokens: 50, recencyGuard: 0, maxPasses: 8 })
   const engine = ctx.compaction as ArgpEngine
   const internals = engine as unknown as YieldInternals
-  const s = makeHideSession('th11')
+  const s = await makeHideSession('th11')
   buildStandard(s)
   // 外来压缩事务实证（preset-guard v2 级②）：compactionId 不带 `argp-` 前缀 ⇒
   // foreignCompactionSeen 闩上 ⇒ yieldedByPreset 整会话成立。合成事件带宿主同形
@@ -427,7 +429,7 @@ test('TH11 让位不介入：外来事务照常置闩 ⇒ 常规消费零落笔�
 
 test('TH12 ignorable 写入契约（issue #5）：marker 信封携 ignorable:true、类型过 plugin: 语法闸、冷重放仍路由', { skip: HIDE_SKIP }, async () => {
   const factor = await makeHideEngine()
-  const s = makeHideSession('th12')
+  const s = await makeHideSession('th12')
   buildStandard(s)
   const plan = factor.planThinkingHide(s, { windowEffTokens: 50 })
   commitMarker(s, plan.targets)
@@ -440,8 +442,8 @@ test('TH12 ignorable 写入契约（issue #5）：marker 信封携 ignorable:tru
   assert.match(THINKING_HIDE_EVENT, /^plugin:[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*$/)
   // 冷重放：全事件 seed 重开 + 投影 ⇒ ignorable marker 保留、按名路由、面与 live 逐消息一致。
   const live = JSON.stringify([...s.deriveMessages()])
-  const replay = Session.create(SessionId('th12-replay'),
-    [...sessionEvents(s)] as never, undefined, undefined, [thinkingHideProjection] as never)
+  const replay = await mkSession('th12-replay',
+    { seed: [...sessionEvents(s)] as never, projections: [thinkingHideProjection] as never })
   assert.ok((sessionEvents(replay) as unknown as Array<{ type: string }>)
     .some(e => e.type === THINKING_HIDE_EVENT), '冷重放 marker 未保留')
   assert.equal(JSON.stringify([...replay.deriveMessages()]), live)
@@ -454,7 +456,7 @@ test('TH13 产线 ignorable 锁（issue #5）：emitThinkingHide 经消费点落
   await mountAgentLoopTestDependencies(ctx, { systemPrompt: { personaPrefix: 'hide test persona' } })
   await ctx.plugin(ArgpEngine, { windowTokens: 100, retainTokens: 50, recencyGuard: 0, maxPasses: 8 })
   const internals = ctx.compaction as ArgpEngine as unknown as YieldInternals
-  const s = makeHideSession('th13')
+  const s = await makeHideSession('th13')
   buildStandard(s)
   internals.stateOf(s).hidePending = true
   internals.consumeThinkingHide(s)

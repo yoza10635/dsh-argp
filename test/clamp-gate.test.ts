@@ -20,7 +20,8 @@ import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import { CLAMP_ARMS_RATIO, clampGateVerdict, clampStopReasonOf } from '../src/clamp-gate.ts'
@@ -136,8 +137,8 @@ async function bootTakeover(): Promise<{ ctx: Context; internals: ClampInternals
   return { ctx, internals: ctx.compaction as unknown as ClampInternals }
 }
 
-function makeSession(id: string): Session {
-  const session = Session.create(SessionId(id))
+async function makeSession(id: string): Promise<Session> {
+  const session = await mkSession(id)
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   return session
 }
@@ -213,7 +214,7 @@ afterEach(() => { if (savedDispatch === undefined) delete process.env[DISPATCH_E
 
 test('CG-I1 bite 闩上 ⇒ 下一 pre-step 消费发 clamp 回收，summary 落 recoveryKind=clamp，消费即清', async () => {
   const { ctx, internals } = await bootTakeover()
-  const session = makeSession('clamp-i1')
+  const session = await makeSession('clamp-i1')
   appendGroups(session)
   bridgeDeclaredWindow(ctx, session)
   internals.requestMaxTokens.set(session, 65_536)
@@ -237,7 +238,7 @@ test('CG-I1 bite 闩上 ⇒ 下一 pre-step 消费发 clamp 回收，summary 落
 
 test('CG-I2 连续两次 bite：闩不重复计数膨胀（每次消费前 +1），消费后需再截再闩', async () => {
   const { ctx, internals } = await bootTakeover()
-  const session = makeSession('clamp-i2')
+  const session = await makeSession('clamp-i2')
   appendGroups(session)
   bridgeDeclaredWindow(ctx, session)
   internals.requestMaxTokens.set(session, 65_536)
@@ -252,7 +253,7 @@ test('CG-I2 连续两次 bite：闩不重复计数膨胀（每次消费前 +1）
 
 test('CG-I3 护栏降级：预算 40（5%·W=50 ≥ 40）⇒ 不闩不消费，仅警告一次', async () => {
   const { ctx, internals } = await bootTakeover()
-  const session = makeSession('clamp-i3')
+  const session = await makeSession('clamp-i3')
   appendGroups(session)
   bridgeDeclaredWindow(ctx, session)
   internals.requestMaxTokens.set(session, 40)
@@ -269,7 +270,7 @@ test('CG-I3 护栏降级：预算 40（5%·W=50 ≥ 40）⇒ 不闩不消费，�
 test('CG-I4 旧世界复现：off 形态同事件零评估零闩（字节级复现契约）', async () => {
   process.env[DISPATCH_ENV] = '0'
   const { ctx, internals } = await bootTakeover()
-  const session = makeSession('clamp-i4')
+  const session = await makeSession('clamp-i4')
   appendGroups(session)
   bridgeDeclaredWindow(ctx, session)
   internals.requestMaxTokens.set(session, 65_536)

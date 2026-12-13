@@ -14,7 +14,8 @@ import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import { execTool, toolText } from './tool-execute-shape.ts'
 import {
@@ -57,8 +58,8 @@ function appendGroup(session: Session, turn: number, callId: string, tool: strin
     },
   } as never, { surfaceOp: 'append' })
 }
-function makeSession(id: string): Session {
-  const session = Session.create(SessionId(id))
+async function makeSession(id: string): Promise<Session> {
+  const session = await mkSession(id)
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   return session
 }
@@ -68,7 +69,7 @@ async function bootSearch(cfg: { proseScanCapChars?: number } = {}) {
   await mountAgentLoopTestDependencies(ctx, { systemPrompt: { personaPrefix: 'search persona' } })
   await ctx.plugin(ArgpEngine, { engine: 'factor', windowTokens: 100, retainTokens: 50, recencyGuard: 0, ...cfg })
   const internals = ctx.compaction as unknown as Internals
-  const session = makeSession('sh')
+  const session = await makeSession('sh')
   internals.bindSession(session)
   return { ctx, session, internals }
 }

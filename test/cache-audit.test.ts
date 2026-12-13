@@ -15,7 +15,8 @@ import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import {
   buildRequestCacheSample,
@@ -128,7 +129,7 @@ async function boot(): Promise<{ ctx: Context; engine: ArgpEngine }> {
   return { ctx, engine: ctx.compaction as ArgpEngine }
 }
 
-function reply(internals: TestEngine, session: Session, turn: number, step: number, usage: Record<string, number>): void {
+async function reply(internals: TestEngine, session: Session, turn: number, step: number, usage: Record<string, number>): Promise<void> {
   // 真实事件形状：assistant/message 携带 turn/step 与 usage（dsh-session types）。
   session.append('assistant/message', {
     turn, step,
@@ -142,7 +143,7 @@ function reply(internals: TestEngine, session: Session, turn: number, step: numb
 test('compaction/end 置游标：首请求归因事务、续作只记同一 tx 但不算首请求', async () => {
   const { engine } = await boot()
   const internals = engine as unknown as TestEngine
-  const session = Session.create(SessionId('cache-audit-wire'))
+  const session = await mkSession('cache-audit-wire')
   internals.bindSession(session)
 
   emitEnd(internals, session, { compactionId: 'argp-tx-1', turn: 5 })
@@ -168,7 +169,7 @@ test('compaction/end 置游标：首请求归因事务、续作只记同一 tx �
 test('失败事务（compaction/end 带 error）不置游标——不把失败压缩当压缩后重灌', async () => {
   const { engine } = await boot()
   const internals = engine as unknown as TestEngine
-  const session = Session.create(SessionId('cache-audit-failed-tx'))
+  const session = await mkSession('cache-audit-failed-tx')
   internals.bindSession(session)
 
   emitEnd(internals, session, { compactionId: 'argp-tx-bad', turn: 3, error: 'boom' })
@@ -183,7 +184,7 @@ test('失败事务（compaction/end 带 error）不置游标——不把失败�
 test('事务后跨轮才到的应答视为陈旧标记，不算首请求', async () => {
   const { engine } = await boot()
   const internals = engine as unknown as TestEngine
-  const session = Session.create(SessionId('cache-audit-stale'))
+  const session = await mkSession('cache-audit-stale')
   internals.bindSession(session)
 
   emitEnd(internals, session, { compactionId: 'argp-tx-old', turn: 2 })
@@ -201,7 +202,7 @@ test('/argp 段 5：小 prompt 的低命中不是失配（缓存块粒度未达�
   // 这不是"续作又失配"，若报警就是卡面自己制造噪声。
   const { engine } = await boot()
   const internals = engine as unknown as TestEngine
-  const session = Session.create(SessionId('cache-audit-small-prompt'))
+  const session = await mkSession('cache-audit-small-prompt')
   internals.bindSession(session)
 
   emitEnd(internals, session, { compactionId: 'argp-tx-small', turn: 4 })
@@ -218,7 +219,7 @@ test('/argp 段 5：小 prompt 的低命中不是失配（缓存块粒度未达�
 test('/argp 段 5：露出最近样本 + 重灌/续作失配计数', async () => {
   const { engine } = await boot()
   const internals = engine as unknown as TestEngine
-  const session = Session.create(SessionId('cache-audit-status'))
+  const session = await mkSession('cache-audit-status')
   internals.bindSession(session)
 
   emitEnd(internals, session, { compactionId: 'argp-tx-77', turn: 4 })

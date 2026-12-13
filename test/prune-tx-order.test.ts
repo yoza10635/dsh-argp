@@ -26,7 +26,8 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { pruneIntervals, type PruneTxHost } from '../src/prune-tx.ts'
 import { detectOpenTurn, sessionEvents } from '../src/log-access.ts'
@@ -47,8 +48,8 @@ function makeHost(): PruneTxHost {
   } as unknown as PruneTxHost
 }
 
-function makeSession(id: string): Session {
-  const session = Session.create(SessionId(id))
+async function makeSession(id: string): Promise<Session> {
+  const session = await mkSession(id)
   session.append('system/message', { content: 'order persona' } as never, { surfaceOp: 'append' })
   return session
 }
@@ -78,8 +79,8 @@ function appendGroupV4(session: Session, turn: number, callId: string, resultTex
   return { aSeq, rSeq, callId }
 }
 
-test('① 倒挂多区间事务：优先序喂入（尾…首）必须成功落盘，首尾极值按位置归正', () => {
-  const session = makeSession('tx-order-user-desc')
+test('① 倒挂多区间事务：优先序喂入（尾…首）必须成功落盘，首尾极值按位置归正', async () => {
+  const session = await makeSession('tx-order-user-desc')
   appendUser(session, 1, 'task')
   const s1 = appendUser(session, 2, 'r1:' + 'A'.repeat(400))
   const s2 = appendUser(session, 3, 'r2:' + 'B'.repeat(400))
@@ -96,8 +97,8 @@ test('① 倒挂多区间事务：优先序喂入（尾…首）必须成功落�
   }
 })
 
-test('② 倒挂 + 整组 user 检查点：排序必须与墓碑原子换位（检查点文本/位点同轨）', () => {
-  const session = makeSession('tx-order-group-desc')
+test('② 倒挂 + 整组 user 检查点：排序必须与墓碑原子换位（检查点文本/位点同轨）', async () => {
+  const session = await makeSession('tx-order-group-desc')
   appendUser(session, 1, 'task')
   const g1 = appendGroupV4(session, 2, 'c1', 'R1 ' + 'A'.repeat(400))
   const g2 = appendGroupV4(session, 3, 'c2', 'R2 ' + 'B'.repeat(400))
@@ -115,8 +116,8 @@ test('② 倒挂 + 整组 user 检查点：排序必须与墓碑原子换位（�
   assert.ok(p1 >= 0 && p1 < p2 && p2 < p3, `检查点必须按 c1<c2<c3 位置排列（实际 ${p1},${p2},${p3}）`)
 })
 
-test('③ 已位置升序喂入（图臂常态形）：行为零变化（sort 稳定性锁）', () => {
-  const session = makeSession('tx-order-asc')
+test('③ 已位置升序喂入（图臂常态形）：行为零变化（sort 稳定性锁）', async () => {
+  const session = await makeSession('tx-order-asc')
   appendUser(session, 1, 'task')
   const s1 = appendUser(session, 2, 'r1:' + 'A'.repeat(400))
   const s2 = appendUser(session, 3, 'r2:' + 'B'.repeat(400))
@@ -151,8 +152,8 @@ const surfaceNeedleCount = (session: Session, needle: string): number => {
   return [...session.surface.nodes].filter(sq => JSON.stringify((evs[sq as number] as { data?: unknown } | undefined)?.data ?? '').includes(needle)).length
 }
 
-test('④ 相邻同文 user 墓碑归并：3 连同文并 1 条 + 异文 1 条 ⇒ 2 剪 2 桩（shadow-price 契约逐对成立）', () => {
-  const session = makeSession('tx-merge-adj')
+test('④ 相邻同文 user 墓碑归并：3 连同文并 1 条 + 异文 1 条 ⇒ 2 剪 2 桩（shadow-price 契约逐对成立）', async () => {
+  const session = await makeSession('tx-merge-adj')
   appendUser(session, 1, 'task')
   const s1 = appendUser(session, 2, 'a'.repeat(300))
   const s2 = appendUser(session, 3, 'b'.repeat(300))
@@ -174,10 +175,10 @@ test('④ 相邻同文 user 墓碑归并：3 连同文并 1 条 + 异文 1 条 �
   assertShadowPriceContract(session)
 })
 
-test('⑤ 邻接门：同文被活体夹断不并；同文邻接对倒序喂入排序后照样并', () => {
+test('⑤ 邻接门：同文被活体夹断不并；同文邻接对倒序喂入排序后照样并', async () => {
   const SAME = '邻接门同文桩'
   // (a) 活体夹断 ⇒ 位置不邻接 ⇒ 不并
-  const gap = makeSession('tx-merge-gap')
+  const gap = await makeSession('tx-merge-gap')
   appendUser(gap, 1, 'task')
   const x1 = appendUser(gap, 2, 'p'.repeat(300))
   appendUser(gap, 3, 'LIVE-NODE')
@@ -191,7 +192,7 @@ test('⑤ 邻接门：同文被活体夹断不并；同文邻接对倒序喂入�
   assert.ok(surfaceNeedleCount(gap, 'LIVE-NODE') === 1, '活体保留')
   assertShadowPriceContract(gap)
   // (b) 邻接同文对倒序喂入：排序块先归正位置序，归并块随后照样并条
-  const desc = makeSession('tx-merge-desc')
+  const desc = await makeSession('tx-merge-desc')
   appendUser(desc, 1, 'task')
   const y1 = appendUser(desc, 2, 'm'.repeat(300))
   const y2 = appendUser(desc, 3, 'n'.repeat(300))
@@ -205,8 +206,8 @@ test('⑤ 邻接门：同文被活体夹断不并；同文邻接对倒序喂入�
   assertShadowPriceContract(desc)
 })
 
-test('⑥ 结构锁：tool/developer 形态墓碑整类废除（prune-tx 只发 user 检查点，事务前 fail-fast）', () => {
-  const session = makeSession('tx-non-user-guard')
+test('⑥ 结构锁：tool/developer 形态墓碑整类废除（prune-tx 只发 user 检查点，事务前 fail-fast）', async () => {
+  const session = await makeSession('tx-non-user-guard')
   appendUser(session, 1, 'task')
   const u = appendUser(session, 2, 'x'.repeat(300))
   const intervals = [{ seqs: [u], chars: 300, atoms: [] }]
@@ -225,11 +226,11 @@ test('⑥ 结构锁：tool/developer 形态墓碑整类废除（prune-tx 只发 
   )
 })
 
-test('⑦ 轮间隙锁：无开放轮时 user 检查点事务照常落盘，全档零非 append tool/result', () => {
+test('⑦ 轮间隙锁：无开放轮时 user 检查点事务照常落盘，全档零非 append tool/result', async () => {
   // 现场复刻：轮次间隙手动 /compact（compaction/start.data.turn === null）。旧实现会在
   // 此处落非 append 的 tool/result（宿主 v4 fold requireTurn ⇒ 整档 corrupt）；根修后
   // surface replace 只发 user 检查点，与轮状态无关，事务可安全落盘。
-  const session = makeSession('tx-gap-user') // 无 turn/start：detectOpenTurn=null
+  const session = await makeSession('tx-gap-user') // 无 turn/start：detectOpenTurn=null
   appendUser(session, 1, 'task')
   const u1 = appendUser(session, 2, 'old ' + 'A'.repeat(400))
   const u2 = appendUser(session, 3, 'tail ' + 'B'.repeat(300))
@@ -251,11 +252,11 @@ test('⑦ 轮间隙锁：无开放轮时 user 检查点事务照常落盘，全�
   assertShadowPriceContract(session)
 })
 
-test('⑧ 缓存断点锁：一笔压缩事务的 surface replace 数恰等于区间数（不引入额外前缀断点）', () => {
+test('⑧ 缓存断点锁：一笔压缩事务的 surface replace 数恰等于区间数（不引入额外前缀断点）', async () => {
   // 缓存命中 = 最长未变前缀。压缩事务本身必然改写历史前缀（固有代价），
   // 但**每多一枚 replace 事件就是多一个前缀断点**——本锁保证发射面不增殖：
   // 区间数 == replace 数 == prune 数（相邻 shadow-price 成对）。
-  const session = makeSession('tx-order-replace-count')
+  const session = await makeSession('tx-order-replace-count')
   appendUser(session, 1, 'task')
   const u1 = appendUser(session, 2, 'old ' + 'A'.repeat(400))
   const u2 = appendUser(session, 3, 'mid ' + 'B'.repeat(300))
@@ -291,13 +292,13 @@ test('⑧ 缓存断点锁：一笔压缩事务的 surface replace 数恰等于�
   assertShadowPriceContract(session)
 })
 
-test('⑨ 落点重导：外来 surface 替换落在 span 中段 ⇒ 事务成功且 prune 声明全部在场（2.2.2 blocker 锁）', () => {
+test('⑨ 落点重导：外来 surface 替换落在 span 中段 ⇒ 事务成功且 prune 声明全部在场（2.2.2 blocker 锁）', async () => {
   // 病灶（2026-11-27 rev-fold 复核实机复现）：散文浓缩在 LLM 之前取整段 span 快照，等模型数秒后
   // 才发射。窗口内任何 surface replace 落在 span **中段**时，旧的 summary 守卫只看首尾两点 ⇒
   // 整笔放行 ⇒ prune 按陈旧 seqs 落盘 → 紧随的 replace 被写入侧拒（sourceEventSeqs must include
   // every shadowed surface node）→ catch 只补 error end ⇒ **毒 prune 永久留在日志**（加载侧对每条
   // prune 无条件跑 span()，error end 关闭的事务同样校验）⇒ 整档拒载。
-  const session = makeSession('tx-stale-mid')
+  const session = await makeSession('tx-stale-mid')
   appendUser(session, 1, 'task')
   const n1 = appendUser(session, 2, 'A'.repeat(400))
   const n2 = appendUser(session, 3, 'B'.repeat(400))
@@ -321,13 +322,13 @@ test('⑨ 落点重导：外来 surface 替换落在 span 中段 ⇒ 事务成�
   assertShadowPriceContract(session)
 })
 
-test('⑩ 词表纪律：压缩事务写出的模型可见文本不得点名已退役工具', () => {
+test('⑩ 词表纪律：压缩事务写出的模型可见文本不得点名已退役工具', async () => {
   // 2.x 的取回通道只有 recall_history / list_labels / search_history。1.x 的墓碑生成器
   // （retrieve / toolTombstone / seqRangeTombstone）会写出 `recall_pruned(<seq>)` —— 那是一个
   // **不存在的工具**，比"不留指针"更糟：模型会去调一个没有的通道并自信地失败。
   // 生成器已整体删除、`tombstones` 也已改必填（缺省回退分支同时消失）。本锁保证任何新文案
   // 不能再把退役工具名写回模型可见面。
-  const session = makeSession('tx-retired-tool-name')
+  const session = await makeSession('tx-retired-tool-name')
   appendUser(session, 1, 'task')
   const u1 = appendUser(session, 2, 'old ' + 'A'.repeat(400))
   const u2 = appendUser(session, 3, 'old ' + 'B'.repeat(400))

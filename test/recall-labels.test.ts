@@ -36,7 +36,8 @@ import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import type { FactorEngine } from '../src/factor/engine.ts'
 import { execTool, toolText } from './tool-execute-shape.ts'
@@ -67,8 +68,8 @@ function appendGroup(session: Session, turn: number, callId: string, tool: strin
   } as never, { surfaceOp: 'append' })
 }
 
-function makeSession(id: string): Session {
-  const session = Session.create(SessionId(id))
+async function makeSession(id: string): Promise<Session> {
+  const session = await mkSession(id)
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   return session
 }
@@ -128,7 +129,7 @@ test('召回引导三面同教 scope（2026-11-15 裁定：46 轮 P45 Q8 型洞=
   assert.ok(tool.description.includes('scope:<dir>'), 'L1：recall_history description 列 scope 形态')
   const { internals } = f
   const factor = internals.factor as FactorEngine
-  const session = makeSession('recall-scope-guidance')
+  const session = await makeSession('recall-scope-guidance')
   internals.bindSession(session)
   prunedReadPair(session, factor)
   const empty = await execTool(f.ctx, {
@@ -141,7 +142,7 @@ test('召回引导三面同教 scope（2026-11-15 裁定：46 轮 P45 Q8 型洞=
 test('scope 地址端到端：仅目录级 grep 的 R 被剪后可按 scope:<dir> 逐字取回；裸词目录降级指路（L3 锁）', async () => {
   const { ctx, internals } = await boot()
   const factor = internals.factor as FactorEngine
-  const session = makeSession('recall-scope-e2e')
+  const session = await makeSession('recall-scope-e2e')
   internals.bindSession(session)
   appendUser(session, '开始任务')
   // turn1：目录级 grep（args 只有 path=目录，无文件键 ⇒ 无 document，仅 scope 地址）；
@@ -166,7 +167,7 @@ test('scope 地址端到端：仅目录级 grep 的 R 被剪后可按 scope:<dir
 test('recall_history：标签交集 → 日志 append 根源原文；state/hit 标记齐、桩文本不冒充', async () => {
   const { ctx, internals } = await boot()
   const factor = internals.factor as FactorEngine
-  const session = makeSession('recall-basic')
+  const session = await makeSession('recall-basic')
   internals.bindSession(session)
   prunedReadPair(session, factor)
   const res = await execTool(ctx, {
@@ -184,7 +185,7 @@ test('recall_history：标签交集 → 日志 append 根源原文；state/hit �
 test('裸标签查询宽容；未命中标签如实回显（ML1/ML4 锁）', async () => {
   const { ctx, internals } = await boot()
   const factor = internals.factor as FactorEngine
-  const session = makeSession('recall-bare')
+  const session = await makeSession('recall-bare')
   internals.bindSession(session)
   prunedReadPair(session, factor)
   const bare = toolText(await execTool(ctx, {
@@ -204,7 +205,7 @@ test('裸标签查询宽容；未命中标签如实回显（ML1/ML4 锁）', asy
 test('查询无命中：如实说明 + 账本总量 + list_labels 指路（不静默空串）', async () => {
   const { ctx, internals } = await boot()
   const factor = internals.factor as FactorEngine
-  const session = makeSession('recall-empty')
+  const session = await makeSession('recall-empty')
   internals.bindSession(session)
   prunedReadPair(session, factor)
   const text = toolText(await execTool(ctx, {
@@ -219,7 +220,7 @@ test('查询无命中：如实说明 + 账本总量 + list_labels 指路（不�
 test('分页续读：limit=1 → cursor/epoch 提示；翻页取次新；epoch 漂移告警（ML2/ML3/ML5 锁）', async () => {
   const { ctx, internals } = await boot()
   const factor = internals.factor as FactorEngine
-  const session = makeSession('recall-page')
+  const session = await makeSession('recall-page')
   internals.bindSession(session)
   // 两条 bash npm R（同 command:npm 键）+ turn3 焦点转移 → 双剪
   appendUser(session, '任务')
@@ -251,7 +252,7 @@ test('分页续读：limit=1 → cursor/epoch 提示；翻页取次新；epoch �
 test('list_labels：词表下钻（键×数量）；未知类别严拒；空 facet 如实', async () => {
   const { ctx, internals } = await boot()
   const factor = internals.factor as FactorEngine
-  const session = makeSession('labels-vocab')
+  const session = await makeSession('labels-vocab')
   internals.bindSession(session)
   prunedReadPair(session, factor)
   const all = toolText(await execTool(ctx, { name: 'list_labels', callId: 'q1', agentSession: session, args: {} }))
@@ -268,7 +269,7 @@ test('list_labels：词表下钻（键×数量）；未知类别严拒；空 fac
 test('每轮防循环安全阀双臂同阀；预算截断与耗尽显式（budgetRecallText 契约复用）', async () => {
   const { ctx, internals } = await boot()
   const factor = internals.factor as FactorEngine
-  const session = makeSession('recall-guards')
+  const session = await makeSession('recall-guards')
   internals.bindSession(session)
   prunedReadPair(session, factor)
   const st = internals.stateOf(session)
@@ -299,7 +300,7 @@ test('每轮防循环安全阀双臂同阀；预算截断与耗尽显式（budge
 test('路径后缀归一：相对/缩短标签唯一命中改写并告知；多候选 fail-closed 列出（ML7 锁）', async () => {
   const { ctx, internals } = await boot()
   const factor = internals.factor as FactorEngine
-  const session = makeSession('recall-suffix')
+  const session = await makeSession('recall-suffix')
   internals.bindSession(session)
   // alpha4 T19 同构场景：账本键 = 绝对路径，模型猜相对路径标签
   appendUser(session, '任务')
@@ -314,7 +315,7 @@ test('路径后缀归一：相对/缩短标签唯一命中改写并告知；多�
   assert.ok(rel.includes('suffix-resolved'), '改写必须可见（模型学会下次用全形）')
   assert.ok(rel.includes('document:c:/users/admin/t24j-ws/ws2-alpha4/.material/p02-1.md'), '全形键如实告知')
   // 歧义：两条同尾键 → fail-closed 列候选、零内容返回（绝不猜）
-  const session2 = makeSession('recall-suffix-ambig')
+  const session2 = await makeSession('recall-suffix-ambig')
   internals.bindSession(session2)
   appendUser(session2, '任务')
   appendGroup(session2, 1, 'a1', 'read', '{"file_path":"C:/x/dir1/p.md"}', 'AAA '.repeat(40))
@@ -333,7 +334,7 @@ test('路径后缀归一：相对/缩短标签唯一命中改写并告知；多�
 test('召回预算跨轮重置（2026-11-14 用户裁定）：轮变即归零；同轮仍累计到耗尽显式（ML8 锁）', async () => {
   const { ctx, internals } = await boot()
   const factor = internals.factor as FactorEngine
-  const session = makeSession('recall-budget-turn')
+  const session = await makeSession('recall-budget-turn')
   internals.bindSession(session)
   prunedReadPair(session, factor)
   const st = internals.stateOf(session)
@@ -354,7 +355,7 @@ test('召回预算跨轮重置（2026-11-14 用户裁定）：轮变即归零；
 test('outline 视图：每行确定性元数据（item/turn/tool/verdict/现算长度/labels=），零正文（ML9 锁）', async () => {
   const { ctx, internals } = await boot()
   const factor = internals.factor as FactorEngine
-  const session = makeSession('recall-outline')
+  const session = await makeSession('recall-outline')
   internals.bindSession(session)
   appendUser(session, '任务')
   appendGroup(session, 1, 'o1', 'read', '{"file_path":"C:/Proj/a.ts"}', 'OLD'.repeat(10))
@@ -372,7 +373,7 @@ test('outline 视图：每行确定性元数据（item/turn/tool/verdict/现算�
 test('item 钻取：单条取回、截断续读 offset、负 offset 严拒、越界如实、非账本 seq 严拒（ML10 锁）', async () => {
   const { ctx, internals } = await boot()
   const factor = internals.factor as FactorEngine
-  const session = makeSession('recall-item')
+  const session = await makeSession('recall-item')
   internals.bindSession(session)
   prunedReadPair(session, factor)
   const outline = toolText(await execTool(ctx, {
@@ -417,7 +418,7 @@ test('item 钻取：单条取回、截断续读 offset、负 offset 严拒、越
 test('装配式 full：新→旧序，首条整装→次条截断带 offset 提示→余项弃装计数；单次记账不双计（ML11 锁）', async () => {
   const { ctx, internals } = await boot()
   const factor = internals.factor as FactorEngine
-  const session = makeSession('recall-assembly')
+  const session = await makeSession('recall-assembly')
   internals.bindSession(session)
   appendUser(session, '任务')
   appendGroup(session, 1, 'p1', 'read', '{"file_path":"C:/Proj/a.ts"}', 'AAA-XYZ '.repeat(80))
@@ -450,7 +451,7 @@ test('装配式 full：新→旧序，首条整装→次条截断带 offset 提�
 test('list_labels：scope 按需可见（查询侧早已放行，词表侧对齐）；行内线索渲染', async () => {
   const { ctx, internals } = await boot()
   const factor = internals.factor as FactorEngine
-  const session = makeSession('labels-scope')
+  const session = await makeSession('labels-scope')
   internals.bindSession(session)
   appendUser(session, '任务')
   appendGroup(session, 1, 'g1', 'grep', '{"pattern":"shard","path":"C:/proj/src"}', 'shard hit at line 12')
@@ -481,7 +482,7 @@ test('list_labels：scope 按需可见（查询侧早已放行，词表侧对齐
 test('MS1 焦点回退门正臂：agent 缺席 + 单会话 ⇒ 隐式绑定照常召回', async () => {
   const { ctx, internals } = await boot()
   const factor = internals.factor as FactorEngine
-  const session = makeSession('ms1-single')
+  const session = await makeSession('ms1-single')
   internals.bindSession(session)
   prunedReadPair(session, factor)
   const text = toolText(await execTool(ctx, {
@@ -494,10 +495,10 @@ test('MS1 焦点回退门正臂：agent 缺席 + 单会话 ⇒ 隐式绑定照�
 test('MS2 多会话拒收三臂：agent 缺席 ⇒ 三工具显式拒收，不把焦点会话喂给无名调用', async () => {
   const { ctx, internals } = await boot()
   const factor = internals.factor as FactorEngine
-  const sessionA = makeSession('ms2-a')
+  const sessionA = await makeSession('ms2-a')
   internals.bindSession(sessionA)
   prunedReadPair(sessionA, factor)
-  const sessionB = makeSession('ms2-b')
+  const sessionB = await makeSession('ms2-b')
   internals.bindSession(sessionB)
   assert.equal((ctx.compaction as ArgpEngine).sessionCount(), 2, '前置：引擎已见两会话')
   const recall = toolText(await execTool(ctx, {
@@ -520,10 +521,10 @@ test('MS2 多会话拒收三臂：agent 缺席 ⇒ 三工具显式拒收，不�
 test('MS3 exec.agent 优先臂：多会话但点名会话在场 ⇒ 门不介入，逐调用路由照旧', async () => {
   const { ctx, internals } = await boot()
   const factor = internals.factor as FactorEngine
-  const sessionA = makeSession('ms3-a')
+  const sessionA = await makeSession('ms3-a')
   internals.bindSession(sessionA)
   prunedReadPair(sessionA, factor)
-  internals.bindSession(makeSession('ms3-b'))
+  internals.bindSession(await makeSession('ms3-b'))
   const text = toolText(await execTool(ctx, {
     name: 'recall_history', callId: 'q1', agentSession: sessionA,
     args: { labels: ['document:c:/proj/a.ts'] },
@@ -534,7 +535,7 @@ test('MS3 exec.agent 优先臂：多会话但点名会话在场 ⇒ 门不介入
 test('AR1 allResolved 零行文句锁：全解析仍无交集 ⇒ 明示 carries all；含空想标签 ⇒ 该从句缺席（RCL-18）', async () => {
   const { ctx, internals } = await boot()
   const factor = internals.factor as FactorEngine
-  const session = makeSession('ar1-and')
+  const session = await makeSession('ar1-and')
   internals.bindSession(session)
   appendUser(session, '开始任务')
   appendGroup(session, 1, 'ca', 'read', '{"file_path":"C:/Proj/alpha.ts"}', 'ALPHA CONTENT'.repeat(50))

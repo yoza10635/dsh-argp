@@ -12,7 +12,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import { renderArgpStatus, type ArgpStatusHost } from '../src/argp-command.ts'
 import { resolveUiLocale } from '../src/ui-locale.ts'
@@ -34,7 +35,7 @@ async function bootHost(tag: string): Promise<{ ctx: Context; host: ArgpStatusHo
   await mountAgentLoopTestDependencies(ctx, { systemPrompt: { personaPrefix: tag + ' persona' } })
   await ctx.plugin(ArgpEngine, { engine: 'factor', windowTokens: 4000, retainTokens: 400 })
   const host = ctx.compaction as unknown as ArgpStatusHost
-  const session = Session.create(SessionId(tag))
+  const session = await mkSession(tag)
   host.stateOf(session) // 建会话桶
   return { ctx, host, session }
 }

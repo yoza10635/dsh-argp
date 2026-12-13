@@ -26,7 +26,8 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import { FactorEngine, planFocusTail, type FactorEngineHost } from '../src/factor/engine.ts'
 import { sessionEvents } from '../src/log-access.ts'
@@ -39,8 +40,8 @@ async function makeFactor(): Promise<{ host: FactorEngineHost; factor: FactorEng
   return { host, factor: new FactorEngine(host) }
 }
 
-function makeSession(id: string): Session {
-  const session = Session.create(SessionId(id))
+async function makeSession(id: string): Promise<Session> {
+  const session = await mkSession(id)
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   return session
 }
@@ -88,7 +89,7 @@ function seqOfR(decision: ReturnType<FactorEngine['decide']>, callId: string): n
 
 test('FT1 最新轮 12 组/占比 100% ⇒ 尾窗降级：最老 2 组可剪，最新 10 组硬保', async () => {
   const { host, factor } = await makeFactor()
-  const session = makeSession('focus-ft1')
+  const session = await makeSession('focus-ft1')
   host.bindSession(session)
   appendUser(session, 1, '开始任务')
   buildGroups(session, 1, 12)
@@ -109,7 +110,7 @@ test('FT1 最新轮 12 组/占比 100% ⇒ 尾窗降级：最老 2 组可剪，�
 
 test('FT2 open turn 同样收窄：焦点外旧组可组剪，最新 10 组留守', async () => {
   const { host, factor } = await makeFactor()
-  const session = makeSession('focus-ft2')
+  const session = await makeSession('focus-ft2')
   host.bindSession(session)
   appendUser(session, 1, '开始任务')
   session.append('turn/start', { turn: 1 })
@@ -130,7 +131,7 @@ test('FT2 open turn 同样收窄：焦点外旧组可组剪，最新 10 组留�
 
 test('FT3 正常轮 ≤10 组：不降级，整轮焦点（零行为变化）', async () => {
   const { host, factor } = await makeFactor()
-  const session = makeSession('focus-ft3')
+  const session = await makeSession('focus-ft3')
   host.bindSession(session)
   appendUser(session, 1, '开始任务')
   buildGroups(session, 1, 5)
@@ -143,7 +144,7 @@ test('FT3 正常轮 ≤10 组：不降级，整轮焦点（零行为变化）', 
 
 test('FT4 占比 <50%：即使 12 组也不降级（整轮焦点保留）', async () => {
   const { host, factor } = await makeFactor()
-  const session = makeSession('focus-ft4')
+  const session = await makeSession('focus-ft4')
   host.bindSession(session)
   appendUser(session, 1, '开始任务')
   // turn1 一枚超大 R 占绝对多数；turn2 12 个小组成不了 50%。
@@ -160,7 +161,7 @@ test('FT4 占比 <50%：即使 12 组也不降级（整轮焦点保留）', asyn
 
 test('FT5 planFocusTail 纯函数：cap/share/焦点闭包读数', async () => {
   const { host } = await makeFactor()
-  const session = makeSession('focus-ft5')
+  const session = await makeSession('focus-ft5')
   appendUser(session, 1, '开始任务')
   buildGroups(session, 1, 12)
   const atoms = host.atomize(session)
@@ -183,7 +184,7 @@ test('FT5 planFocusTail 纯函数：cap/share/焦点闭包读数', async () => {
 
 test('FT6 降级后焦点外旧组整组（A args + R 原文）离场，相邻同文检查点归并 1 枚', async () => {
   const { host, factor } = await makeFactor()
-  const session = makeSession('focus-ft6')
+  const session = await makeSession('focus-ft6')
   host.bindSession(session)
   appendUser(session, 1, '开始任务')
   buildGroups(session, 1, 12)
@@ -226,8 +227,8 @@ function checkpointsOf(session: Session): number {
 }
 
 /** FT7–FT12 共用底架：turn1 超大旧组（把占比压到 <50%，堵升级态）+ turn2 焦点区组。 */
-function buildQuotaScaffold(id: string): Session {
-  const session = makeSession(id)
+async function buildQuotaScaffold(id: string): Promise<Session> {
+  const session = await makeSession(id)
   appendUser(session, 1, '开始任务')
   appendGroup(session, 1, 'huge', 'C:/Proj/huge.ts', 'HUGE'.repeat(25_000))
   appendUser(session, 2, '继续')
@@ -236,7 +237,7 @@ function buildQuotaScaffold(id: string): Session {
 
 test('FT7 名额 20/21 组边界：最老判死组整组（A+R）离场，其余 20 组硬保；[argp-quota] 影子列落日志', async () => {
   const { host, factor } = await makeFactor()
-  const session = buildQuotaScaffold('quota-ft7')
+  const session = await buildQuotaScaffold('quota-ft7')
   host.bindSession(session)
   buildGroups(session, 2, 20, 'a')
   // 判死证据：文末重读 a0.ts（全量覆盖全量 ⇒ supersededMarks(c0)=true）。
@@ -299,7 +300,7 @@ test('FT7 名额 20/21 组边界：最老判死组整组（A+R）离场，其余
 
 test('FT8 事实门红锁：超名额但未判死的组照常硬保（放宽位置门≠放宽事实门）', async () => {
   const { host, factor } = await makeFactor()
-  const session = buildQuotaScaffold('quota-ft8')
+  const session = await buildQuotaScaffold('quota-ft8')
   host.bindSession(session)
   buildGroups(session, 2, 21, 'a') // 无覆盖读：a0 超名额但活着
 
@@ -318,7 +319,7 @@ test('FT8 事实门红锁：超名额但未判死的组照常硬保（放宽位�
 
 test('FT9 名额 δ·W_eff 折算（纯函数）：窗未知回退 20、预算收缩、下限 1、窗≤0 回退', async () => {
   const { host } = await makeFactor()
-  const session = buildQuotaScaffold('quota-ft9')
+  const session = await buildQuotaScaffold('quota-ft9')
   buildGroups(session, 2, 20, 'a')
   appendGroup(session, 2, 'c0dup', 'C:/Proj/a0.ts', 'A0-RELOADED-' + 'y'.repeat(200))
   const atoms = host.atomize(session)
@@ -347,7 +348,7 @@ test('FT9 名额 δ·W_eff 折算（纯函数）：窗未知回退 20、预算�
 
 test('FT10 升级态共存锁：占比≥50% ∧ 组>10 ⇒ 原 cap 路径，降级带恒空', async () => {
   const { host, factor } = await makeFactor()
-  const session = makeSession('quota-ft10')
+  const session = await makeSession('quota-ft10')
   host.bindSession(session)
   appendUser(session, 1, '开始任务')
   buildGroups(session, 1, 21, 'a') // 全在最新轮 ⇒ share=1 ⇒ 升级态
@@ -362,7 +363,7 @@ test('FT10 升级态共存锁：占比≥50% ∧ 组>10 ⇒ 原 cap 路径，降
 
 test('FT11 barrier 豁免不占名额：附件组让位，判死的名额外活组照常降级离场', async () => {
   const { host, factor } = await makeFactor()
-  const session = buildQuotaScaffold('quota-ft11')
+  const session = await buildQuotaScaffold('quota-ft11')
   host.bindSession(session)
   // 显式造数（buildGroups 的 callId 固定 c0.. 会撞名）：k0 附件组豁免不占名额
   // ⇒ 可排名组 = c1..c20 + 文末 b1 覆盖读 = 21 ⇒ 带 = [c1]（b1 判死）。
@@ -387,7 +388,7 @@ test('FT11 barrier 豁免不占名额：附件组让位，判死的名额外活�
 
 test('FT12 open 区不入带：本轮协议现场的焦点组即使超名额也不降级', async () => {
   const { host, factor } = await makeFactor()
-  const session = buildQuotaScaffold('quota-ft12')
+  const session = await buildQuotaScaffold('quota-ft12')
   host.bindSession(session)
   session.append('turn/start', { turn: 2 })
   buildGroups(session, 2, 21, 'a')
@@ -407,7 +408,7 @@ test('FT13 畸形 turn/start fail-closed：开放轮存在但号不可读 ⇒ �
   // openFromPos=+∞ ⇒ 本轮协议现场整组可判死降级（fail-open）。修后 detectOpenTurn 返回
   // -1 哨兵 ⇒ 一切按开放轮处理。变异锁：摘 -1 回退 `?? null` ⇒ 本测试红（band=1、降级 1）。
   const { host, factor } = await makeFactor()
-  const session = buildQuotaScaffold('quota-ft13')
+  const session = await buildQuotaScaffold('quota-ft13')
   host.bindSession(session)
   buildGroups(session, 2, 20, 'a')
   appendGroup(session, 2, 'c0dup', 'C:/Proj/a0.ts', 'A0-RELOADED-' + 'y'.repeat(200))

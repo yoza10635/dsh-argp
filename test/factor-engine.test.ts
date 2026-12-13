@@ -17,7 +17,8 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import { FactorEngine, type FactorEngineHost } from '../src/factor/engine.ts'
 import { eventText, sessionEvents } from '../src/log-access.ts'
@@ -60,15 +61,15 @@ function appendGroup(session: Session, turn: number, callId: string, tool: strin
 
 const READ_ARGS = '{"file_path":"C:/Proj/a.ts"}'
 
-function makeSession(id: string): Session {
-  const session = Session.create(SessionId(id))
+async function makeSession(id: string): Promise<Session> {
+  const session = await mkSession(id)
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   return session
 }
 
 test('决策序：焦点实体被保护、非焦点旧 read 入剪；A+R 组整组离场 + 空 developer（2026-11-13 裁定）', async () => {
   const { host, factor } = await makeFactorEngine()
-  const session = makeSession('factor-order')
+  const session = await makeSession('factor-order')
   host.bindSession(session)
   appendUser(session, '开始任务')
   appendGroup(session, 1, 'c1', 'read', READ_ARGS, 'OLD CONTENT'.repeat(50))
@@ -105,7 +106,7 @@ test('决策序：焦点实体被保护、非焦点旧 read 入剪；A+R 组整�
 
 test('重放幂等：重复 decide 不双计；已剪不重复入候选', async () => {
   const { host, factor } = await makeFactorEngine()
-  const session = makeSession('factor-replay')
+  const session = await makeSession('factor-replay')
   host.bindSession(session)
   appendUser(session, '任务')
   appendGroup(session, 1, 'c1', 'read', READ_ARGS, 'X'.repeat(500))
@@ -119,7 +120,7 @@ test('重放幂等：重复 decide 不双计；已剪不重复入候选', async 
 
 test('硬保护：sticky 交集成员不落剪（同文件×错误码复发夹修复宣称）', async () => {
   const { host, factor } = await makeFactorEngine()
-  const session = makeSession('factor-sticky')
+  const session = await makeSession('factor-sticky')
   host.bindSession(session)
   appendUser(session, '修 CI')
   appendGroup(session, 1, 'f1', 'edit', '{"file_path":"C:/Proj/a.ts"}', 'ERROR ERESOLVE cannot resolve\nexit code 1', true)
@@ -138,7 +139,7 @@ test('硬保护：sticky 交集成员不落剪（同文件×错误码复发夹�
 
 test('resume 重放：新引擎实例从日志重建被剪账本与词表；桩不冒充 R', async () => {
   const { host, factor } = await makeFactorEngine()
-  const session = makeSession('factor-resume')
+  const session = await makeSession('factor-resume')
   host.bindSession(session)
   appendUser(session, '开始任务')
   appendGroup(session, 1, 'c1', 'read', READ_ARGS, 'OLD'.repeat(100))
@@ -159,7 +160,7 @@ test('resume 重放：新引擎实例从日志重建被剪账本与词表；桩�
 
 test('open 轨不硬保护：单次失败（无宣称无复发）的 R 离开焦点后照常可剪', async () => {
   const { host, factor } = await makeFactorEngine()
-  const session = makeSession('factor-open-track')
+  const session = await makeSession('factor-open-track')
   host.bindSession(session)
   appendUser(session, '任务')
   appendGroup(session, 1, 'f1', 'edit', '{"file_path":"C:/Proj/a.ts"}', 'npm ERR! ERESOLVE unresolved\ncode 1', true)
@@ -173,7 +174,7 @@ test('open 轨不硬保护：单次失败（无宣称无复发）的 R 离开焦
 
 test('未闭合轮硬保护：turn/start 未闭合时本轮 R 不参剪', async () => {
   const { host, factor } = await makeFactorEngine()
-  const session = makeSession('factor-openturn')
+  const session = await makeSession('factor-openturn')
   host.bindSession(session)
   appendUser(session, '任务')
   appendGroup(session, 1, 'c1', 'read', READ_ARGS, 'OLD'.repeat(200))
@@ -194,7 +195,7 @@ test('可再生性时序纪律：重放批恒未知，在线新增 R 才采样�
     ['c:/proj/b.ts', { mtimeMs: 1000, size: 10 }],
   ])
   const { host, factor } = await makeFactorEngine(snap)
-  const session = makeSession('factor-regen')
+  const session = await makeSession('factor-regen')
   host.bindSession(session)
   appendUser(session, '任务')
   appendGroup(session, 1, 'c1', 'read', READ_ARGS, 'REPLAYED'.repeat(100))
@@ -220,7 +221,7 @@ test('可再生性：多文件读逐文件对比自己的基线（全部未变�
   const firstTurn = async (id: string, dMtime: number): Promise<number | undefined> => {
     const current = new Map(base)
     const { host, factor } = await makeFactorEngine(current)
-    const session = makeSession(id)
+    const session = await makeSession(id)
     host.bindSession(session)
     appendUser(session, '任务')
     appendGroup(session, 1, 'c1', 'read', READ_ARGS, 'REPLAYED'.repeat(100))
@@ -243,7 +244,7 @@ test('可再生性：多文件读逐文件对比自己的基线（全部未变�
 
 test('降级链：目标不可达只报缺口，不拉硬保护入区、不静默', async () => {
   const { host, factor } = await makeFactorEngine()
-  const session = makeSession('factor-shortfall')
+  const session = await makeSession('factor-shortfall')
   host.bindSession(session)
   appendUser(session, '任务')
   session.append('turn/start', { turn: 1 })
@@ -257,7 +258,7 @@ test('降级链：目标不可达只报缺口，不拉硬保护入区、不静�
 test('§D 影子反事实：开/关发射逐字节同；shadow 只旁路记录，降级硬保护只可能多释放', async () => {
   const build = async (id: string) => {
     const { host, factor } = await makeFactorEngine()
-    const session = makeSession(id)
+    const session = await makeSession(id)
     host.bindSession(session)
     appendUser(session, '修 CI')
     appendGroup(session, 1, 'f1', 'edit', '{"file_path":"C:/Proj/a.ts"}', 'ERROR ERESOLVE cannot resolve\nexit code 1', true)
@@ -296,7 +297,7 @@ test('§D 影子反事实：开/关发射逐字节同；shadow 只旁路记录�
 // env-world 头注 @boot 已在定案批改标。本锁防「改回构造期快照」的时序腐烂。
 test('SH-T1 shadow timing 锁：同一引擎实例内 env 中途开→关→开，落盘随行随行停（boot 快照不容）', async () => {
   const { host, factor } = await makeFactorEngine()
-  const session = makeSession('shadow-timing')
+  const session = await makeSession('shadow-timing')
   host.bindSession(session)
   appendUser(session, '修 CI')
   appendGroup(session, 1, 'f1', 'edit', '{"file_path":"C:/Proj/a.ts"}', 'ERROR ERESOLVE cannot resolve\nexit code 1', true)

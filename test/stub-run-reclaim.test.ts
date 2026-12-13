@@ -28,7 +28,8 @@ import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { mkSession } from './helpers/mk-session.ts'
 import { CompactionId, compactCheckpointSource } from '@deepseek-ai/dsh-compaction'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import { FactorEngine, type FactorEngineHost } from '../src/factor/engine.ts'
@@ -43,8 +44,8 @@ async function makeFactor(): Promise<{ host: FactorEngineHost; factor: FactorEng
   return { host, factor: new FactorEngine(host) }
 }
 
-function makeSession(id: string): Session {
-  const session = Session.create(SessionId(id))
+async function makeSession(id: string): Promise<Session> {
+  const session = await mkSession(id)
   session.append('system/message', { content: 'persona' } as never, { surfaceOp: 'append' })
   return session
 }
@@ -114,7 +115,7 @@ function pruneEventShadowing(session: Session, want: number[]): Array<Record<str
 
 test('RR1 跨事务同文游程随剪归并：种子 2 连桩塌 1，扫荡当笔并条不受扰动', async () => {
   const { host, factor } = await makeFactor()
-  const session = makeSession('reclaim-rr1')
+  const session = await makeSession('reclaim-rr1')
   host.bindSession(session)
   appendUser(session, 1, '开始任务')
   const seed1 = seedStub(session, 'a')
@@ -152,7 +153,7 @@ test('RR1 跨事务同文游程随剪归并：种子 2 连桩塌 1，扫荡当�
 
 test('RR2 无压缩事务 ⇒ 回收器不发独立事务（种子游程原位保留）', async () => {
   const { host, factor } = await makeFactor()
-  const session = makeSession('reclaim-rr2')
+  const session = await makeSession('reclaim-rr2')
   host.bindSession(session)
   appendUser(session, 1, '开始任务')
   seedStub(session, 'a')
@@ -167,7 +168,7 @@ test('RR2 无压缩事务 ⇒ 回收器不发独立事务（种子游程原位�
 
 test('RR3 纪律门：孤桩与同文非邻接桩都不碰（有事务也只并游程）', async () => {
   const { host, factor } = await makeFactor()
-  const session = makeSession('reclaim-rr3')
+  const session = await makeSession('reclaim-rr3')
   host.bindSession(session)
   appendUser(session, 1, '开始任务')
   seedStub(session, 'a')
