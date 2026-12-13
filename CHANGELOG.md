@@ -19,6 +19,7 @@
 
 ### Fixed
 - prune-tx: 修复多会话同进程交错时压缩出身错归因（瞬态位入会话桶按 session 隔离）
+- peer 名册补 `@deepseek-ai/dsh-session-store ^0.3.0-rc.1`：换线批 `argp-engine` 对 store 的运行时 import 未入 peer 声明，本地靠 devDeps 传递提升蒙混（幻影依赖），CI tarball 冒烟干净树 `import('dsh-argp')` 直接 `ERR_MODULE_NOT_FOUND` 抓出。peer 8→9 枚；lock 根面随批同步（version/engines 两处 2.4.1 旧形漂移收口）。
 
 ### 提示
 - 注意：需宿主 ≥ 0.3.0-rc.1（peer/engines 全线换 0.3 线，0.2 线宿主停止支持）与 Node ^24.22.3 || >=26.13.1（镜像宿主 engines）；仍在 0.2 宿主或 Node 22 的部署请勿升级
