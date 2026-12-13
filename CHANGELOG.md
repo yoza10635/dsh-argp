@@ -6,6 +6,15 @@
 
 > **2.0.0 说明**：1.x 图引擎已退役，老方案冻结在 npm `1.11.2`（tag `v1.11.2`）。2.x 只维护 factor 引擎；老 profile 的 graph 旋钮宽容读 + 告警忽略。
 
+## [2.5.1] - 2026-12-14（patch 直发：issue #7 根治——preset 覆盖块对宿主 0.3.0-rc.1 重对齐）
+
+### Fixed
+- **`cordis.patch.yml` ARGP preset 覆盖块（GENERATED 段）按宿主 `dsh-v0.3.0-rc.1` 出厂 preset 重生成（issue #7 真机实证）**：0.2 线时代快照滞留已退役包名 `@deepseek-ai/dsh-tool-office`（standard/ptc 两处）与 `@deepseek-ai/dsh-tool-executor-ptc`（ptc 一处）——0.3 安装包无此二包 ⇒ 覆盖条目解析失败，「标准模式」「PTC 模式」两枚 preset **整枚标 broken、新建会话失败**（`agent-preset/invalid … never started`；聊天/创造/极简与既有会话不受影响）。重生成随宿主换代：`tool-document`×2/`tool-registry-ptc`×1，另三处 `tool-fs` `applyPatch:false` 子键退场与 cordis/ptc preset `order` 重排（纯出厂对齐零自注入）；回归锁两枚新增（旧名禁回＋新名在场计数）。插件运行时行为面零变更。
+- **preset 漂移闸基线换轨**：`preset-drift.yml` 硬钉 `dsh-v0.2.3-alpha.2`（issue #7 根因第二环——换线后对旧宿主判绿、真机线静默坏）改 `@deepseek-ai/dsh` npm `dist-tags.next` 动态解析→`dsh-v<version>`（next 缺席回退 latest；0.3 线落 latest 后自然合一）。
+
+### 提示
+- 2.5.0 用户在 0.3.0-rc.1 宿主上升级本版本即完整恢复标准/PTC 预设与新会话，无需任何配置动作；issue 中「手改 node_modules 补丁」的热修与本版发包形等价。
+
 ## [2.5.0] - 2026-12-13（minor：C1 退役批——旧世界兼容旗标整枚退场，接管为唯一世界；随批还结构债：pre-step 两闸第四缝、compactionId 生成缝单点、焦点桶 await 回绑机械化、投影读面迁出宿主弃用面）
 
 > **版本号记账注**：2.4.1 已发布（tag `v2.4.1`）⇒ 本批不可复用（`scripts/prerelease-check.mjs` 拦 tag 复用）；含破坏性披露但仅止于旧 off/shadow 世界面，按版本教义「major 仅限设计完全转向」走 semver minor bump **2.5.0**，破坏面单列小节。
