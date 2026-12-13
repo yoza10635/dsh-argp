@@ -179,8 +179,8 @@ export const LATCHES: Latch[] = [
     lifetime: '消费即清', polarity: '观测' },
       { name: 'clampLatch',
     set: ['src/engine-mount.ts:177（clamp-gate bite）'],
-    consume: ['src/engine-trigger.ts:67（pre-step 处置判据）'],
-    reset: '消费即清 src/engine-trigger.ts:68（事件驱动非循环，与 hidePending 同纪律）',
+    consume: ['src/engine-trigger.ts:70（pre-step 处置判据）'],
+    reset: '消费即清 src/engine-trigger.ts:71（事件驱动非循环，与 hidePending 同纪律）',
     lifetime: '消费即清', polarity: '保护' },
       { name: 'clampBites',
     set: ['src/engine-mount.ts:178（bite +1）'],
@@ -208,9 +208,9 @@ export const LATCHES: Latch[] = [
     reset: '事务尾 finally 清 src/argp-engine.ts:1098（防串账；2026-12-11 入桶批后桶隔离天然防跨会话互清）',
     lifetime: '消费即清', polarity: '观测' },
       { name: 'compactRecoveryKind',
-    set: ['src/engine-mount.ts:257（request-error 报文驱动 ⇒ endpoint-400）', 'src/engine-trigger.ts:70（钳制闸消费臂 ⇒ clamp）'],
-    consume: ['src/prune-tx.ts:428（compaction/summary.recoveryKind 附加字段）', 'src/engine-trigger.ts:74（clamp 日志回读可见性）'],
-    reset: '调用方 finally 清 src/engine-mount.ts:278 / src/engine-trigger.ts:83（catch 各分支 return 也走 finally）',
+    set: ['src/engine-mount.ts:257（request-error 报文驱动 ⇒ endpoint-400）', 'src/engine-trigger.ts:73（钳制闸消费臂 ⇒ clamp）'],
+    consume: ['src/prune-tx.ts:428（compaction/summary.recoveryKind 附加字段）', 'src/engine-trigger.ts:77（clamp 日志回读可见性）'],
+    reset: '调用方 finally 清 src/engine-mount.ts:278 / src/engine-trigger.ts:86（catch 各分支 return 也走 finally）',
     lifetime: '消费即清', polarity: '观测' },
 ]
 
@@ -232,7 +232,7 @@ export const PAIRS: Pair[] = [
   { a: 'resolvedWindowTokens', b: 'recallCharsUsed', note: 'recall 预算分母=学习窗口（recall.ts:98-99：5%/10% 线）；窗口重学即改预算尺度' },
   { a: 'prunedNodeIndex', b: 'prunedNodeTotal', note: 'A5 明细上限 × 单调计数：notePrunedNode 同维护，明细按 key 淘汰而总数不回退（session-state.ts:177-195）' },
   { a: 'compactSourceCommandId', b: 'compactRecoveryKind', note: '事务内瞬态对（2026-12-11 入桶批）：同一 set→prune-tx 读→finally 清纪律，三事件出身/身分归因都要求在事务内可见（prune-tx.ts:339/428/469/513）' },
-  { a: 'clampLatch', b: 'compactRecoveryKind', note: 'clamp 消费臂同句置身分（engine-trigger.ts:70 ⇒ clamp）——闩驱动的事务在 summary 里带 recoveryKind 出身分账' },
+  { a: 'clampLatch', b: 'compactRecoveryKind', note: 'clamp 消费臂同句置身分（engine-trigger.ts:73 ⇒ clamp）——闩驱动的事务在 summary 里带 recoveryKind 出身分账' },
 ]
 
 // —— 机器侧 ——

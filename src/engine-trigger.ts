@@ -9,14 +9,17 @@
  * 独立通道）已随 C1 退役批（2.5.0）退场——正文浓缩主权单点在分派判据表（接管事务）。
  *
  * 注册委托：挂载层 `installEngineHooks` 末尾调本函数——五监听器注册顺序=原构造器
- * 顺序不变（pre-step 恒最后）。循环 import 规约（ratchet 9 面）：本文件只依赖 dsh 包
- * 与叶子模块（dispatch/engine），绝不 import 组合根或挂载层。
+ * 顺序不变（pre-step 恒最后）。两闸（压力逃生口/出口闸）本体在 `engine-gates.ts`
+ * （外部结构审计 P2 第四缝，C1 合并批拆出），本文件保持步序与互斥位序的裁判面。
+ * 循环 import 规约（ratchet 9 面）：本文件只依赖 dsh 包与叶子模块（engine/gates），
+ * 绝不 import 组合根或挂载层。
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { CompactionAgentContext, CompactionResult, CompactionTrigger } from '@deepseek-ai/dsh-compaction'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
-import { resolveEgress, type FactorEngine, type SlimMode } from './factor/engine.ts'
+import { runPreStepGates } from './engine-gates.ts'
+import { type FactorEngine, type SlimMode } from './factor/engine.ts'
 import type { SessionRuntimeState } from './session-state.js'
 
 /**
@@ -97,46 +100,11 @@ export function installPreStepTrigger(ctx: Context, host: PreStepTriggerHost): v
     // 隐思考消费·头侧（2026-12-07）：上一步/外部/手动世界已落账的事务（compaction/end
     // 置的闩）——破坏性路径之前先隐面；前缀已破，面顺带换，下一发不再带 thinking。
     host.consumeThinkingHide(agent.session)
-    // factor 分发（P6-④ 触发收敛）：pre-step 估算驱动退役——破坏性改写只认
-    // 手动 compact + context 报错两信号，外加 §9.37 出口闸（anchored 确定性容量算术，
-    // 非估算驱动）。词表目录同步迁出 pre-step（变化时机 = 压缩时机，事务收尾冻结
-    // 到 systemPrompt.context 快照；无该服务时退回 note）。
-    // ARGP_FACTOR_PRESSURE=1 = 评测逃生口，恢复旧估算驱动路径。
-    const incoming = host.incomingTokens(messages)
-    if (!signal.aborted && host.pressureTriggerEnabled) {
-      try {
-        await host.factorPressure(agent, incoming)
-      } catch (e) {
-        host.log.warn('[argp-factor] pre-step 压力剪失败（不阻断本步）: ' + (e instanceof Error ? e.message : String(e)))
-      }
-    }
-    // §9.37 出口闸（缺省开；2.3.3 起线形=占用率线 line=W_eff；
-    // ARGP_FACTOR_EGRESS=1 或设置「压缩阈值」>0 恒开）：必然超窗的请求根本不发——
-    // 先剪后发，根除撞墙 400/钳位→重试→全量重灌链，并封死「宿主 max_tokens 钳制线
-    // 低于 pressure 线」的贴线饿死带（大固定面会话，g7f58/g7e58 对照实锤）。
-    // env=0 为对照硬覆盖（设置也不开）。
-    // 返回真值=本步已发剪事务；'blocked'=剪后仍超窗（下方按有无用户输入分岔）。
-    const egress = resolveEgress(process.env, host.compactionThreshold)
-    // 与 PRESSURE 逃生口互斥（审查 F5）：hatch=旧世界字节级复现契约，两 env 各管各的
-    // 对照世界——要"旧世界+出口闸"的第三组合请显式改码，别靠 env 叠乘出第四态。
-    if (!signal.aborted && egress.enabled && !host.pressureTriggerEnabled) {
-      try {
-        const gate = await host.egressGate(agent, signal, incoming, egress.lineRatio)
-        if (gate === 'blocked') {
-          // 剪后仍 ≥ 声明窗：不进入本步请求（宿主 PreStepDecision 硬拒）。但若本步已
-          // claim 了用户消息，reject 会让这条 prompt 永久丢失（宿主 claim 已从 inbox
-          // 移除）——此时绝不 reject，交 400 兜底网，下一轮再剪。
-          if (messages.length > 0) {
-            host.log.warn('[argp-factor-egress] 剪后仍超窗，但本步有用户输入：不硬拒（避免丢 prompt），交 400 兜底')
-          } else {
-            host.log.warn('[argp-factor-egress] pre-step 硬拒：事务后仍超窗，本步不发送')
-            return { kind: 'reject' }
-          }
-        }
-      } catch (e) {
-        host.log.warn('[argp-factor-egress] pre-step 出口闸异常（不阻断本步）: ' + (e instanceof Error ? e.message : String(e)))
-      }
-    }
+    // 两闸委托（外部结构审计 P2 第四缝，C1 合并批）：压力逃生口/出口闸语义同族，
+    // 本体逐字节搬至 engine-gates.ts——pressure→egress→尾侧隐思考的步序仍是本文件
+    // 调用位序；硬拒（PreStepDecision reject）原样转发，命中即跳过尾侧消费与 next()。
+    const gateDecision = await runPreStepGates(host, agent, messages, signal)
+    if (gateDecision !== null) return gateDecision
     // 隐思考消费·尾侧（2026-12-07）：本步出口闸/压力/浓缩刚落账的事务。请求在
     // pre-step 之后组装 ⇒ marker 先落日志，本发即见隐面（§G「事务尾顺带全隐」）。
     host.consumeThinkingHide(agent.session)

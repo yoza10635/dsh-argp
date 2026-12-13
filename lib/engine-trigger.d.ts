@@ -9,8 +9,10 @@
  * 独立通道）已随 C1 退役批（2.5.0）退场——正文浓缩主权单点在分派判据表（接管事务）。
  *
  * 注册委托：挂载层 `installEngineHooks` 末尾调本函数——五监听器注册顺序=原构造器
- * 顺序不变（pre-step 恒最后）。循环 import 规约（ratchet 9 面）：本文件只依赖 dsh 包
- * 与叶子模块（dispatch/engine），绝不 import 组合根或挂载层。
+ * 顺序不变（pre-step 恒最后）。两闸（压力逃生口/出口闸）本体在 `engine-gates.ts`
+ * （外部结构审计 P2 第四缝，C1 合并批拆出），本文件保持步序与互斥位序的裁判面。
+ * 循环 import 规约（ratchet 9 面）：本文件只依赖 dsh 包与叶子模块（engine/gates），
+ * 绝不 import 组合根或挂载层。
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type { CompactionAgentContext, CompactionResult, CompactionTrigger } from '@deepseek-ai/dsh-compaction';
