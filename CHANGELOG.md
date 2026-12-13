@@ -6,9 +6,15 @@
 
 > **2.0.0 说明**：1.x 图引擎已退役，老方案冻结在 npm `1.11.2`（tag `v1.11.2`）。2.x 只维护 factor 引擎；老 profile 的 graph 旋钮宽容读 + 告警忽略。
 
-## [Unreleased]
+## [2.5.0] - 2026-12-13（minor：C1 退役批——旧世界兼容旗标整枚退场，接管为唯一世界；随批还结构债：pre-step 两闸第四缝、compactionId 生成缝单点、焦点桶 await 回绑机械化、投影读面迁出宿主弃用面）
+
+> **版本号记账注**：2.4.1 已发布（tag `v2.4.1`）⇒ 本批不可复用（`scripts/prerelease-check.mjs` 拦 tag 复用）；含破坏性披露但仅止于旧 off/shadow 世界面，按版本教义「major 仅限设计完全转向」走 semver minor bump **2.5.0**，破坏面单列小节。
+
+### 破坏性变更
+- **旧世界兼容旗标整枚退场（治理 2026-12-09 §C1）**：`ARGP_FACTOR_DISPATCH=0/1`（旧压缩通路兼容模式）与 `ARGP_FACTOR_DISPATCH_LOG`（shadow 日志）**不再解析**——接管（§B-2b：分派决策表主权，决策缺失兜底 prune-only 0-LLM）是唯一世界。残留设置**直接无视**（无告警、无行为分岔），`world` 行 env overrides 回显照旧列出残键（证据面不变）。旧双闸发射通路（组剪→native→闸二浓缩→note）与浓缩独立闸二通道（`condenseGate`）随批退场：浓缩只在接管事务内按决策发射。**实际影响面为零的实证**：§C1 治理审计时 describeWorld 实锤 overrides=[]（无使用者），且 `=0/1` 双态与缺省实测零分岔（off 形态的触发面=400 兜底+手动，恰为接管缺省的兜底子集）——依赖旧旗标的部署删键升级即无损。
 
 ### Changed
+- **投影读面迁移（宿主 @deprecated 面退场）**：`activePresetOf`（preset 让位判定）从 `sessionProjections.stateOf(session, key)`（宿主 0.3.0-rc.1 起标 @deprecated，每 key 首次读向宿主日志打一条 `ctx.logger.warn` 弃用告警）改走 `getProjections(session, ['agentPreset'])` 快照读法。三态语义逐字冻结（服务缺失/键未注册 ⇒ undefined、注册值 string·null 原样透传）；新增显式 fail-open：该投影 unit 在本会话停摆（`meta.error`，transition throw 后仅剩前缀态）时不作数——与服务缺失同臂，让位判定不误触。**使用者可感面**：冷启动宿主日志少一条弃用告警行。
 - **README 双语建议窗条款改判（D-2；R 批三 CFG-19 实测定谳）**：「建议窗 ≥64K」硬下限退役——该下限的证据基础是 ≤2.3.3 线形的钳制风暴实测（34 轮 19 次咬宿主 max_tokens 钳制线）；2.3.3 占用率线形收敛后三窗复测（16K/32K/64K 各 24 轮，长工具输出+焦点混场）零钳制咬合、旧风暴不复现，建议窗不再给固定数字、改按实测占用逐项推导（窗越小保护面越小）。2.2.1 台架列原口径裁定句保留作历史口径 + 勘误注。纯文档批：零行为面、不占版本号，随下一版发布携带。
 
 ### Fixed

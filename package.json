@@ -1,6 +1,6 @@
 {
   "name": "dsh-argp",
-  "version": "2.4.1",
+  "version": "2.5.0",
   "main": "./lib/index.js",
   "exports": {
     ".": "./lib/index.js",
@@ -22,7 +22,7 @@
     "node": "^24.22.3 || >=26.13.1",
     "dsh": ">=0.3.0-rc.1 <0.4.0-0"
   },
-  "description": "Factor context compaction for DeepSeek Harness (dsh): deterministic label-addressed eviction of tool results (0-LLM), prose condensation as the only LLM path (double-gated, transaction-only), and an egress gate that never sends a request that would necessarily overflow. Everything evicted stays in the append-only log and comes back verbatim by label. 剪枝确定、遗忘可撤销。",
+  "description": "Factor context compaction for DeepSeek Harness (dsh): deterministic label-addressed eviction of tool results (0-LLM), prose condensation as the only LLM path (transaction-only, decision-table-gated), and an egress gate that never sends a request that would necessarily overflow. Everything evicted stays in the append-only log and comes back verbatim by label. 剪枝确定、遗忘可撤销。",
   "keywords": [
     "dsh",
     "dsh-plugin",

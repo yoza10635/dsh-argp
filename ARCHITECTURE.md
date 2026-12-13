@@ -9,7 +9,7 @@
 
 因子引擎把对话拆成**原子**（U/A/R/X 四类 surface 事件）。压缩时**只剪 R**（工具结果）：
 按实体标签与过期判据判定、排队 → `prune-tx` 事务逐区间成对发射 `compaction/prune` + `replace`
-（最小桩）→ 散文浓缩（唯一 LLM 通路，事务内双闸）→ 事务成功后冻结词表目录快照
+（最小桩）→ 散文浓缩（唯一 LLM 通路，仅事务内发生——准入=分派决策表；2.5.0 C1 退役批后独立闸二通道已退场）→ 事务成功后冻结词表目录快照
 （`systemPrompt.context`；无该服务时以词表 note 回退）。**剪枝决策 0 LLM**；
 被剪原文留在 append-only 日志，`recall_history(label)` 按字节取回；已离场散文（含浓缩原文）由 `search_history(keyword=...)` 按内容逐字取回。
 
@@ -19,8 +19,8 @@
       ▼
 ┌──────────────────────────────────────────────────────────┐
 │ 触发（pre-step / 手动 / 400）                              │
-│  §9.37 出口闸（缺省关，env=1 开）                           │
-│  §9.36 浓缩闸二（ctx 线）                                   │
+│  §9.37 出口闸（缺省开，占用率线；env=0 对照硬关）           │
+│  浓缩准入 = 分派决策表（事务内，见 §4.3）                   │
 └──────────────────────────────────────────────────────────┘
       │ compactIfNeeded / compactNow
       ▼
@@ -229,43 +229,47 @@ factor 组剪逐组落压缩检查点桩（`user/message` + `source.kind=compact
 
 pre-step 的**估算驱动压力剪**已退役（`ARGP_FACTOR_PRESSURE=1` 仅旧世界对照臂）。
 
-### 4.2 §9.37 出口闸（缺省关；设置「压缩阈值」或 env=1 开）
+### 4.2 §9.37 出口闸（缺省开：占用率线；`ARGP_FACTOR_EGRESS=0` 对照硬关）
 
-缺省关（2026-11-15 用户裁定：46 轮实测对照臂形态即缺省形态——贴墙由 400 兜底网 +
-§9.36 闸二浓缩接管，上下文贴线优先于预检防线的提前回落）。**开启面与线形**
+缺省开（2.2.0 起开闸；2.3.3 线形塌缩——旧「窗 − 输出预算 − 2%」公式线整体退役：投影按
+usage prompt+out 真值入账后，64K 级输出预留对实测病区是 40 倍超配；占用率线「投影 ≥
+声明窗即先剪后发」同时封死宿主 max_tokens 钳制线低于触发线的饿死带）。**开启面与线形**
 （`resolveEgress`，每次 pre-step 实时解析——设置页改动免重挂生效）：
 
 - 设置「压缩阈值」`compactionThreshold > 0` → 线 = 声明窗 × 比例（阈值语义，用户自设）；
-- env `ARGP_FACTOR_EGRESS=1`（无设置）→ 线 = 旧公式（窗 − 输出预算三源 max − 2%）；
-- env `=0` → 硬关（对照臂覆盖设置）；都没有 → 关（撞墙 400 兜底）。
+- 未设 → 缺省开，线 = 占用率线（声明窗，`lineRatio=null`）；
+- env `ARGP_FACTOR_EGRESS=1` → 恒开（与缺省同效；C1 退役批后旧双闸世界与其兼容臂已退场，该档仅为旧对照脚本保留）；
+- env `=0` → 硬关（对照臂覆盖设置；关后回退「400 拒收后再压」形态，适用前提=端点实际
+  超窗行为与声明窗一致，且无「钳制线低于触发线」的贴线饿死带）。
 
-开启后位置：pre-step（上一请求 usage 已锚、下一请求未发）。确定性算术（两线形按
-`resolveEgress` 分叉）：
+位置：pre-step（上一请求 usage 已锚、下一请求未发）。确定性算术（`resolveEgress`
+分叉）：
 
 ```
 projected = anchored usage + 本步 incoming 估值（chars/charsPerToken）
 线形 A（设置「压缩阈值」）: line = round(声明窗 × compactionThreshold)
-线形 B（env=1 旧公式）:     line = 声明窗 − 输出预算 − round(声明窗 × 0.02)
+线形 B（缺省/env=1）:       line = 声明窗（占用率线）
 projected ≥ line  ⇒  不发请求，先 compactIfNeeded('pressure')
 ```
 
 - **只认 anchored**：断锚（回退 chars/tokenMeter）不驱动破坏性改写；
 - **声明窗来源**：活 `request/context` 事件 → 冷 resume 时反向扫日志回填
   （`restoreDeclaredWindow`）→ 再兜底 `session.requestContext()`；全无 ⇒ 不拦（交 400 网）；
-- **输出预算三源取 max**（仅线形 B）：①`agent.options.maxTokens`（宿主 buildRequest 同源）
+- **输出预算三源取 max**（历史线形 B——2.3.3 随公式线退役，形制备查）：①`agent.options.maxTokens`（宿主 buildRequest 同源）
   ②`requestMaxTokens`（`agent/request` 瀑布观测）③`llm.resolveModelInfo().defaultMaxTokens`
   （请求缺 mct 时 llm 在瀑布**之后**注入，②对它失明）；全缺退 `0.25×窗`；
 - **互斥**：`ARGP_FACTOR_PRESSURE=1` 时本闸不挂（两 env 各管一个对照世界，不叠乘）；
-- **事务内闸二补检**：出口闸的线可低至比例线（任意 >0，用户自设）或 ≈0.73×窗（旧公式），
-  `compactIfNeeded('pressure')` 里 `measurement.contextTokens >= windowTokens` 必须再过一次
-  才允许调用散文浓缩（LLM 链不得被自动通路提前触达）；
-- **两线叠合**（与 §4.3）：阈值比例 >0.8 时 0.8×窗的散文浓缩线先动作，阈值线在其上追加
-  R 剪；比例 <0.8 时阈值段内只有 0-LLM R 剪（散文浓缩仍等 0.8×窗线）。
+- **浓缩主权=分派决策表**：出口闸只驱决策链（`compactIfNeeded('pressure')` →
+  `planForm` 定形），散文浓缩只在接管事务内按 decision 发射——LLM 链不被自动通路提前触达
+  （C1 退役批后独立 pre-step 闸二退场，见 §4.3）。
 
-### 4.3 §9.36 浓缩闸二（ctx 线）
+### 4.3 §9.36 浓缩闸一/闸二（闸二已随 2.5.0 C1 退役批退场）
 
-pre-step 位：`source==='anchored'` 且 `contextTokens ≥ windowRatio×声明窗` ⇒ 驱一发
-清扫式浓缩（闸一在 `prose-condenser` 内：散文占比 ≥50%）。手动 `compactNow` 免闸二。
+**闸一**（启动判据）在 `prose-condenser` 内：散文占比 ≥50% 窗口上限等启动判据，由分派
+决策表（`planForm`）统一消费。**闸二**（pre-step 独立通道 `condenseGate`：anchored 且
+`contextTokens ≥ windowRatio×声明窗` ⇒ 驱一发清扫式浓缩；手动 `compactNow` 免闸二）已随
+旧双闸发射通路整枚退场——接管为唯一世界后，浓缩准入单点在决策表（治理 §C1，
+describeWorld 实锤 overrides=[] 无分派使用者）；手动份额闸（`manualToolShare` 快照）不变。
 
 ## 5. 召回面
 
@@ -439,7 +443,7 @@ in the pass remain durable`）。因此 surface 上只要残留一枚组剪当�
 **读法（诚实记录）**：
 
 - 复杂度集中在四处，全部是**变异锁覆盖的核心算法/事务骨架**：`factor/engine.ts`
-  （decide 193 行 / compactIfNeeded 136 行 / planProtocolGroups 100 行——决策与双闸编排）、
+  （decide 193 行 / planProtocolGroups 100 行——决策与闸编排；compactIfNeeded 族已随 B2 拆出 engine-plan）、
   `prune-tx.pruneIntervals`（340 行——带 `ended` 状态机的事务骨架，start/summary/逐区间
   replace/end + 事务后不变量审计 + 错误路径不可双 end）、`recall-labels` 的 recall_history
   装配（285 行——召回面四不变量）、`argp-engine` 组合根（47 函数挂载全部宿主钩子）。
@@ -454,17 +458,22 @@ in the pass remain durable`）。因此 surface 上只要残留一枚组剪当�
 
 2.0.1 起设置页**唯一旋钮** = 「压缩阈值」（`compactionThreshold`，volatile 免重挂；
 语义见 §4.2）；2.0.0 退役的六枚中其余五枚保持退役，缺省值固化在 `constants.ts`；
-老 profile 同名键宽容透传 + 告警。本节仅列评测/调试用环境变量，普通使用不需要碰。
+老 profile 同名键宽容透传 + 告警。2.5.0 C1 退役批后 `ARGP_FACTOR_DISPATCH`/
+`ARGP_FACTOR_DISPATCH_LOG` 亦整枚退场（接管为唯一世界；残留设置直接无视，仅 `world` 行
+env overrides 回显残键）。本节仅列评测/调试用环境变量，普通使用不需要碰。
 环境变量除 `ARGP_FACTOR_EGRESS` 外均在插件构造期读取，改了要重挂会话；
 `ARGP_FACTOR_EGRESS` 自 2.0.1 起改为**每次 pre-step 实时读**（与设置「压缩阈值」合流解析，
-优先级 = env=0 硬关 > 设置比例线 > env=1 旧公式线 > 关，见 §4.2）。**bench 注意**：env=1
-的评测/对照臂会被用户 settings 里残留的 `compactionThreshold` 静默改吃比例线——跑 env=1 臂
-前须确认用户层未设该键（或用 env=0 臂）。
+优先级 = env=0 硬关 > 设置比例线 > 缺省开占用率线，见 §4.2）。**bench 注意**：缺省开的
+占用率线会被用户 settings 里残留的 `compactionThreshold` 静默改吃比例线——跑占用率线臂
+前须确认用户层未设该键（或用 env=0 臂关闸）。
 
 | 变量 | 作用 |
 |---|---|
-| `ARGP_FACTOR_EGRESS=1` | 开出口闸/超窗预检（缺省关=对照臂形态：贴墙交 400 兜底网 + 闸二浓缩；开闸 = 严格 admission 端点的 pre-send 防线，结构效应 = 上下文天花板 192K vs 305K） |
+| `ARGP_FACTOR_EGRESS=0` | 出口闸硬关（对照臂：贴墙交 400 兜底网；缺省=开，占用率线 pre-send 防线，结构效应 = 上下文天花板 192K vs 305K） |
+| `ARGP_FACTOR_EGRESS=1` | 恒开（与缺省同效，仅为旧对照脚本保留） |
 | `ARGP_FACTOR_PRESSURE=1` | 恢复旧 pre-step 估算驱动压力剪（旧世界复现；与出口闸互斥） |
-| `ARGP_FACTOR_TIER=tiered` | 焦点分级策略档（hard/medium 焦点带；缺省 flat） |
-| `ARGP_FACTOR_CLIP=1` | C10 夹剪层（三态保留；缺省关） |
 | `ARGP_PERATOM_A2_DEBUG=<dir>` | LLM wire 落盘（默认脱敏；`_FULL=1` 才含正文） |
+
+（历史档如实入账：`ARGP_FACTOR_TIER`/`ARGP_FACTOR_CLIP`/`ARGP_FACTOR_QSCORE` 臂已于
+2026-11-30 退役——决策回放零分歧/三域 A/B 判负，老键宽容读、忽略；
+`ARGP_FACTOR_DISPATCH`/`ARGP_FACTOR_DISPATCH_LOG` 已于 2.5.0 退役，见上。）
