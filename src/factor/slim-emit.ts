@@ -7,11 +7,10 @@
  * `this as unknown as SlimEmitHost` 直传（循 CompactPlanHost/EngineHooksHost 先例）。
  * import 图零回边：只依赖叶子模块与宿主包。
  */
-import { randomUUID } from 'node:crypto'
 import type { Session } from '@deepseek-ai/dsh-session'
-import { toolPairingBalancedAfter, CompactionId } from '@deepseek-ai/dsh-compaction'
+import { toolPairingBalancedAfter } from '@deepseek-ai/dsh-compaction'
 import { asSeq, asSeqs, sessionEvents } from '../log-access.ts'
-import type { PruneTxHost } from '../prune-tx.ts'
+import { newArgpCompactionId, type PruneTxHost } from '../prune-tx.ts'
 import { shadowedTokensOf } from '../constants.ts'
 import { visibleCharStats } from '../budget.ts'
 import { estTokensFromStats } from '../cjk.ts'
@@ -81,7 +80,7 @@ export function emitSlimTxPlan(
     return
   }
   const rangeSeqs = surfaceNodes.slice(startIdx, endIdx + 1) as unknown as number[]
-  const compactionId = CompactionId('argp-graph-' + randomUUID())
+  const compactionId = newArgpCompactionId() // wire 前缀纪律见生成缝 docblock（prune-tx）
   const lifecycle = { compactionId, turn: openTurn }
   const rt = host.host.stateOf(session)
   const sourceCommandIdField: Record<string, unknown> =

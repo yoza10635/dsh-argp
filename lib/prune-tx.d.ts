@@ -1,4 +1,5 @@
 import type { Session } from '@deepseek-ai/dsh-session';
+import { CompactionId } from '@deepseek-ai/dsh-compaction';
 import type { CompactionResult } from '@deepseek-ai/dsh-compaction';
 import type { CommandId } from '@deepseek-ai/dsh-commands';
 import type { Atom, AtomType } from './argp-types.js';
@@ -30,6 +31,15 @@ export interface CompactionSummaryMeta {
     llmStreamCall?: true;
 }
 export declare function isMergeableTombstone(text: string): boolean;
+/**
+ * ARGP 事务 compactionId 生成缝（单一事实源：prune-tx 与 slim-emit 共用）。
+ * 'argp-graph-' = 历史 wire 前缀（会话日志既有形态）：非压缩时点零改写不变量 + 旧日志
+ * 零成本兼容 ⇒ **勿随 2.1.0 类名重构（ArgpGraphEngine→ArgpEngine）改动**
+ * （design-2.1.0-batch §1.7）。wire 面负锁 WL1 直接调本缝断言前缀/唯一性/判别式
+ * ——锁行为不锁调用点字面（审计「锁实现而非行为」修复：内部重命名零过路费，
+ * 前缀本身由本缝与 WL1 钉死）。
+ */
+export declare function newArgpCompactionId(): CompactionId;
 export interface GraphPruneRecord {
     at: string;
     compactionId: string;

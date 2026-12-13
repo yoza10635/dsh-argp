@@ -1,5 +1,14 @@
+/**
+ * 瘦身发射事务本尊（slim 层唯一事务形）。
+ *
+ * 自 `factor/engine.ts` `FactorEngine.emitSlimTx` 逐字拆出（治理 2026-12-09 §B2 四通道批（2026-12-10），零转录：
+ * `this.`⇒`host.` 机械替换 + 去缩进两格；原 docblock 随本尊搬家，见下）。
+ * 窄宿主 `SlimEmitHost` = engine 类成员同名的结构子集，调用方
+ * `this as unknown as SlimEmitHost` 直传（循 CompactPlanHost/EngineHooksHost 先例）。
+ * import 图零回边：只依赖叶子模块与宿主包。
+ */
 import type { Session } from '@deepseek-ai/dsh-session';
-import type { PruneTxHost } from '../prune-tx.ts';
+import { type PruneTxHost } from '../prune-tx.ts';
 import type { RTagInput } from './factor-atoms.ts';
 import { type SlimCandidateInput } from './in-place-slim.ts';
 import type { FactorLedger } from './factor-ledger.ts';

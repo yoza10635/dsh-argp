@@ -5,7 +5,8 @@
  *   L2 env `ARGP_*` 键名册、L3 事件名 `plugin:argp/` 与 `'argp-'` compactionId 活判别式、
  *   L4 命令名/状态版本。改名手术改的是组合根内部口径，这些是用户可感契约——
  *   本锁把三面的字面名册钉死，漂移必须先过名册更新（漂移即红，红对名册）。
- *   WL1 compactionId 出身前缀判别式；WL2 env 键字面名册；WL3 类名双名同值。
+ *   WL1 compactionId 出身前缀判别式（生成缝行为锁，审计 P2「锁行为不锁实现」）；
+ *   WL2 env 键字面名册；WL3 类名双名同值。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -13,6 +14,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isForeignCompactionId } from '../src/preset-guard.ts'
+import { newArgpCompactionId } from '../src/prune-tx.ts'
 import { THINKING_HIDE_EVENT } from '../src/thinking-hide.ts'
 import { Engine, ArgpEngine } from '../src/argp-engine.ts'
 import * as pkg from '../src/index.ts'
@@ -32,7 +34,7 @@ function srcTexts(): Array<[string, string]> {
   return out
 }
 
-test('WL1 compactionId 出身前缀判别式零漂移：argp- 自家、无串外来、非串不判', () => {
+test('WL1 compactionId 出身前缀判别式零漂移：argp- 自家、无串外来、非串不判（生成缝行为锁）', () => {
   // 活判别式语义锁（preset-guard v2 级②的证据面）：
   assert.equal(isForeignCompactionId('argp-graph-9b2c…'), false)
   assert.equal(isForeignCompactionId('argp-x'), false)
@@ -40,12 +42,15 @@ test('WL1 compactionId 出身前缀判别式零漂移：argp- 自家、无串外
   assert.equal(isForeignCompactionId(''), false, '空串不构成证据')
   assert.equal(isForeignCompactionId(undefined), false)
   assert.equal(isForeignCompactionId(42), false)
-  // 生成面字面锁（prune-tx 产 `argp-graph-` id）：前缀字面漂出 wire ⇒ 老会话档案的
-  // 外来判定全体翻面，必须红。
-  const tx = readFileSync(path.join(SRC, 'prune-tx.ts'), 'utf8')
-  assert.ok(tx.includes("CompactionId('argp-graph-' + randomUUID())"), "prune-tx 的 'argp-graph-' 出身字面缺席")
-  const guard = readFileSync(path.join(SRC, 'preset-guard.ts'), 'utf8')
-  assert.ok(guard.includes("const ARGP_COMPACTION_ID_PREFIX = 'argp-'"), "preset-guard 的 'argp-' 判别字面缺席")
+  // 生成面行为锁（审计 P2「锁实现而非行为」修复：旧形 includes 锁 prune-tx/preset-guard
+  // 源码字面——每次内部重命名收一枚固定过路费）。生成缝 newArgpCompactionId 是
+  // prune-tx/slim-emit 共用的单一事实源：wire 前缀漂出 ⇒ 老会话档案的外来判定全体翻面
+  // ⇒ 前缀断言即红；randomUUID 唯一性=两笔事务不共 id；判别式行为=自家产物全体判自家。
+  // 前缀不可改纪律（历史 wire 兼容，勿随 2.1.0 类名重构）载于生成缝 docblock。
+  const ids = Array.from({ length: 64 }, () => newArgpCompactionId())
+  assert.ok(ids.every(id => id.startsWith('argp-graph-')), "生成面前缀恒为 'argp-graph-'（历史 wire 前缀）")
+  assert.equal(new Set(ids).size, 64, 'randomUUID 唯一性（撞车⇒两笔事务共一 id，收益归因翻错）')
+  assert.ok(ids.every(id => isForeignCompactionId(id) === false), '自家生成必须判自家（判别式行为面）')
 })
 
 test('WL2 env 键 ARGP_* 字面名册零漂移（L2 配置面：改名不外溢）', () => {
