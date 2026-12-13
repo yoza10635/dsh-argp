@@ -1,14 +1,16 @@
 # 宿主 preset 漂移检测：cordis.patch.yml 尾部 GENERATED 段是宿主 shipped preset 的
 # 整段替换快照，而漂移发生在**上游**——我们仓库没动静时 push 触发的 CI 看不见它，
 # 故独立 workflow + 每日 schedule。快照遮蔽宿主改动的实害先例：issue #4（幽灵键
-# 让 subagent 模型选择无声死三轮）、10-17 的 {{cwd}} 组装必炸。
+# 让 subagent 模型选择无声死三轮）、10-17 的 {{cwd}} 组装必炸、issue #7（快照滞留
+# 0.2 线包名 ⇒ 0.3 宿主上 standard/PTC 整枚 broken——旧钉 dsh-v0.2.3-alpha.2 让本闸
+# 在换线后持续判绿、真机线静默坏，即本文件基线失配的代价）。
 # 只检测不自动改：重生成是人工裁决动作（防把新幽灵键/毒子路径烤进包里）。
-# 基线 = npm `@deepseek-ai/dsh` dist-tags.latest 对应的 dsh-v<version> tag——
-# **稳定频道用户手里的宿主**才是快照要贴合的现实；alpha/master 的前瞻漂移不该
-# 天天红灯淹没真信号（想看上游用 workflow_dispatch 的 ref 输入，如 master）。
-# 【2.2.0 班车临时钉】2.2.0 直发 stable 时快照已对齐 dsh-v0.2.3-alpha.2 出厂 preset
-# （本地 --check 对该 tag in sync；与 npm latest=0.2.2-rc.5 基线的差异=审计过的 4 处
-# 良性对齐）——基线暂钉快照真实出处，摘钉条件见 Resolve 步 TODO。
+# 【2.5.1 基线换轨】基线 = npm `@deepseek-ai/dsh` dist-tags.next——0.3 支持线经 next
+# 频道发布、latest 仍是 0.2.2-rc.5，「稳定频道用户」教义随换线批失效：插件装进 0.2
+# 宿主本就撞 engines/peer 墙（engines.dsh >=0.3.0-rc.1 <0.4.0-0），我们真实用户手里的
+# 宿主 = next 频道版；next 每发 0.3.x（全在 peer 接受域）漂移都是真信号，非前瞻淹没
+# （alpha 频道仍属前瞻，看上游用 workflow_dispatch 的 ref 输入）。0.3 线落 latest 后
+# 两 tag 合一，本式子自然过渡；若宿主停发 dsh-v* tag 则红在 clone 上，人工处理。
 # 注意 peer 包（@deepseek-ai/dsh-agent 等）的 npm 版本线与宿主版本线不同步，
 # 宿主版本必须经 @deepseek-ai/dsh 查询，勿拿 peer 包当前缀。
 name: Preset drift
@@ -22,7 +24,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'host git ref to compare against (empty = npm latest 对应 tag；前瞻上游填 master 或 dsh-v0.2.3-alpha.N)'
+        description: 'host git ref to compare against (empty = npm next 对应 tag——0.3 支持线；前瞻上游填 master 或 dsh-v0.3.0-alpha.N)'
         required: false
         default: ''
 
@@ -40,17 +42,16 @@ jobs:
 
       # 基线解析：npm @deepseek-ai/dsh 的 dist-tags.latest → git tag dsh-v<version>。
       # 若宿主改 tag 前缀或停发 tag，这里会红在 clone 上——人工修本文件或用 ref 输入过渡。
-      - name: Resolve host ref (npm latest → dsh-v* tag unless dispatch override)
+      - name: Resolve host ref (npm next → dsh-v* tag unless dispatch override)
         run: |
           REF="${{ github.event.inputs.ref }}"
           if [ -z "$REF" ]; then
-            # 钉位是**接受状态**，不是待摘的临时补丁：快照 = dsh-v0.2.3-alpha.2 的 shipped presets。
-            # 依据：alpha.2 快照对 npm latest（0.2.2-rc.5）向下兼容（既有测试结论；本次未重新
-            # 比对两个 tag 的 presets 目录）。故 latest 用户拿到的 override 与 alpha.2 一致。
-            # 仍保留 TODO：宿主发 ≥0.2.3 stable 且其 presets 与 alpha.2 不一致时，改钉新 tag
-            # 并重跑 generate-preset-overrides.ts；若 latest 已稳定在 ≥0.2.3，可恢复下行
-            # npm latest→dsh-v$V 两行解析并删本钉。
-            REF="dsh-v0.2.3-alpha.2"
+            # 基线 = dist-tags.next（0.3 支持线发布频道，见文件头【2.5.1 基线换轨】注）。
+            # next 缺席时回退 latest 并在注释留痕；0.3 线落 latest 后两者合一自然过渡。
+            V=$(curl -s https://registry.npmjs.org/@deepseek-ai/dsh | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const t=JSON.parse(s)['dist-tags'];console.log(t.next||t.latest)})")
+            if [ -z "$V" ]; then echo "::error::无法解析 @deepseek-ai/dsh dist-tags（registry 异常或包名变更）"; exit 1; fi
+            echo "resolved host version: $V"
+            REF="dsh-v$V"
           fi
           echo "host ref: $REF"
           echo "HOST_REF=$REF" >> "$GITHUB_ENV"
