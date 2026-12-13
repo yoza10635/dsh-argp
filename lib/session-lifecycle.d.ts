@@ -1,7 +1,8 @@
 /**
  * 会话生命周期 + 构造期装配（2.0 factor-only）：
  *  - 构造期：normalizeConfig（字段归一并拒坏形状）/ registerSettings（声明设置页 auto 表单）。
- *  - 运行时：bindSession（统一绑定 + 账目懒重建）/ rebuildLedgerFromLog（A7 事务账目重建）。
+ *  - 运行时：bindSession（统一绑定 + 账目懒重建）/ rebuildLedgerFromLog（A7 事务账目重建）
+ *    / rebindAfter（焦点桶 await 后回绑缝——D2 回绑纪律的机械化单点）。
  *
  * 函数经窄接口 LifecycleHost 触达引擎（`this as unknown as LifecycleHost`，编译期类型、
  * 运行时同一实例；方法引用经 host 派发回 class 薄编排方法，this 绑定语义不变）。
@@ -106,3 +107,19 @@ export declare function bindSession(host: LifecycleHost, session: Session): void
  * notePrunedNode 的 seq 幂等吞掉，不双计。
  */
 export declare function rebuildLedgerFromLog(host: LifecycleHost): void;
+/**
+ * 焦点桶 await 后回绑缝（外部结构审计 P2「rt 焦点指针靠每个 await 点后手动回绑续命」，
+ * 2.5.0 C1 合并批机械化）。
+ *
+ * D2 纪律原先靠每个 await 点手写一行 `host.bindSession(session)` 续命——漏挂一处即
+ * 多会话串台（锚点/measureTokens 等 getter 层读桶落到别人的会话）。收缝后纪律变成
+ * 机械形：焦点敏感的 await 一律包进本缝。与原先手写位形的差异只紧不松：
+ * ①回绑随 finally 在 throw/abort 路径也执行（原版只在成功续跑路径回绑）；
+ * ②回绑落在调用点其后的 throwIfAborted 之前——bindSession 幂等（焦点未动即早退，
+ *   账目懒重建至多一次），单线程无交错路径零成本，有交错则焦点更早归位。
+ * 入口级首绑（compactIfNeeded/pre-step/手动 compact/egressGate 头部）不属本缝职责，
+ * 原位保留；行为锁见 test/session-lifecycle.test.ts。
+ */
+export declare function rebindAfter<R>(host: {
+    bindSession(session: Session): void;
+}, session: Session, task: () => Promise<R>): Promise<R>;

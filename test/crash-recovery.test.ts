@@ -4,6 +4,7 @@
  * - rebuildLedgerFromLog：session 含未闭合 compaction/start → push auditWarnings
  * - rebuildLedgerFromLog：session 含完整事务（start→prune→tombstone→end）→ 重建 records + prunedNodeIndex
  * - 连续两次调用幂等
+ * - rebindAfter：焦点桶 await 后回绑缝（成功/交错/异常三态行为锁）
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -15,6 +16,7 @@ import type { Session } from '@deepseek-ai/dsh-session'
 import { mkSession } from './helpers/mk-session.ts'
 import { asSeq, asSeqs } from '../src/log-access.ts'
 import type { SeqSet } from '../src/seq-bitset.ts'
+import { rebindAfter } from '../src/session-lifecycle.js'
 import { ArgpEngine } from '../src/argp-engine.ts'
 
 async function makeEngine(): Promise<{ ctx: Context; engine: ArgpEngine }> {
@@ -233,4 +235,33 @@ test('resume flow: unclosed start on an old session produces warning once (Q3)',
   } finally {
     await ctx2.fiber.dispose()
   }
+})
+
+// ——— rebindAfter：焦点桶 await 后回绑缝（2.5.0 C1 合并批，外部结构审计 P2 机械化）———
+test('rebindAfter: 返回值透传、成功路径恰好一次回绑本会话', async () => {
+  const binds: Session[] = []
+  const host = { bindSession: (s: Session): void => { binds.push(s) } }
+  const s = {} as Session
+  const v = await rebindAfter(host, s, async () => 7)
+  assert.equal(v, 7, 'task 返回值透传')
+  assert.deepEqual(binds, [s], '成功路径回绑恰一次')
+})
+
+test('rebindAfter: await 窗口内他会议换装 ⇒ 末次回绑归位自家（串台防护）', async () => {
+  const binds: Session[] = []
+  const host = { bindSession: (s: Session): void => { binds.push(s) } }
+  const s = {} as Session
+  const other = {} as Session
+  await rebindAfter(host, s, async () => { host.bindSession(other) })
+  assert.deepEqual(binds, [other, s], '缝末焦点必归位自家会话')
+})
+
+test('rebindAfter: 异常路径照样回绑且异常原样上抛（finally 收紧，只紧不松）', async () => {
+  const binds: Session[] = []
+  const host = { bindSession: (s: Session): void => { binds.push(s) } }
+  const s = {} as Session
+  await assert.rejects(
+    rebindAfter(host, s, async (): Promise<number> => { throw new Error('boom') }),
+    /boom/, '异常原样上抛')
+  assert.deepEqual(binds, [s], '异常路径也回绑（原手写位形只在成功续跑路径回绑——收紧非放松）')
 })

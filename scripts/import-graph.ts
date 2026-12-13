@@ -9,6 +9,9 @@
  *   ② `session-lifecycle.ts:30` `import type { ArgpConfig } from './argp-engine.js'`（头注自载
  *      「type-only：编译期擦除，无运行时环」——手术早已做过；lib/session-lifecycle.js 仅存 '[argp-engine]' 字符串字面）。
  * ⇒ **A1 手术面=空**（治理原文「纯类型环可豁免」），本器即 A1 收口的机器面。
+ * 名册随批（2.5.0 刀⑤）：engine-plan ⇒ session-lifecycle 新增 rebindAfter 值边，把 ②
+ * 二员环并为三员 SCC（argp-engine ↔ engine-plan ↔ session-lifecycle）——环内唯一类型边
+ * 仍是 ② 那枚 type ArgpConfig ⇒ 值环恒 0，名册枚数不变。
  *
  * 双边口径（emit 语义决定，非风格）：
  *   值边 = 至少一个非 type 修饰的运行时结合（含默认/命名空间/副作用 import、动态 import()、

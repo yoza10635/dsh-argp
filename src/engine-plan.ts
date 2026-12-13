@@ -14,13 +14,15 @@
  * 文件 sink 整体退场，分派决策无条件走接管事务；决策缺失兜底 prune-only 不变。
  *
  * 循环 import 规约（ratchet 9 面）：本文件只依赖叶子模块（dispatch/prose-condenser/
- * engine/session-state）与 dsh 包，绝不回指组合根。
+ * engine/session-state）、运行时缝 session-lifecycle（rebindAfter 回绑缝，单向零回边）
+ * 与 dsh 包，绝不回指组合根。
  */
 import type { CompactionAgentContext, CompactionResult, CompactionTrigger } from '@deepseek-ai/dsh-compaction'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { planForm, CHURN_MIN_RELEASE_TOKENS, CHURN_RELEASE_FLOOR_RATIO, type DispatchDecision } from './factor/dispatch.ts'
 import { summarySendTokens, summaryMaxTokensOut, type ProseCondenser } from './factor/prose-condenser.ts'
 import type { FactorEngine } from './factor/engine.ts'
+import { rebindAfter } from './session-lifecycle.js'
 import type { SessionRuntimeState } from './session-state.js'
 
 /**
@@ -72,11 +74,9 @@ export async function compactIfNeededPlan(
   // 调用方按 replaceGeneration 未变走 next()，不重试（overflow 传递覆盖，无独立旁路）。
   if (host.yieldedByPreset(session)) return null
   host.bindSession(session) // A7（问题 3）：compactIfNeeded 也走统一绑定（含账目懒重建）
-  const { windowTokens, retainTokens, declaredKnown } = await host.resolveScaledBudgets(agent)
-  // D2（beta.1 评审）：上面这个 await 的窗口内，其他会话的 pre-step 可能已把焦点桶
-  // （host.rt）换装——恢复后必须先回绑本会话再继续，否则 measureTokens 的锚点
-  // 等 getter 层字段全部落到别人的桶（多会话串台）。回绑幂等（焦点未动即早退）。
-  host.bindSession(session)
+  // D2（beta.1 评审）：await 窗口内其他会话的 pre-step 可能已把焦点桶（host.rt）
+  // 换装——rebindAfter 缝机械回绑本会话（为何必须回绑/finally 收紧见缝 docblock）。
+  const { windowTokens, retainTokens, declaredKnown } = await rebindAfter(host, session, () => host.resolveScaledBudgets(agent))
   signal.throwIfAborted() // 取消优先于任何事务写点（错误分类：abort 不属于可重试类别）
   const thresholdTokens = windowTokens - host.reserveTokens
   // thresholdTokens 只用于压力口径的早退；context-overflow 是 provider 已确认超窗，
@@ -183,16 +183,19 @@ export async function compactByDispatchPlan(
     case 'summarize-only':
     case 'summarize-then-prune': {
       st.b6Streak = 0
-      try {
-        proseResult = await host.prose.condense(session, agent.options, windowTokens, signal,
-          host.effectiveWindowFor(session),
-          { approved: true, maxOutputTokens: decision.outBudget ?? summaryMaxTokensOut(host.effectiveWindowFor(session)) })
-      } catch (e) {
-        if (signal.aborted) throw e
-        host.log.warn('[argp-dispatch] 散文浓缩异常（本轮不处置）：' + (e instanceof Error ? e.message : String(e)))
-      }
+      // D2：condense await 窗口内焦点可能换装——回绑收进 rebindAfter 缝，写 surface 前恒归位。
+      proseResult = await rebindAfter(host, session, async () => {
+        try {
+          return await host.prose.condense(session, agent.options, windowTokens, signal,
+            host.effectiveWindowFor(session),
+            { approved: true, maxOutputTokens: decision.outBudget ?? summaryMaxTokensOut(host.effectiveWindowFor(session)) })
+        } catch (e) {
+          if (signal.aborted) throw e
+          host.log.warn('[argp-dispatch] 散文浓缩异常（本轮不处置）：' + (e instanceof Error ? e.message : String(e)))
+          return null
+        }
+      })
       signal.throwIfAborted()
-      host.bindSession(session) // D2：condense await 窗口内焦点可能换装——回绑再写 surface
       dedup = host.factor.dedupeReinjected(session) // 摘要请求已发出，surface 现在可以动了
       // §F：只有摘要**真的重建了面**才作废 churn 旧账。proseResult=null（barrier 断供/
       // 散点不发射/浓缩异常）⇒ surface 未动，此处清账会让断供轮每轮抹掉 §F 账、

@@ -77,8 +77,11 @@ test('IG3 类型边环（环一拓扑）豁免，不计值环', () => {
 test('IG4 真 src 图：值环 0（ratchet 9 自锁）+ 类型边环名册恰两枚', () => {
   const rep = analyze(SRC)
   assert.deepEqual(rep.valueCycles, [], 'ratchet 9：值边循环——新增必须先过依赖倒置或经裁定入白名单')
-  // 名册=A1 定谳面（治理 §A1）：漂移须主动入账——新增类型环同样过「交互声明」纪律
-  assert.deepEqual([...rep.typeCycles].sort(), ['argp-engine ↔ session-lifecycle', 'prune-tx ↔ session-state'])
+  // 名册=A1 定谳面（治理 §A1）：漂移须主动入账——新增类型环同样过「交互声明」纪律。
+  // 2.5.0 刀⑤：engine-plan⇒session-lifecycle rebindAfter 值边把旧二员环
+  // argp-engine↔session-lifecycle 并为三员 SCC（环内唯一类型边 session-lifecycle⇒argp-engine
+  // type ArgpConfig 不变 ⇒ 仍属类型边环豁免面；值环恒 0，见 import-graph.ts 头注随批）。
+  assert.deepEqual([...rep.typeCycles].sort(), ['argp-engine ↔ engine-plan ↔ session-lifecycle', 'prune-tx ↔ session-state'])
   const { red } = checkAllowlist(SRC, ALLOWLIST)
   assert.deepEqual(red, [], 'npm run graph 同判据自锁')
 })

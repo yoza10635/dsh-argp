@@ -73,7 +73,7 @@ import {
 } from './preset-guard.js'
 // 会话生命周期 + 构造期装配：normalizeConfig/registerSettings/bindSession/rebuildLedgerFromLog。
 // 设置页常量（ARG_SETTINGS_KEY/ArgpUserSettingsSchema）在 session-lifecycle，下行 export 转发维持公共 API。
-import { normalizeConfig, registerSettings, bindSession, rebuildLedgerFromLog, type LifecycleHost } from './session-lifecycle.js'
+import { normalizeConfig, registerSettings, bindSession, rebuildLedgerFromLog, rebindAfter, type LifecycleHost } from './session-lifecycle.js'
 export { ARG_SETTINGS_KEY, ArgpUserSettingsSchema } from './session-lifecycle.js'
 // B2-1 hooks 挂载面（五监听器搬家，2026-12-09）：窄 host 单向注入，engine-mount 零回指。
 import { installEngineHooks, type EngineHooksHost } from './engine-mount.js'
@@ -1066,9 +1066,8 @@ export class Engine extends CompactionEngine
         }
         opSignal.throwIfAborted()
         let proseResult: CompactionResult | null = null
-        const { windowTokens, declaredKnown } = await this.resolveScaledBudgets(agent)
+        const { windowTokens, declaredKnown } = await rebindAfter(this, agent.session, () => this.resolveScaledBudgets(agent)) // D2：回绑收进 rebindAfter 缝（写 surface 前恒归位）
         opSignal.throwIfAborted() // await 窗口内被取消：按契约抛 AbortError，不吞成"成功"
-        this.bindSession(agent.session) // D2：await 窗口内焦点可能换装——回绑再写 surface
         if (declaredKnown) {
           try {
             // form:'host'（2026-11-27 实测修正）：手动压缩的摘要也走宿主同款装配，
@@ -1348,9 +1347,8 @@ export class Engine extends CompactionEngine
     } catch (e) {
       this.log.warn('[argp-factor] 词表视图刷新失败（本轮跳过）：' + (e instanceof Error ? e.message : String(e)))
     }
-    const { retainTokens, declaredKnown } = await this.resolveScaledBudgets(agent)
+    const { retainTokens, declaredKnown } = await rebindAfter(this, agent.session, () => this.resolveScaledBudgets(agent)) // D2：回绑后再测量（rebindAfter 缝）
     if (!declaredKnown) return
-    this.bindSession(agent.session) // D2：上方 await 窗口内焦点可能被其他会话的装配换桶——回绑后再测量
     const m = this.measureTokens(agent.session, incomingTokens, true)
     const deficit = m.contextTokens - retainTokens
     if (deficit <= 0) return

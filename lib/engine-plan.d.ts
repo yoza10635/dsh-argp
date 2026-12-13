@@ -14,7 +14,8 @@
  * 文件 sink 整体退场，分派决策无条件走接管事务；决策缺失兜底 prune-only 不变。
  *
  * 循环 import 规约（ratchet 9 面）：本文件只依赖叶子模块（dispatch/prose-condenser/
- * engine/session-state）与 dsh 包，绝不回指组合根。
+ * engine/session-state）、运行时缝 session-lifecycle（rebindAfter 回绑缝，单向零回边）
+ * 与 dsh 包，绝不回指组合根。
  */
 import type { CompactionAgentContext, CompactionResult, CompactionTrigger } from '@deepseek-ai/dsh-compaction';
 import type { Session } from '@deepseek-ai/dsh-session';
