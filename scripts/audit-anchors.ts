@@ -128,8 +128,10 @@ const DEFAULT_DOCS = [
   'ARCHITECTURE.md',
 ]
 const DEFAULT_SNAPSHOT = 'docs/anchor-snapshot.json'
-/** 永不参与锚定的目录前缀（构建产物/依赖/物料/备份树）。 */
-const EXCLUDED_PREFIXES = ['lib/', 'node_modules/', 'node_modules.old-', 'dist/', '.npm-cache/', '.tmp/', '.workbuddy/', '.sess-tools/', 'spike/out/', 'bench/out/']
+/** 永不参与锚定的目录前缀（构建产物/依赖/物料/备份树）。
+ *  experiment/、runs/ 实测入账（2026-12-14）：kg-bench 语料树整拷 src、runs 为 bench 运行输出，
+ *  全树扫描下与主树同名文件 basename 双中 ⇒ 指纹锚成片降多候选（497⇒313 实测形），物料树出列。 */
+const EXCLUDED_PREFIXES = ['lib/', 'node_modules/', 'node_modules.old-', 'dist/', '.npm-cache/', '.tmp/', '.workbuddy/', '.sess-tools/', 'spike/out/', 'bench/out/', 'experiment/', 'runs/']
 /** 带斜杠 token 允许的仓内首段目录（不在其列 ⇒ 宿主 monorepo/外部路径，出列）。 */
 const ALLOWED_ROOT_DIRS = new Set(['src', 'test', 'bench', 'scripts', 'docs', 'locale', 'spike', '.github'])
 
