@@ -4,7 +4,8 @@
  * 本文件收编原 `argp-engine.ts` 构造器里的五个宿主事件监听器（2026-12-09 搬家批，
  * 行为逐字节冻结，仅 `this.`→`host.`）：
  *   ① session/event —— 声明窗缓存 / 外来事务实证 / 缓存审计+隐思考闩 / usage 真锚
- *      + 钳制双闸门判定（只写标志）/ 溢出重试计数复位；
+ *      + 钳制双闸门判定（只写标志）/ max-tokens 触发臂（TRG-21 三形消歧，
+ *      只写标志＋plateau 经 §A 降档）/ 溢出重试计数复位；
  *   ② agent/status —— idle 复位重试计数；
  *   ③ agent/request-error —— 思考义务 400 自愈 / observedCap 学习 / 溢出恢复事务；
  *   ④ agent/request —— 声明输出预算捕获（钳制护栏判据的 L2 半）；
@@ -25,6 +26,7 @@ import type { Agent, RequestErrorAction } from '@deepseek-ai/dsh-agent'
 import { turnOf } from './log-access.js'
 import { isForeignCompactionId } from './preset-guard.js'
 import { clampGateVerdict, clampStopReasonOf } from './clamp-gate.js'
+import { maxTokensArmVerdict, maxTokensPlateauMatch } from './max-tokens-arm.js'
 import { type FactorEngine, type SlimMode } from './factor/engine.ts'
 import { installPreStepTrigger } from './engine-trigger.js'
 import { isThinkingObligation400 } from './thinking-hide.js'
@@ -70,6 +72,8 @@ export interface EngineHooksHost {
   observedContextWindows: WeakMap<Session, number>
   /** 本次请求声明的输出预算（agent/request 捕获，钳制护栏判据 L2 半）。 */
   requestMaxTokens: WeakMap<Session, number>
+  /** TRG-21：上一枚 max-tokens 占用样本（plateau 坐实用，max-tokens-arm.ts）。 */
+  maxTokensPlateau: WeakMap<Session, number>
   /** session → 最近一次溢出恢复的 agent（成功后复位计数用）。 */
   overflowAgents: WeakMap<Session, Agent>
   /** context-overflow 恢复：每 agent 重试计数。 */
@@ -192,6 +196,58 @@ export function installEngineHooks(ctx: Context, host: EngineHooksHost): void {
       // 即使工具调用让同一 turn 继续（对齐 compaction-basic 的 overflowAgents 模式）。
       const agent = host.overflowAgents.get(session)
       if (agent !== undefined) host.overflowRetries.delete(agent)
+    }
+    // max-tokens 触发臂（TRG-21，2026-12-15）：宿主横幅同判据
+    // `turn/end ∧ reason.kind='max-tokens'`（宿主 turn-max-tokens.ts 仅提示
+    // 「发送『继续』」人工续写、零自动处置），本臂把同一识别直接用于单发回收。
+    // 监听器只写标志（clampLatch/hidePending 同纪律：落账 publish 边界内直发
+    // 事务会被宿主按 reentry 拒）。三形消歧与保守面判据见 max-tokens-arm.ts 头注。
+    if (event.type === 'turn/end') {
+      const reasonKind = (event.data as { reason?: { kind?: unknown } } | undefined)?.reason?.kind
+      if (reasonKind === 'max-tokens') {
+        const armSt = host.stateOf(session)
+        const seq = (event as { seq?: unknown }).seq
+        // 新鲜锚纪律：lastRealAnchorSeq<0（从无 usage 锚）时 seq>-1 恒真是假新鲜
+        // ——零占用判失真形是拿空账定罪，先挡。
+        const armVerdict = maxTokensArmVerdict({
+          anchorFresh: typeof seq === 'number' && armSt.lastRealAnchorSeq >= 0 && seq > armSt.lastRealAnchorSeq,
+          faceTokens: armSt.lastRealPromptTokens,
+          outTokens: armSt.lastRealOutTokens,
+          windowEff: host.effectiveWindowFor(session),
+          budgetTokens: host.requestMaxTokens.get(session),
+        })
+        // plateau 样本面（已裁保守边界）：只收钳制形∪失真形——自预算平台是
+        // 输出预算墙、预算未知无从消歧，都不配采进上下文墙样本。
+        if (armVerdict === 'clamp-owned' || armVerdict === 'distortion') {
+          const sample = armSt.lastRealPromptTokens + armSt.lastRealOutTokens
+          const plateauMatch = maxTokensPlateauMatch(host.maxTokensPlateau.get(session), sample)
+          host.maxTokensPlateau.set(session, sample)
+          // 单枚不降（首轮只记样本）；双枚 ±2% 带内坐实 ⇒ §A 通道更小者胜
+          // ——effectiveWindowFor 的四个读点（出口闸/剪后硬拒/钳制线/预算投影）自动换锚。
+          if (plateauMatch) {
+            const prevCap = host.observedContextWindows.get(session)
+            if (prevCap === undefined || sample < prevCap) {
+              host.observedContextWindows.set(session, sample)
+              host.log.warn('[argp-max-tokens] plateau 坐实：两枚 max-tokens 占用 ±2% 带内'
+                + '（真实容量下界=' + sample + '）⇒ observedCap 降档：declared='
+                + (host.declaredContextWindows.get(session) ?? 0)
+                + ' → effective=' + host.effectiveWindowFor(session))
+            }
+          }
+        }
+        if (armVerdict === 'distortion') {
+          armSt.maxTokensLatch = true
+          armSt.maxTokensHits += 1
+          host.log.info('[argp-max-tokens] distortion: face=' + armSt.lastRealPromptTokens
+            + ' +out=' + armSt.lastRealOutTokens
+            + ' (occupancy=' + (armSt.lastRealPromptTokens + armSt.lastRealOutTokens) + ')'
+            + ' winEff=' + host.effectiveWindowFor(session)
+            + ' budget=' + String(host.requestMaxTokens.get(session))
+            + ' → 声明失真形（端点按不可见上限掐）⇒ max-tokens recovery latched（下一 pre-step 处置）')
+        } else if (armVerdict === 'budget-unknown') {
+          host.log.info('[argp-max-tokens] 预算未知 ⇒ 只观测不闩（自预算形无从排除，保守面）')
+        }
+      }
     }
   })
   ctx.on('agent/status', ({ agent, status }) => {

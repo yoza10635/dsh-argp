@@ -2,7 +2,7 @@
  * B1 闩注册表锁面（ratchet 10，结构治理 2026-12-09）。
  *
  * 治理 §0 的病理是「决策矩阵肿出工作记忆」——本锁面把「每状态位六字段在册」钉成机器判据：
- *   LL1 字段枚举（夹具三形态 + 真 src 恰 33 位全名册）；LL2 ratchet 10 双向相等 + 六字段完备
+ *   LL1 字段枚举（夹具三形态 + 真 src 恰 35 位全名册）；LL2 ratchet 10 双向相等 + 六字段完备
  *   （新位未登记/销账未尽/枚举非法各自判红）；LL3 交互对合法性（未注册引用/自对/重对）；
  *   LL4 矩阵渲染确定性 + 新鲜度判据（篡改即 STALE）；LL5 真矩阵新鲜（docs/ 缺席则 skip，CI 安全）；
  *   LL6 锚点机械核对（C1-3：真名册 set/consume 锚全体活 + 夹具四类红——死落点/越界/文件不在/
@@ -42,7 +42,7 @@ const FIX_LATCHES: Latch[] = [
   { name: 'gamma', set: ['src/x.ts:9'], consume: ['src/y.ts:9'], reset: '消费即清', lifetime: '消费即清', polarity: '释放' },
 ]
 
-test('LL1 字段枚举：夹具三形态、无接口出空、真 src 恰 33 位全名册', () => {
+test('LL1 字段枚举：夹具三形态、无接口出空、真 src 恰 35 位全名册', () => {
   assert.deepEqual(enumerateFields(FIXTURE), ['alpha', 'beta', 'gamma'])
   assert.deepEqual(enumerateFields('export const nothing = 1\n'), [])
   // ratchet 10 的测量面自锁：字段名册逐名钉死，加/删/改名都先在这里显形（声明序不锁，锁名册）。
@@ -50,6 +50,7 @@ test('LL1 字段枚举：夹具三形态、无接口出空、真 src 恰 33 位�
     'auditWarnings', 'b6Streak', 'cacheSamples', 'clampBites', 'clampGuardWarned', 'clampLatch',
     'compactRecoveryKind', 'compactSourceCommandId', 'compactionAwaitingReply', 'hidePending', 'hideStubMode', 'lastCompaction', 'lastPruneEntryCtx',
     'lastPruneRelease', 'lastRealAnchorSeq', 'lastRealOutTokens', 'lastRealPromptTokens',
+    'maxTokensHits', 'maxTokensLatch',
     'prunedNodeIndex', 'prunedNodeTotal', 'rebuiltCompactionIds', 'recallBudgetTurn', 'recallCalls',
     'recallCallsThisTurn', 'recallCharsUsed', 'recallTurn', 'records', 'resolvedWindowTokens',
     'searchIndex', 'searchQuery', 'shadowedPending', 'shadowedScanned', 'shadowedSession', 'shadowedSet',
@@ -101,7 +102,7 @@ test('LL4 矩阵投影确定性 + 新鲜度：同输入两次渲染逐字节等�
     const dl = declLineOf(realSrc, l.name)
     assert.ok(dl !== null && a.includes('`' + l.name + '` (:' + dl + ')'), l.name)
   }
-  assert.ok(a.includes('C(33,2) = 528'))
+  assert.ok(a.includes('C(35,2) = 595'))
   assert.deepEqual(checkMatrix(a, b), [])
   assert.deepEqual(checkMatrix(a + '\n手改一行\n', b), [
     'MATRIX-STALE：docs/latch-matrix.md 与注册表渲染不一致——重跑 npm run latches:emit',
@@ -121,7 +122,7 @@ test('LL6 锚点机械核对（C1-3）：真名册 set/consume 锚全体活；�
   const anchor = checkAnchors((p) => readFileSync(path.join(root, p), 'utf8'))
   assert.deepEqual(anchor.reds, [])
   assert.equal(anchor.stale, 0) // 隔离清单当前为空——复活/待清计数都不得虚增
-  assert.equal(anchor.descriptive, 2) // 说明形如实入账恰两枚（searchQuery/hidePending 级无生产点位）
+  assert.equal(anchor.descriptive, 3) // 说明形如实入账恰三枚（searchQuery/clampBites/maxTokensHits 无生产消费点位）
   // 夹具：虚拟文件系统驱动四类死形 + 活锚基线（与 checkAnchors 判据逐字同构）
   const vfiles: Record<string, string> = {
     'src/x.ts': ['alpha = 1', '// 无关注释', 'gamma = 2'].join('\n'),

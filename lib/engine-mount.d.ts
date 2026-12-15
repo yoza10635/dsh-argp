@@ -4,7 +4,8 @@
  * 本文件收编原 `argp-engine.ts` 构造器里的五个宿主事件监听器（2026-12-09 搬家批，
  * 行为逐字节冻结，仅 `this.`→`host.`）：
  *   ① session/event —— 声明窗缓存 / 外来事务实证 / 缓存审计+隐思考闩 / usage 真锚
- *      + 钳制双闸门判定（只写标志）/ 溢出重试计数复位；
+ *      + 钳制双闸门判定（只写标志）/ max-tokens 触发臂（TRG-21 三形消歧，
+ *      只写标志＋plateau 经 §A 降档）/ 溢出重试计数复位；
  *   ② agent/status —— idle 复位重试计数；
  *   ③ agent/request-error —— 思考义务 400 自愈 / observedCap 学习 / 溢出恢复事务；
  *   ④ agent/request —— 声明输出预算捕获（钳制护栏判据的 L2 半）；
@@ -48,6 +49,8 @@ export interface EngineHooksHost {
     observedContextWindows: WeakMap<Session, number>;
     /** 本次请求声明的输出预算（agent/request 捕获，钳制护栏判据 L2 半）。 */
     requestMaxTokens: WeakMap<Session, number>;
+    /** TRG-21：上一枚 max-tokens 占用样本（plateau 坐实用，max-tokens-arm.ts）。 */
+    maxTokensPlateau: WeakMap<Session, number>;
     /** session → 最近一次溢出恢复的 agent（成功后复位计数用）。 */
     overflowAgents: WeakMap<Session, Agent>;
     /** context-overflow 恢复：每 agent 重试计数。 */

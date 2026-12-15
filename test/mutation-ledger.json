@@ -246,7 +246,7 @@
     "from": "  const end = body.indexOf('\\n}')",
     "to": "  const end = -1 // MUT: 字段枚举恒空（接口体不出面）",
     "expectTest": "test/latch-registry.test.ts",
-    "expectCase": "LL1 字段枚举：夹具三形态、无接口出空、真 src 恰 33 位全名册"
+    "expectCase": "LL1 字段枚举：夹具三形态、无接口出空、真 src 恰 35 位全名册"
   },
   {
     "id": "EV-LL2 未登记闸摘除（新状态位不入注册表恒绿 ⇒ ratchet 10 名存实亡）",
@@ -271,5 +271,77 @@
     "to": "        const hit = true // MUT: 锚点核对恒真（死锚不显形）",
     "expectTest": "test/latch-registry.test.ts",
     "expectCase": "LL6 锚点机械核对（C1-3）：真名册 set/consume 锚全体活；夹具四类死形各自判红、说明形入账"
+  },
+  {
+    "id": "EV-MTA1 摘自预算形永不触发判据（写满自己预算的应答也误发单发回收，TRG-21 误伤面）",
+    "file": "src/max-tokens-arm.ts",
+    "from": "  if (out >= budget - 1) return 'self-budget'",
+    "to": "  // MUT: 摘自预算判定（out 打满预算仍判 distortion）",
+    "expectTest": "test/max-tokens-arm.test.ts",
+    "expectCase": "MT-I2 自预算形永不触发：out ≡ 预算 ⇒ 不闩不发事务"
+  },
+  {
+    "id": "EV-MTA2 摘钳制形不抢线（占用过 95% 线本臂仍抢闩，TRG-3 管辖被双写）",
+    "file": "src/max-tokens-arm.ts",
+    "from": "  if (input.windowEff > 0 && occupancy > CLAMP_ARMS_RATIO * input.windowEff) return 'clamp-owned'",
+    "to": "  // MUT: 摘钳制形不抢线（过线本臂照闩）",
+    "expectTest": "test/max-tokens-arm.test.ts",
+    "expectCase": "MT-I3 钳制形不抢：同锚点 clampLatch 与 maxTokensLatch 互斥（钳形只走 TRG-3）"
+  },
+  {
+    "id": "EV-MTA3 摘新鲜锚守卫（旧锚/空账定罪 ⇒ 零占用白触发回收）",
+    "file": "src/max-tokens-arm.ts",
+    "from": "  if (!input.anchorFresh) return 'no-anchor'",
+    "to": "  // MUT: 摘新鲜锚守卫（空账照判）",
+    "expectTest": "test/max-tokens-arm.test.ts",
+    "expectCase": "MT-U5 无新鲜锚 ⇒ no-anchor（拿旧锚/空账判形即定罪无据）"
+  },
+  {
+    "id": "EV-MTA4 摘预算未知守卫（自预算形无从排除仍判失真，保守面断裂）",
+    "file": "src/max-tokens-arm.ts",
+    "from": "  if (typeof budget !== 'number' || !(budget > 0)) return 'budget-unknown'",
+    "to": "  // MUT: 摘预算未知守卫（未知预算照判形）",
+    "expectTest": "test/max-tokens-arm.test.ts",
+    "expectCase": "MT-U4 预算未知/非正 ⇒ budget-unknown（自预算形无从排除，保守只观测）"
+  },
+  {
+    "id": "EV-MTA5 plateau 容差放宽 0.02⇒0.2（带外坐实 ⇒ 无关两墙误合降档）",
+    "file": "src/max-tokens-arm.ts",
+    "from": "export const MAX_TOKENS_PLATEAU_TOLERANCE = 0.02",
+    "to": "export const MAX_TOKENS_PLATEAU_TOLERANCE = 0.2 // MUT: 容差放宽",
+    "expectTest": "test/max-tokens-arm.test.ts",
+    "expectCase": "MT-U6 plateau 容差 ±2%：带内坐实、带外不坐实、边界含等号"
+  },
+  {
+    "id": "EV-MTA6 plateau 样本面扩大（自预算/预算未知样本混采 ⇒ 输出预算墙坐实成假上下文墙）",
+    "file": "src/engine-mount.ts",
+    "from": "        if (armVerdict === 'clamp-owned' || armVerdict === 'distortion') {",
+    "to": "        if (armVerdict !== 'no-anchor') { // MUT: 样本面扩大",
+    "expectTest": "test/max-tokens-arm.test.ts",
+    "expectCase": "MT-I8 plateau 样本面锁：自预算形样本不采（输出预算墙不是上下文墙）"
+  },
+  {
+    "id": "EV-MTA7 摘 max-tokens 消费臂（失真闩永不被处置 ⇒ TRG-21 退化为只打标）",
+    "file": "src/engine-trigger.ts",
+    "from": "    if (!signal.aborted && clampSt.maxTokensLatch) {",
+    "to": "    if (false) { // MUT: 摘 max-tokens 消费臂",
+    "expectTest": "test/max-tokens-arm.test.ts",
+    "expectCase": "MT-I1 失真形闩上 ⇒ 下一 pre-step 消费发回收，summary 落 recoveryKind=max-tokens，消费即清"
+  },
+  {
+    "id": "EV-MTA8 max-tokens 身分回落 clamp（三向分账退化两向 ⇒ summary.recoveryKind 归因翻错）",
+    "file": "src/engine-trigger.ts",
+    "from": "        clampSt.compactRecoveryKind = 'max-tokens'",
+    "to": "        clampSt.compactRecoveryKind = 'clamp' // MUT: 分账退化两向",
+    "expectTest": "test/max-tokens-arm.test.ts",
+    "expectCase": "MT-I1 失真形闩上 ⇒ 下一 pre-step 消费发回收，summary 落 recoveryKind=max-tokens，消费即清"
+  },
+  {
+    "id": "EV-MTA9 摘 plateau 降档更小者胜门（坐实样本无条件覆盖 ⇒ 已学更紧真窗被大值回退）",
+    "file": "src/engine-mount.ts",
+    "from": "            if (prevCap === undefined || sample < prevCap) {",
+    "to": "            if (true) { // MUT: 摘更小者胜门",
+    "expectTest": "test/max-tokens-arm.test.ts",
+    "expectCase": "MT-I10 plateau 降档更小者胜：已学 observedCap=300 < 坐实样本 ⇒ 不被大值覆盖"
   }
 ]

@@ -120,6 +120,15 @@ export interface SessionRuntimeState {
   /** 护栏降级只警告一次/会话（length 贴墙但 5%·W_eff ≥ budget 或预算未知）。 */
   clampGuardWarned: boolean
   /**
+   * max-tokens 失真回收闩（TRG-21，2026-12-15）：`turn/end ∧ reason.kind=
+   * 'max-tokens'` 判定声明失真形后闩上，下一个 pre-step 消费（context-overflow
+   * 回收，recoveryKind='max-tokens'）。与 clampLatch 同纪律：事件驱动非重试循环
+   * ——消费即清，不占 overflowRetries；只写标志不在监听器内发事务（reentry 教训）。
+   */
+  maxTokensLatch: boolean
+  /** max-tokens 失真形触发计数（日志遥测；钳制形/自预算形/保守支路不计入）。 */
+  maxTokensHits: number
+  /**
    * 隐思考待发闩（2026-12-07 事件触发隐思考批）：任何压缩事务的 `compaction/end`
    * 无 error 落账 ⇒ 闩上；下一个 pre-step 消费（发 `plugin:argp/thinking-hide` marker）。
    * 与 clampLatch 同纪律：事件驱动非循环、消费即清。不在 end 监听器里直发——
@@ -140,12 +149,13 @@ export interface SessionRuntimeState {
    */
   compactSourceCommandId?: CommandId
   /**
-   * 溢出回收出身分账（事务内瞬态，同批入桶）：两个动作点设置——agent/request-error
-   * 报文驱动置 `'endpoint-400'`、钳制双闸门（clamp-gate.ts）驱动置 `'clamp'`——
+   * 溢出回收出身分账（事务内瞬态，同批入桶）：三个动作点设置——agent/request-error
+   * 报文驱动置 `'endpoint-400'`、钳制双闸门（clamp-gate.ts）驱动置 `'clamp'`、
+   * max-tokens 触发臂（max-tokens-arm.ts，TRG-21）驱动置 `'max-tokens'`——
    * 调用方 finally 清；prune-tx 读它落 compaction/summary 的 recoveryKind 附加字段。
    * undefined ⇒ 非溢出恢复事务（手动/出口闸/压力），事件字节与 2.3.2 及以前逐字节一致。
    */
-  compactRecoveryKind?: 'endpoint-400' | 'clamp'
+  compactRecoveryKind?: 'endpoint-400' | 'clamp' | 'max-tokens'
 }
 
 export function createSessionRuntimeState(): SessionRuntimeState {
@@ -179,6 +189,8 @@ export function createSessionRuntimeState(): SessionRuntimeState {
     clampLatch: false,
     clampBites: 0,
     clampGuardWarned: false,
+    maxTokensLatch: false,
+    maxTokensHits: 0,
     hidePending: false,
     hideStubMode: false,
   }

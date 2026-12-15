@@ -86,6 +86,30 @@ export function installPreStepTrigger(ctx: Context, host: PreStepTriggerHost): v
         clampSt.compactRecoveryKind = undefined
       }
     }
+    // max-tokens 触发臂消费点（TRG-21）：turn/end 判失真形闩上后同纪律处置——
+    // 与 clamp 块**并联**而非合并：两形在同一锚点上互斥（钳制形占用>95%线、
+    // 失真形不过线），同时为真只可能来自不同样本，各清各闩、日志各自归因
+    // （clamp 块字节不动，2.3.3 契约锁不碎）。复用 'context-overflow' trigger
+    // （语义成立：端点以 200 静默截断代拒收=事实拒收）；身分走
+    // compactRecoveryKind='max-tokens' 进 summary.recoveryKind 出身分账。
+    if (!signal.aborted && clampSt.maxTokensLatch) {
+      clampSt.maxTokensLatch = false
+      try {
+        clampSt.compactRecoveryKind = 'max-tokens'
+        const armResult = await host.compactIfNeeded(agent, 'context-overflow', signal)
+        host.log.info('[argp-max-tokens] max-tokens recovery(recoveryKind='
+          + String(clampSt.compactRecoveryKind) + '): '
+          + (armResult !== null
+            ? 'shadowed ' + armResult.shadowedSeqs.length + ' surface nodes (seqs '
+              + armResult.shadowedRange.start + '-' + armResult.shadowedRange.end + ')'
+            : '事务未发射（无可剪面/守卫拦截）'))
+      } catch (e) {
+        host.log.warn('[argp-max-tokens] max-tokens 回收事务失败（不阻断本步，400 网仍在）: '
+          + (e instanceof Error ? e.message : String(e)))
+      } finally {
+        clampSt.compactRecoveryKind = undefined
+      }
+    }
     // 落地精简（arrived 态；模式门控在此，off 连调用都不发）：新落盘
     // 大 R 即落即桩。钩位在破坏性路径侧（preset 跳过即不改写）、压力通道之前——
     // 落地与压力无关（不看 usage，看的是「刚落了什么」）。异常在此兜底：瘦身是

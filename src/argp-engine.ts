@@ -329,6 +329,10 @@ export class Engine extends CompactionEngine
    *  2.3.3 起唯一消费者 = 钳制双闸门护栏判据；2.3.3 出口闸占用率线不再探测输出预算
    *  （原三源档②）。 */
   readonly requestMaxTokens = new WeakMap<Session, number>()
+  /** TRG-21：上一枚 max-tokens 占用样本（face+out，仅钳制形∪失真形采样；
+   *  引擎级 WeakMap 不入会话态桶——同 observedContextWindows 先例，plateau
+   *  只在坐实那一句经 §A 通道落 observedCap，跨轮样本本身无需持久语义）。 */
+  readonly maxTokensPlateau = new WeakMap<Session, number>()
 
   session: Session | null = null
   /** 会话运行时状态分桶（1-1）：stateOf 懒建；rt = 当前焦点会话的桶（bindRuntimeState 换装）。 */
