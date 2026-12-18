@@ -438,28 +438,42 @@ test('SA9 工作集豁免锁：read/write/edit/grep/glob 落地不瘦（操作�
   assert.deepEqual(replacedCallIds, ['cwx'], 'read 未被写入任何 replace（豁免在候选层，非事后）')
 })
 
-test('SA10 墙时机夹剪锁：压缩触发时留存集的工作集大 R 就地夹剪（豁免的截断时机补位）；档案族整枚离场；二遍幂等；加载链正控', async () => {
+test('SA10 墙时机夹剪锁（末 5 轮地板形，issue #9 根修）：窗外留存工作集大 R 就地夹剪；鲜面（末 5 轮含开区未见面）地板豁免；二遍幂等；加载链正控', async () => {
   const { host, factor } = await makeSlimEngine('arrived')
   const session = await makeSession('slim-sa10')
   host.bindSession(session)
-  buildStandard(session, true) // turn1 bash 大 R + turn2 两枚 read 大 R + 开轮
+  // 地板形夹具（鲜面地板改判据：窗外旧大 R 才是墙的对象）：turn1 bash 大 R + read 大 R1
+  // （窗外 → 夹剪靶）；turn2..5 小 bash 垫轮（撑出末 5 轮）；开放 turn6 read 大 R2
+  // （未见面 → 地板豁免——#9 病理形本体）。墙直调（fresh 缺省 ⇒ openTurn 自推，
+  // 保护线 turn≥6-5+1=2）；组剪「档案族整枚离场」面由其余 buildStandard 锁在位。
+  buildFullTurn(session, 1, '开始任务', [
+    { callId: 'cb', tool: 'bash', args: '{"command":"npm test"}', text: BIG_BASH },
+    { callId: 'cr', tool: 'read', args: '{"file_path":"C:/Proj/b.ts"}', text: BIG_READ1 },
+  ])
+  for (let t = 2; t <= 5; t += 1) {
+    buildFullTurn(session, t, '小步 ' + t, [{ callId: 'f' + t, tool: 'bash', args: '{"command":"echo ' + t + '"}', text: 'ok ' + t }])
+  }
+  buildFullTurn(session, 6, '继续排查', [
+    { callId: 'cs', tool: 'read', args: '{"file_path":"C:/Proj/c.ts"}', text: BIG_READ2 },
+  ], false)
   factor.slimArrivals(session) // 基线游标：历史不动（豁免下 read 本也不会被落地瘦）
   assert.equal(toolReplaceCount(session), 0)
-  const res = factor.compactIfNeeded(session, 600)
-  assert.ok(res !== null, '压力事件已达墙（组剪事务发射）')
+  factor.slimWall(session)
   const dump = surfaceTexts(session).join('\n')
-  assert.ok(!dump.includes('x'.repeat(4000)), '档案族（bash 旧组）整枚剪离场')
-  assert.ok(dump.includes(SLIM_MARKER_LINE), 'wall 夹剪落地（工作集 read 大 R 头尾桩）')
-  assert.ok(dump.includes('FILEHEAD1') && dump.includes('FILETAIL1'), 'read 头尾在面')
-  assert.ok(!dump.includes('y'.repeat(4000)), 'read 中段离场（截断时机从落地推到墙）')
+  assert.ok(dump.includes(SLIM_MARKER_LINE), 'wall 夹剪落地（窗外 read 大 R1 头尾桩）')
+  assert.ok(dump.includes('FILEHEAD1') && dump.includes('FILETAIL1'), 'read1 头尾在面')
+  assert.ok(!dump.includes('y'.repeat(4000)), 'read1 中段离场（窗外才剪，截断时机归墙依旧）')
+  assert.ok(dump.includes('z'.repeat(4000)) && dump.includes('FILEHEAD2'), 'read2（开放轮未见面）全量在面——鲜面地板豁免（#9）')
   const r1 = findRSeq(session, 'cr')
+  const r2 = findRSeq(session, 'cs')
   const ledger = factor.ledgerForRecall(session)
   assert.ok(ledger.hasEntry(r1), '墙夹剪同样双栖入账（recall_history 可取回）')
+  assert.ok(!ledger.hasEntry(r2), '鲜面 read2 未剪不入账')
   const raw1 = rawEventText(session, r1)
   assert.ok(raw1 !== null && raw1.text === BIG_READ1, '原文逐字可取回（append-only 不破）')
-  // 二遍幂等：已瘦/克隆/shadowed 防线，不产生新替换
+  // 二遍幂等：已瘦/克隆/shadowed/地板防线，不产生新替换
   const before = toolReplaceCount(session)
-  factor.compactIfNeeded(session, 1)
+  factor.slimWall(session)
   assert.equal(toolReplaceCount(session), before, '二遍零新桩')
   const b = brackets(session)
   assert.equal(b.errorEnds, 0, '无 error-end')

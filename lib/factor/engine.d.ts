@@ -9,7 +9,7 @@ import { FactorLedger, type RenderVocabularyResult } from './factor-ledger.ts';
 import { type PrunePlan } from './retention-score.ts';
 import { planFocusTail, type FocusTailPlan } from './focus-tail.ts';
 import { type SlimArrivedHost } from './slim-arrived.ts';
-import { type SlimWallHost } from './slim-wall.ts';
+import { type SlimWallFresh, type SlimWallHost } from './slim-wall.ts';
 import { type PlanThinkingHideHost } from './plan-thinking-hide.ts';
 import type { FileSnapshot } from './types.ts';
 export interface FactorEngineConfig {
@@ -325,8 +325,9 @@ export declare class FactorEngine implements SlimArrivedHost, SlimWallHost, Plan
     }): CompactionResult | null;
     /** B2-4 四通道批：通道本尊迁出 `slim-arrived.ts` `slimArrivalsPlan`（契约与时机语义见其头注）；薄方法 = 窄宿主直传（裁判锁全经公共方法）。 */
     slimArrivals(session: Session): void;
-    /** B2-4 四通道批：通道本尊迁出 `slim-wall.ts` `slimWallPlan`（契约见其头注）；薄方法 = 窄宿主直传。 */
-    slimWall(session: Session): void;
+    /** B2-4 四通道批：通道本尊迁出 `slim-wall.ts` `slimWallPlan`（契约见其头注）；薄方法 = 窄宿主直传。
+     *  fresh 缺省时墙以 openTurn 自推保护线（直调面）；compactIfNeeded 两臂透传 decide 同源保护线。 */
+    slimWall(session: Session, fresh?: SlimWallFresh): void;
     /** B2-4 四通道批：计划本尊迁出 `plan-thinking-hide.ts` `planThinkingHidePlan`（契约见其头注）；薄方法 = 窄宿主直传。 */
     planThinkingHide(session: Session, opts: {
         windowEffTokens?: number;

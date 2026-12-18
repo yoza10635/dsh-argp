@@ -145,6 +145,16 @@ export declare const FOCUS_QUOTA_GROUPS = 20;
  *  分母 W_eff（ρ·W_eff 先例）。窗未知（manual/无快照）回退 N={@link FOCUS_QUOTA_GROUPS}。 */
 export declare const FOCUS_QUOTA_BUDGET_RATIO = 0.3;
 /**
+ * 墙夹剪鲜面地板（issue #9 根修，2026-12-19）：slimWall 的豁免下限=末 N 轮
+ * （保护线 = latestTurn−N+1，**位置线**计算、clone turn=0 随位收编），与组剪保护线
+ * （focalTurns 形）取 min 成墙的最终保护线；落保护区的候选逐枚跳过，保护区无锚 ⇒
+ * 整笔保守不剪。语义=**墙通道**的豁免地板，只管组剪未剪的留存者（组剪规则零变更）；
+ * 与降级名额（FOCUS_QUOTA_GROUPS，组剪事实门的位置门放宽上界）和焦点 cap
+ * （FOCUS_GROUP_CAP，升级态降级上限）正交——三数各司一职，非同一保护窗。
+ * 先例参照 MiniMax Code model-switch aging 的末 5 轮保护。固化值，不进设置。
+ */
+export declare const SLIM_WALL_FRESH_TURNS = 5;
+/**
  * search_history 输出协议档位（design-prose-keyword-recall §1.2/D5/D9/D11 单点；
  * SH7 机器锁数）：缺省铺满 N≤FLAT_N→FLAT_TOK/原子、N≤FACET_N→MID_TOK、
  * N>FACET_N→分布档（不列）；显式 limit 页→PAGE_TOK；TF 饱和=BM25 饱和项整数形；

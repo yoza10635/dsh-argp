@@ -37,7 +37,7 @@ import { READ_TOOLS } from './tag-extract.ts'
 import { INTERACTIVE_PREVIEW_TOOLS, interactiveCheckpointText, isInteractiveToolKey } from './interactive.ts'
 import { planFocusTail, type FocusTailPlan } from './focus-tail.ts'
 import { slimArrivalsPlan, type SlimArrivedHost } from './slim-arrived.ts'
-import { slimWallPlan, type SlimWallHost } from './slim-wall.ts'
+import { slimWallPlan, type SlimWallFresh, type SlimWallHost } from './slim-wall.ts'
 import { planThinkingHidePlan, type PlanThinkingHideHost } from './plan-thinking-hide.ts'
 import type { FileSnapshot } from './types.ts'
 
@@ -967,7 +967,7 @@ export class FactorEngine
           + '；硬保护成员未入区，少剪并上报，不放宽判据）')
       }
       // 无可剪区间也到墙了：留存集的工作集族大 R 仍可夹剪释放（wall 案兜底面）。
-      this.slimWall(session)
+      this.slimWall(session, { protectFromTurn, latestTurn: decision.latestTurn })
       return null
     }
     // 手动回执份额上下文（2026-12-07 compactNow 接线）：分母 = 事务开始在面的非桩 R 原子数
@@ -1012,7 +1012,7 @@ export class FactorEngine
       // 墙时机夹剪（wall 案，2026-11-30）：工作集族在落地层豁免后，截断时机归压缩
       // 触发——组剪事务之后对留存集的工作集族大 R 就地夹剪（与组剪选择解耦，
       // 只补「保留集大 R 全量压面」这一极）。
-      this.slimWall(session)
+      this.slimWall(session, { protectFromTurn, latestTurn: decision.latestTurn })
     }
     return result
   }
@@ -1022,9 +1022,10 @@ export class FactorEngine
     slimArrivalsPlan(this as unknown as SlimArrivedHost, session)
   }
 
-  /** B2-4 四通道批：通道本尊迁出 `slim-wall.ts` `slimWallPlan`（契约见其头注）；薄方法 = 窄宿主直传。 */
-  slimWall(session: Session): void {
-    slimWallPlan(this as unknown as SlimWallHost, session)
+  /** B2-4 四通道批：通道本尊迁出 `slim-wall.ts` `slimWallPlan`（契约见其头注）；薄方法 = 窄宿主直传。
+   *  fresh 缺省时墙以 openTurn 自推保护线（直调面）；compactIfNeeded 两臂透传 decide 同源保护线。 */
+  slimWall(session: Session, fresh?: SlimWallFresh): void {
+    slimWallPlan(this as unknown as SlimWallHost, session, fresh)
   }
 
   /** B2-4 四通道批：计划本尊迁出 `plan-thinking-hide.ts` `planThinkingHidePlan`（契约见其头注）；薄方法 = 窄宿主直传。 */
