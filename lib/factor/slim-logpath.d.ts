@@ -1,0 +1,24 @@
+/**
+ * 日志形 read 路径闸（叶子模块，零依赖）——工作集族**操作数保真豁免**的路径例外。
+ *
+ * 判据依据（用户裁定 2026-12-19）：保真豁免的前提是「结果是下一步动作的操作数」，
+ * 而日志文件（终端输出、构建/测试/部署日志、进度/轮询/重试、监控事件流）的使用姿势
+ * 是 tail/grep——模型不会去编辑日志，中段留存价值≈零。命中本闸的 read 结果退出两处
+ * 鲜面防御（arrived 落地豁免 + 墙鲜面地板/首见断言），按档案族同政处理：落地即剪、
+ * 墙随时可剪（双栖可召回，找回成本有界=一枚 recall 重读，非丢数据）。
+ *
+ * 判据形制（真语料 281 会话实测钉形，runs/content-shape-probe/probe5.mjs）：
+ *  - **扩展名锚定** `.(log|out|err)$`（大小写不敏感）；
+ *  - **目录段锚定** `/logs?/`（两侧必须为路径分隔符）——裸形 `log[/\]` 实锤咬过
+ *    `…format-catalog\lib\…`（catalog\ 含 log\），段锚定为必需而非修饰；
+ *  - 只认 read 工具：write/edit 目标是 .log 时仍是操作数（有人在编辑日志文件），
+ *    grep/glob 的保真走指针语义不属本闸；
+ *  - files 空（args 不可解析/canonical 缺失）⇒ false，保守保真（fail-closed）。
+ * 语料量：read 全量 6494 枚中命中 32（0.5%），≥2800 真剪面 22 枚/213KB——门常关、
+ * 开必巨枚。内容形判据（骨架簇/去重率）另案归档（FAC-48），本闸刻意不碰内容。
+ */
+/**
+ * 日志形 read 识别谓词：tool='read' ∧ canonical document 键过扩展名∨目录段闸。
+ * `files` = RTags.files（行号引用已剥离的 canonical 键，`rel:` 前缀形态同样可判）。
+ */
+export declare function isLogPathRead(tool: string, files: readonly string[]): boolean;

@@ -13,6 +13,7 @@ import type { SeqSet } from '../seq-bitset.ts'
 import { hasAttachmentBlocks, sessionCwdFromEvents, tagRsFromLog } from './factor-atoms.ts'
 import { isRecallTool } from './recall-tools.ts'
 import { isWorkingSetTool } from './working-set-tools.ts'
+import { isLogPathRead } from './slim-logpath.ts'
 import { selectSlimCandidates, type SlimCandidateInput } from './in-place-slim.ts'
 import { emitSlimTxPlan, type SlimEmitHost } from './slim-emit.ts'
 
@@ -90,8 +91,9 @@ export function slimArrivalsPlan(
     const input = tagsBySeq.get(c.seq)
     if (input === undefined) continue
     // 落地层豁免：召回族（反递归）+ 工作集族（操作数保真——pre-step 即桩会让模型
-    // 从未见过刚读到的内容；其截断时机归墙，slimWall 补位）+ 附件。
-    if (isRecallTool(input.tool) || isWorkingSetTool(input.tool) || input.hasAttachment === true) continue
+    // 从未见过刚读到的内容；其截断时机归墙，slimWall 补位）+ 附件。工作集族的
+    // **路径例外**：日志形 read（slim-logpath.ts 闸）不属操作数，随档案族落地即剪。
+    if (isRecallTool(input.tool) || (isWorkingSetTool(input.tool) && !isLogPathRead(input.tool, input.tags.files)) || input.hasAttachment === true) continue
     cands.push({ seq: c.seq, turn: c.turn, tool: input.tool, text: c.text })
   }
   const selection = selectSlimCandidates(cands)
