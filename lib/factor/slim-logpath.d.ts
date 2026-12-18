@@ -9,8 +9,8 @@
  *
  * 判据形制（真语料 281 会话实测钉形，runs/content-shape-probe/probe5.mjs）：
  *  - **扩展名锚定** `.(log|out|err)$`（大小写不敏感）；
- *  - **目录段锚定** `/logs?/`（两侧必须为路径分隔符）——裸形 `log[/\]` 实锤咬过
- *    `…format-catalog\lib\…`（catalog\ 含 log\），段锚定为必需而非修饰；
+ *  - **目录段全限定四形** `/log/` `/logs/` `\log\` `\logs\`（两侧同分隔符）——裸形与
+ *    混合斜杠（`/log\` 类）皆排除：裸形实锤误咬 `catalog\`，混合形真语料零命中而弃；
  *  - 只认 read 工具：write/edit 目标是 .log 时仍是操作数（有人在编辑日志文件），
  *    grep/glob 的保真走指针语义不属本闸；
  *  - files 空（args 不可解析/canonical 缺失）⇒ false，保守保真（fail-closed）。
