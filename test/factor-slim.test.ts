@@ -413,10 +413,10 @@ test('SA8 加载链正控（原 SL8 迁移）：arrived 发射产物过宿主 st
 })
 
 test('SA9 工作集豁免锁：read/write/edit/grep/glob 落地不瘦（操作数保真），同批档案族正控照瘦；名册纯函数', async () => {
-  // 名册谓词直锁（生产名册，测试域工具不入册）
-  for (const t of ['read', 'write', 'edit', 'grep', 'glob']) assert.ok(isWorkingSetTool(t), t + ' 入工作集族')
+  // 名册谓词直锁（生产名册，测试域工具不入册；files=[] 无路径例外干扰）
+  for (const t of ['read', 'write', 'edit', 'grep', 'glob']) assert.ok(isWorkingSetTool(t, []), t + ' 入工作集族')
   for (const t of ['pwsh', 'bash', 'web_fetch', 'job_output', 'query_log', 'read_config', 'recall_history']) {
-    assert.ok(!isWorkingSetTool(t), t + ' 不入工作集族（档案族/召回族/测试域工具）')
+    assert.ok(!isWorkingSetTool(t, []), t + ' 不入工作集族（档案族/召回族/测试域工具）')
   }
   const { host, factor } = await makeSlimEngine('arrived')
   const session = await makeSession('slim-sa9')
@@ -490,6 +490,51 @@ test('SA11 wall 开轮门控：轮间隙时墙夹剪拒发（非 append tool/res
   assert.equal(detectOpenTurn(session), null, '前置：轮间隙')
   assert.equal(toolReplaceCount(session), 0, '墙侧同守 session-43df801e 纪律')
   assert.ok(surfaceTexts(session).join('\n').includes('y'.repeat(4000)))
+})
+
+test('SA12 单维度分类锁：日志形 read 在分类层落册档案族——落地即剪（同批普通 read 豁免正控）；墙候选族不收（漏网形归组剪，墙不特判）', async () => {
+  // 分类谓词真值表（单维度出口 = 名册 ∧ ¬日志形 read；例外只在此层判一次）
+  assert.ok(isWorkingSetTool('read', ['C:/Proj/app.ts']), '普通路径 read=操作数')
+  assert.ok(!isWorkingSetTool('read', ['C:/build/build.log']), '扩展名例外（.log）')
+  assert.ok(!isWorkingSetTool('read', ['C:/var/std.out']), '扩展名例外（.out）')
+  assert.ok(!isWorkingSetTool('read', ['C:\\x\\logs\\run.txt']), '目录段例外（\\logs\\ 全限定四形）')
+  assert.ok(isWorkingSetTool('read', ['C:/x/logs\\run.txt']), '混合斜杠形刻意不收（probe6 零命中弃，漏形=保守侧）')
+  assert.ok(isWorkingSetTool('read', []), 'files 空 ⇒ fail-closed 保守保真')
+  assert.ok(isWorkingSetTool('read', ['C:/x/CHANGELOG.md', 'C:/x/catalog/lib/i.ts']), 'changelog/catalog 裸形不咬')
+  assert.ok(isWorkingSetTool('write', ['C:/logs/build.log']), 'write 的 .log 目标仍是操作数（只认 read）')
+  assert.ok(isWorkingSetTool('grep', ['C:/logs/a.log']), 'grep 指针语义不沾路径闸')
+  // 端到端·落地层：开放轮日志形大 R 落地即剪（档案族同政），同批普通 read 豁免正控
+  const { host, factor } = await makeSlimEngine('arrived')
+  const session = await makeSession('slim-sa12')
+  host.bindSession(session)
+  buildStandard(session, true)
+  factor.slimArrivals(session) // 基线游标
+  appendOpenStep(session, 3, 1, { callId: 'clg', tool: 'read', args: '{"file_path":"C:/proj/logs/build.log"}', text: 'LOGHEAD 1\n' + 'l'.repeat(4000) + '\nLOGTAIL last' })
+  appendOpenStep(session, 3, 2, { callId: 'ctx', tool: 'read', args: '{"file_path":"C:/proj/same.ts"}', text: 'TSHEAD 1\n' + 'w'.repeat(4000) + '\nTSTAIL last' })
+  factor.slimArrivals(session)
+  const dump = surfaceTexts(session).join('\n')
+  assert.ok(!dump.includes('l'.repeat(4000)) && dump.includes('LOGHEAD') && dump.includes('LOGTAIL'),
+    '日志形 read 落地即剪（分类层落册档案族，头尾留真）')
+  assert.ok(dump.includes('w'.repeat(4000)), '同批普通 read 豁免在场——改判由路径驱动，非族整体失效')
+  // 端到端·墙侧窄角（相对双维度 era 的行为面差异钉）：窗外未剪日志形不入候选族，
+  // 墙不剪（归组剪整组处置）；同窗外真工作集大 R 照剪正控。
+  const { host: h2, factor: f2 } = await makeSlimEngine('arrived')
+  const s2 = await makeSession('slim-sa12w')
+  h2.bindSession(s2)
+  buildFullTurn(s2, 1, '开始任务', [
+    { callId: 'clw', tool: 'read', args: '{"file_path":"C:/proj/logs/nightly.log"}', text: 'LWHEAD 1\n' + 'm'.repeat(4000) + '\nLWTAIL last' },
+    { callId: 'crw', tool: 'read', args: '{"file_path":"C:/Proj/w.ts"}', text: BIG_READ1 },
+  ])
+  for (let t = 2; t <= 5; t += 1) {
+    buildFullTurn(s2, t, '小步 ' + t, [{ callId: 'f' + t, tool: 'bash', args: '{"command":"echo ' + t + '"}', text: 'ok ' + t }])
+  }
+  buildFullTurn(s2, 6, '继续', [{ callId: 'cs2', tool: 'bash', args: '{"command":"pwd"}', text: 'ok' }], false)
+  f2.slimWall(s2) // 墙直调且 arrived 未跑 ⇒ 日志形大 R 为未剪形（漏网角）
+  const dump2 = surfaceTexts(s2).join('\n')
+  assert.ok(dump2.includes('m'.repeat(4000)) && dump2.includes('LWHEAD'),
+    '窗外未剪日志形不入墙候选族（单维度：族闸即全判，墙不特判日志路径）')
+  assert.ok(!dump2.includes('y'.repeat(4000)) && dump2.includes('FILEHEAD1'),
+    '同窗外真工作集大 R 照剪（墙主通道不受影响）')
 })
 
 // ---------------------------------------------------------------------------

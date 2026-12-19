@@ -42,10 +42,9 @@ export interface SlimWallFresh {
  *    （含开区未见面）的候选逐枚跳过；保护线在面上无锚 ⇒ 整笔保守不剪（宁空剪不错剪
  *    鲜面）。首见断言（常态静默）：候选 seq 若仍越过末条 assistant/message（模型未见
  *    而地板漏收）⇒ 逐枚跳过 + warn 探针，防未来保护线语义漂移静默重开 #9 破口；
- *    **日志形 read 例外**（slim-logpath.ts 路径闸，2026-12-19）：日志非操作数，
- *    地板与首见断言皆让位（与 arrived 落地即剪同政）；
- *  - 候选只认工作集族（召回族两侧都不进——落地侧已排除，墙侧同闸）∧ 面存活 ∧
- *    ∉shadowed ∧ ∉已瘦 ∧ 克隆 root=自身 ∧ 无附件 ∧ 文本达瘦身阈；
+ *  - 候选只认工作集族（**单维度分类**：路径例外收编在 working-set-tools 谓词层，
+ *    日志形 read 已属档案族不入本闸；召回族两侧都不进——落地侧已排除，墙侧同闸）
+ *    ∧ 面存活 ∧ ∉shadowed ∧ ∉已瘦 ∧ 克隆 root=自身 ∧ 无附件 ∧ 文本达瘦身阈；
  *  - 发射形与 arrived 完全同源（emitSlimTx 单事务形），只换日志案别（'wall'）。
  */
 export declare function slimWallPlan(host: SlimWallHost, session: Session, fresh?: SlimWallFresh): void;

@@ -12,7 +12,6 @@ import { detectOpenTurn, rawEventText, resolveRootSeqs, sessionEvents } from '..
 import type { SeqSet } from '../seq-bitset.ts'
 import { hasAttachmentBlocks, sessionCwdFromEvents, tagRsFromLog, type EventLike } from './factor-atoms.ts'
 import { isWorkingSetTool } from './working-set-tools.ts'
-import { isLogPathRead } from './slim-logpath.ts'
 import { selectSlimCandidates, type SlimCandidateInput } from './in-place-slim.ts'
 import { emitSlimTxPlan, type SlimEmitHost } from './slim-emit.ts'
 
@@ -49,10 +48,9 @@ export interface SlimWallFresh {
  *    （含开区未见面）的候选逐枚跳过；保护线在面上无锚 ⇒ 整笔保守不剪（宁空剪不错剪
  *    鲜面）。首见断言（常态静默）：候选 seq 若仍越过末条 assistant/message（模型未见
  *    而地板漏收）⇒ 逐枚跳过 + warn 探针，防未来保护线语义漂移静默重开 #9 破口；
- *    **日志形 read 例外**（slim-logpath.ts 路径闸，2026-12-19）：日志非操作数，
- *    地板与首见断言皆让位（与 arrived 落地即剪同政）；
- *  - 候选只认工作集族（召回族两侧都不进——落地侧已排除，墙侧同闸）∧ 面存活 ∧
- *    ∉shadowed ∧ ∉已瘦 ∧ 克隆 root=自身 ∧ 无附件 ∧ 文本达瘦身阈；
+ *  - 候选只认工作集族（**单维度分类**：路径例外收编在 working-set-tools 谓词层，
+ *    日志形 read 已属档案族不入本闸；召回族两侧都不进——落地侧已排除，墙侧同闸）
+ *    ∧ 面存活 ∧ ∉shadowed ∧ ∉已瘦 ∧ 克隆 root=自身 ∧ 无附件 ∧ 文本达瘦身阈；
  *  - 发射形与 arrived 完全同源（emitSlimTx 单事务形），只换日志案别（'wall'）。
  */
 export function slimWallPlan(
@@ -114,19 +112,13 @@ export function slimWallPlan(
   const cands: SlimCandidateInput[] = []
   let exempted = 0
   let unseenSkipped = 0
-  let logPathPassed = 0
   for (const c of raw) {
     const input = tagsBySeq.get(c.seq)
     if (input === undefined) continue
-    if (!isWorkingSetTool(input.tool)) continue
-    // 日志形 read（slim-logpath.ts 路径闸）：日志非操作数（使用姿势=tail/grep），
-    // 鲜面地板与首见断言皆让位——与 arrived「落地即剪」语义同政，可召回找回。
-    if (isLogPathRead(input.tool, input.tags.files)) {
-      logPathPassed += 1
-    } else {
-      if (c.pos >= freshFromPos) { exempted += 1; continue }
-      if (lastAssistantSeq >= 0 && c.seq > lastAssistantSeq) { unseenSkipped += 1; continue }
-    }
+    // 族闸即单维度分类全判（路径例外在谓词层收编，日志形 read 属档案族不入本闸）。
+    if (!isWorkingSetTool(input.tool, input.tags.files)) continue
+    if (c.pos >= freshFromPos) { exempted += 1; continue }
+    if (lastAssistantSeq >= 0 && c.seq > lastAssistantSeq) { unseenSkipped += 1; continue }
     cands.push({ seq: c.seq, turn: c.turn, tool: input.tool, text: c.text })
   }
   if (unseenSkipped > 0) {
@@ -136,9 +128,6 @@ export function slimWallPlan(
   if (exempted > 0) {
     host.host.log.info('[argp-slim/wall] 鲜面豁免 ' + exempted + ' 枚（保护线 turn≥' + freshFromTurn
       + '，地板 ' + SLIM_WALL_FRESH_TURNS + ' 轮 ∪ 组剪保护）')
-  }
-  if (logPathPassed > 0) {
-    host.host.log.info('[argp-slim/wall] 日志路径闸放行 ' + logPathPassed + ' 枚（read ∧ .log/.out/.err ∨ log(s) 段 ⇒ 不入鲜面防线）')
   }
   const selection = selectSlimCandidates(cands)
   if (selection.length === 0) return
