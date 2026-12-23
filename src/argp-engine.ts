@@ -56,6 +56,7 @@ import { resolveScaledBudgets, measureTokens, liveBlendCharsPerToken, type Budge
 import { countCjkChars, estTokensFromStats } from './cjk.js'
 export { scaleBudgets } from './budget.js'
 import { arrivedGuideText, FactorEngine, resolvePressureTriggerEnabled, resolveSlimMode, type FactorEngineHost, type SlimMode } from './factor/engine.ts'
+import { isSlimArrivedArmed } from './factor/slim-arrived-arm.ts'
 import { registerRecallLabels, type RecallLabelsHost } from './factor/recall-labels.ts'
 import { registerSearchHistory } from './factor/search-history.ts'
 import { ProseCondenser } from './factor/prose-condenser.ts'
@@ -228,7 +229,9 @@ export class Engine extends CompactionEngine
   /** P6-④ 触发收敛逃生口（构造期快照，ARGP_FACTOR_SLIM 同款 boot 纪律）：env 置 1 恢复旧估算驱动压力剪。 */
   readonly pressureTriggerEnabled: boolean = false
   /** 瘦身两态（boot 快照，env ARGP_FACTOR_SLIM 唯一通道；随剪态已退役；**缺省开**
-   *  =arrived，`off|0` 关侧逃生口，见 resolveSlimMode）。声明初值 'off' 仅是构造期
+   *  =arrived，`off|0` 关侧逃生口，见 resolveSlimMode）。FAC-50：本字段=env 总闸
+   *  （对照臂基座不动）；arrived 通道另受行闸 isSlimArrivedArmed()（env>行>缺省，
+   *  行关=方案B 落地退场，本字段失值不影响 wall/组剪）。声明初值 'off' 仅是构造期
    *  快照前的保守占位（本字段在 ctor 内即被 resolveSlimMode 实值覆盖）。arrived 态
    *  需要本字段参与两处决策：pre-step 钩子门控 + 指南诞生时机（context provider
    *  开局即在位，与压缩事件解耦）；FactorEngine 的 cfg 用同一 resolver（两次读、同源确定值）。 */
@@ -1172,7 +1175,10 @@ export class Engine extends CompactionEngine
     // arrived 态：指南诞生与压缩事件解耦——会话开局即在位（落地瘦身可能先于任何
     // 压缩发生）。文案在目录快照刷新点之间逐字恒定 ⇒ 前缀缓存零波动；被动目录
     // cadence 仍锁压缩，活表走 list_labels（快照语义由 arrivedGuideText 就地披露）。
-    if (this.slimMode === 'arrived') return arrivedGuideText(snapshot.text)
+    // FAC-50 行闸：落地时机句只描述**活着**的落地剪——行未挂载（B 态）时该句失实
+    // （pruned as they arrive 不再发生），退目录快照原形；基础指南（VOCAB_NOTE_GUIDE）
+    // 仍随 slimMode 在位——wall/组剪的桩与找回语义不变。
+    if (this.slimMode === 'arrived' && isSlimArrivedArmed()) return arrivedGuideText(snapshot.text)
     return snapshot.text
   }
 

@@ -15,6 +15,7 @@
  * 缺省档，而不是把 `ARGP_FACTOR_TIER=yes` 原样印出来骗人）。
  */
 import { resolveEgress, resolvePressureTriggerEnabled, resolveShadowEnabled, resolveSlimMode } from './factor/engine.ts'
+import { isSlimArrivedArmed } from './factor/slim-arrived-arm.ts'
 import { resolvePeratomDebugDir, resolvePresetGuardEnabled } from './env-flags.ts'
 
 /** 生效时机：boot = 构造期快照（改 env 须重挂引擎）；live = 每个请求/调用现读。 */
@@ -54,6 +55,9 @@ export function describeWorld(
     },
     // tiered 指纹行已随 T-3 焦点分级臂退役 2026-11-30（决策回放零分歧，排序恒 flat）。
     { name: 'slim', value: resolveSlimMode(env), timing: 'boot' },
+    // FAC-50 行闸位（boot=行装配静态事实）：on=方案C（行挂载，一视同仁统一形）；
+    // off=方案B（行 disabled/未装，落地剪退场）。与 slim=env 总闸两行正交对账。
+    { name: 'slimRow', value: isSlimArrivedArmed() ? 'on' : 'off', timing: 'boot' },
     // qscore 指纹行已随 §D 量化臂退役 2026-11-30（三域 A/B 判负，缺省维持字典序）。
     { name: 'pressure', value: resolvePressureTriggerEnabled(env) ? 'on' : 'off', timing: 'boot' },
     { name: 'shadow', value: resolveShadowEnabled(env) ? 'on' : 'off', timing: 'boot' },

@@ -155,6 +155,18 @@ export declare const FOCUS_QUOTA_BUDGET_RATIO = 0.3;
  */
 export declare const SLIM_WALL_FRESH_TURNS = 5;
 /**
+ * 落地剪统一宿主几何（FAC-50 方案C，2026-12-23）：arrived 通道弃 CLIP_SHAPE 工具
+ * 五形与 CLIP_MIN_SAVING_CHARS 收益闸，改为宿主 pruner 同款单形——超阈即剪、保留
+ * 头 4096 尾 1024。**阈值为唯一触发参数**：8192−5120−标记预留在数学上恒保证
+ * 节省 ≥2900，min-saving 闸在此形下死文（probe7 实测微枚 0，不设）。
+ * 适用范围=arrived-only（数据门实裁：同换 wall/组剪则 compact 墙候选面剪收益 −61%，
+ * 见 decision-ledger FAC-50）；wall/组剪继续消费 CLIP_SHAPE 五形，字节不动。
+ * 固化值，不进设置（行只带开关不带参数）。
+ */
+export declare const SLIM_ARRIVED_THRESHOLD_CHARS = 8192;
+export declare const SLIM_ARRIVED_HEAD_CHARS = 4096;
+export declare const SLIM_ARRIVED_TAIL_CHARS = 1024;
+/**
  * search_history 输出协议档位（design-prose-keyword-recall §1.2/D5/D9/D11 单点；
  * SH7 机器锁数）：缺省铺满 N≤FLAT_N→FLAT_TOK/原子、N≤FACET_N→MID_TOK、
  * N>FACET_N→分布档（不列）；显式 limit 页→PAGE_TOK；TF 饱和=BM25 饱和项整数形；

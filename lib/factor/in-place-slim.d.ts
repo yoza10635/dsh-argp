@@ -10,11 +10,14 @@
  *  - clip 形把被剪组的头尾预览写进**新 user 检查点**——D-clip 3v3 实锤其逐桩 handle
  *    绑定把内部标签命名空间带进模型可见面（`rel:` 路径发明 25/25），形已判死缺省关；
  *  - 本模块 = 原位形：R 本体在面上就地改成「头 + 标记线 + 尾」，**零新文本面**——
- *    不新增检查点、不携带 handle/标签/取回指引（召回语义全局在 VOCAB_NOTE_GUIDE、
- *    发现面在 label 目录），泄漏通道在结构上不存在；
- *  - 几何复用 CLIP_SHAPE 工具族模板（160–640）与 CLIP_MIN_SAVING_CHARS 收益下限：
- *    A/B 变量 = 时机与接线，不再是形状（宿主 8192/4096/1024 照搬即退化为宿主 pruner
- *    本身，argp 的增量恰在家族几何）。
+ *    不新增检查点、不携带 handle/内部标签（红线随 FAC-50 收窄：D-clip 判死的是
+ *    handle/`rel:`/`ns:value` 这类**内部命名空间入面**；标记线内允许且必须携带
+ *    工具名级找回提示 `recall_history`——公开工具名不属私有命名空间，#11 实锤
+ *    无提示的桩被模型读成不可逆截断而重跑命令。具体措辞红线见 SLIM_MARKER_LINE
+ *    注：无冒号、无 `→`、无 handle、无具体标签、不归因宿主）；
+ *  - 几何两分（FAC-50，2026-12-23）：**arrived 通道**=统一宿主形 ARRIVED_GEOMETRY
+ *    （8192 阈单参数，五形与收益闸均弃，probe7 数据门）；**wall/组剪**=CLIP_SHAPE
+ *    工具族模板（160–640）+ CLIP_MIN_SAVING_CHARS 收益下限，字节不动。
  *
  * 合法性根（宿主 fold 实锤，dsh-session-format-v3-to-v4 Relationships.tool）：
  * 非 append 的 tool/result 只过 `requireTurn()`（开放轮内合法、**无步约束**）；轮间隙
@@ -41,22 +44,41 @@ import { clipFamilyOf, type ClipFamily } from './clip-shape.ts';
 /** 单次事务瘦身枚数上限（事务体量与延迟的硬界；最旧优先，配重越早卸越好）。 */
 export declare const SLIM_MAX_PER_TX = 8;
 /**
- * 省略标记线（宿主 pruner `[... tool result middle pruned ...]` 的**样式**同款：
- * 纯标记、无 `ns:value`、无 handle、无调用形、非 STUB_PREFIX、非 `[elided` 合并族）。
- * ⚠️ 宿主包（dsh-compaction-tool-result-pruner）本机未装，逐字以 S4-D-14 记录 +
- * 审计条目为据；clip-hygiene 落地时以宿主源码逐字核对一次（§9 预注册脚注）。
+ * 省略标记线（FAC-50 归因桩，2026-12-23：**弃宿主同款样式谱系**——旧线
+ * `[... tool result middle pruned ...]` 样式与宿主 pruner 逐字节同款，issue #11
+ * 实锤模型把它读成宿主/工具的不可逆截断、17 枚 pwsh 调用零召回直接重跑命令。
+ * 新线三要素：归因 dsh-argp（谁的行为谁负责）、原文在 log（可逆声明）、找回通道
+ * `recall_history`/`search_history`（公开工具名，非内部命名空间）。
+ * 措辞红线（D-clip 判据 + SA1 卫生锁沿袭）：无冒号（不示范 `ns:value`）、无 `→`
+ * （无 handle 绑定形态）、非 STUB_PREFIX、非 `[elided` 合并族、不含具体标签。
+ * ⚠️ 宿主 pruner 自身的 marker 属宿主包（test/factor-native-prune 锁其原生行为），
+ * 与本线无关、也不可改——宿主剪出的桩天然宿主归因，语义诚实。
  */
-export declare const SLIM_MARKER_LINE = "[... tool result middle pruned ...]";
+export declare const SLIM_MARKER_LINE = "[... pruned by dsh-argp \u2014 original kept in log; recall with recall_history or search_history ...]";
+/**
+ * 通道几何（FAC-50）：给出=统一宿主形（阈值单判据，族形与 min-saving 全弃）；
+ * 缺省=null=CLIP_SHAPE 工具族模板 + 收益下限（wall/组剪原形）。
+ */
+export interface SlimChannelGeometry {
+    readonly thresholdChars: number;
+    readonly headChars: number;
+    readonly tailChars: number;
+}
+/** arrived 通道几何（固化值本体在 constants，此处为消费面别名）。 */
+export declare const ARRIVED_GEOMETRY: SlimChannelGeometry;
 /** 工具族（与 clip 层同源名册，禁另立）。 */
 export type SlimFamily = ClipFamily;
 export declare const slimFamilyOf: typeof clipFamilyOf;
 /** 桩固定占用（头+尾+标记线+预留）：候选收益核算与「已是桩形」判定共用。 */
 export declare function slimReserveChars(family: SlimFamily): number;
 /**
- * 瘦身替换文本；`null` = 尺寸不值得瘦身（含头尾重叠风险区 / 收益低于下限）。
+ * 瘦身替换文本；`null` = 尺寸不值得瘦（几何判据）。
  * 结构：`<head>\n<标记线 省略 N 字>\n<tail>`——除标记线外全部是原文逐字。
+ * `geo` 给出=统一宿主形（FAC-50 arrived 通道）：`text.length ≤ thresholdChars`
+ * 判 null，**无 min-saving**（8192−5120−预留 恒 ≥2900，收益闸死文）；缺省=族形
+ * 模板（wall/组剪：CLIP_SHAPE + 重叠区 + 收益下限三判据，字节沿旧）。
  */
-export declare function slimResultText(tool: string, text: string): string | null;
+export declare function slimResultText(tool: string, text: string, geo?: SlimChannelGeometry | null): string | null;
 export interface SlimCandidateInput {
     seq: number;
     turn: number;
@@ -67,5 +89,6 @@ export interface SlimCandidateInput {
 /**
  * 候选集（发射侧从当前表面筛完的存活 R 喂入）：文本收益判据 + 最旧优先 + 每事务上限。
  * 纯函数——面筛（stub/附件/已瘦/开轮）留在引擎侧，本模块只管「值不值得瘦、先瘦谁」。
+ * `geo` 透传给 slimResultText（arrived 传 ARRIVED_GEOMETRY；wall 缺省=族形）。
  */
-export declare function selectSlimCandidates(inputs: readonly SlimCandidateInput[]): SlimCandidateInput[];
+export declare function selectSlimCandidates(inputs: readonly SlimCandidateInput[], geo?: SlimChannelGeometry | null): SlimCandidateInput[];

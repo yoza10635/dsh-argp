@@ -8,9 +8,10 @@
 # A plain modify row (`- id: dsh-argp ...`) silently no-ops with
 # "patch: entry dsh-argp not found" and the engine never mounts.
 #
-# DUPLICATE HAZARD (v0.2.6): if the profile's own cordis.patch.yml ALSO
-# inserts id=dsh-argp, the loader crashes with "duplicate loader entry id".
-# Profile layer must only tune config (modify), never insert again.
+# DUPLICATE HAZARD (v0.2.6; ids extended 2.6.0): if the profile's own
+# cordis.patch.yml ALSO inserts id=dsh-argp or id=argp-slim-arrived, the
+# loader crashes with "duplicate loader entry id". Profile layer must only
+# tune config / toggle disabled (modify), never insert again.
 #
 # WHY the row `name` MUST stay the bare package name (1.10.1 regression):
 # the double-labeling cosmetic issue (bundle card and component row both read
@@ -28,6 +29,17 @@
 - insert:
     - id: dsh-argp
       name: dsh-argp
+
+    # FAC-50 落地剪二态姿势选择器（2026-12-23）：行在=开（方案C——落地剪武装，
+    # 统一宿主几何 8192/4096/1024、一视同仁落地照剪，唯一保留闸=召回族例外）；
+    # profile 层 `- id: argp-slim-arrived` + `disabled: true` = 关（方案B——落地剪
+    # 整体退场，瘦身全部回归 compact 阶段=宿主原生时机，wall/组剪/出口闸不动）。
+    # env ARGP_FACTOR_SLIM=off 是更上游的对照臂总闸（env > 行 > 缺省）。
+    # 子路径行形制先例=dsh-builtin-browser 三真行；子路径行永不是 client 行
+    # （1.10.1 教训），客户端半照旧由上方裸包名行承载、零扰动。行无 config——
+    # 只带开关不带参数，阈值固化 constants（旋钮面不复活）。
+    - id: argp-slim-arrived
+      name: dsh-argp/slim-arrived
 
 # === ARGP preset overrides (GENERATED — do not edit by hand) ===
 # Regenerate: node --import ./scripts/ts-import-rewrite-loader.mjs scripts/generate-preset-overrides.ts [presetsDir]

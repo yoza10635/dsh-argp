@@ -16,7 +16,7 @@ import { visibleCharStats } from '../budget.ts'
 import { estTokensFromStats } from '../cjk.ts'
 import { compactionSummaryText, estimateSurfaceRelease } from '../compaction-report.ts'
 import type { EventLike, RTagInput } from './factor-atoms.ts'
-import { slimResultText, type SlimCandidateInput } from './in-place-slim.ts'
+import { slimResultText, type SlimCandidateInput, type SlimChannelGeometry } from './in-place-slim.ts'
 import type { FactorLedger } from './factor-ledger.ts'
 
 export interface SlimEmitHost {
@@ -42,6 +42,7 @@ export function emitSlimTxPlan(
   tagsBySeq: ReadonlyMap<number, RTagInput>,
   openTurn: number,
   caseLabel: 'arrived' | 'wall' = 'arrived',
+  geo: SlimChannelGeometry | null = null,
 ): void {
   const st = host.stateOf(session)
   const eventLog = sessionEvents(session) as unknown as EventLike[]
@@ -52,7 +53,7 @@ export function emitSlimTxPlan(
   for (const c of selection) {
     const ev = eventLog[c.seq]
     if (ev?.type !== 'tool/result' || ev.data === undefined) continue
-    const stub = slimResultText(c.tool, c.text)
+    const stub = slimResultText(c.tool, c.text, geo)
     if (stub === null) continue
     const data = structuredClone(ev.data as unknown as Record<string, unknown>)
     const msg = data['message']

@@ -198,6 +198,10 @@ test('A2 describeWorld：缺省世界 = egress 开（占用率线）/ 各臂关�
   assert.equal(fact('egress')?.value, 'on(occupancy)', '接管世界缺省开，缺省线 = 占用率线 line=W_eff（2.3.3 线形塌缩）')
   assert.equal(fact('slim')?.value, 'arrived', 'slim 缺省开（2026-11-30 翻转批，D 两面批定谳）')
   assert.equal(fact('slim')?.timing, 'boot', 'slim 是构造期快照')
+  // FAC-50 行位：本进程无行组件挂载 ⇒ 旗标 off（B 态=进程缺省态）；行挂载=C 态的
+  // 正控针在 test/slim-arrived-row.test.ts（独立进程，旗标进程级静态不可跨装）。
+  assert.equal(fact('slimRow')?.value, 'off', 'slimRow 未装行=off（与 slim=env 总闸两行正交对账）')
+  assert.equal(fact('slimRow')?.timing, 'boot', 'slimRow 是行装配静态事实')
   for (const name of ['pressure', 'shadow', 'peratomDebug']) {
     assert.equal(fact(name)?.value, 'off', name + ' 缺省关')
   }

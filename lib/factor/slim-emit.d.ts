@@ -10,7 +10,7 @@
 import type { Session } from '@deepseek-ai/dsh-session';
 import { type PruneTxHost } from '../prune-tx.ts';
 import type { RTagInput } from './factor-atoms.ts';
-import { type SlimCandidateInput } from './in-place-slim.ts';
+import { type SlimCandidateInput, type SlimChannelGeometry } from './in-place-slim.ts';
 import type { FactorLedger } from './factor-ledger.ts';
 export interface SlimEmitHost {
     /** 组合根窄宿主（prune-tx 契约面）：日志 / 会话运行时态（出身命令 ID 瞬态位在桶内）。 */
@@ -29,4 +29,4 @@ export interface SlimEmitHost {
  * 逐字共用；日志前缀由时机案别给出（`[argp-slim/arrived]` / `[argp-slim/wall]`），
  * 模式字样不得进任何模型可见面。
  */
-export declare function emitSlimTxPlan(host: SlimEmitHost, session: Session, selection: SlimCandidateInput[], tagsBySeq: ReadonlyMap<number, RTagInput>, openTurn: number, caseLabel?: 'arrived' | 'wall'): void;
+export declare function emitSlimTxPlan(host: SlimEmitHost, session: Session, selection: SlimCandidateInput[], tagsBySeq: ReadonlyMap<number, RTagInput>, openTurn: number, caseLabel?: 'arrived' | 'wall', geo?: SlimChannelGeometry | null): void;

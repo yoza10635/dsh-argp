@@ -5,6 +5,7 @@
   "exports": {
     ".": "./lib/index.js",
     "./engine": "./lib/index.js",
+    "./slim-arrived": "./lib/slim-arrived-row.js",
     "./locale/en.json": "./locale/en.json",
     "./locale/zh.json": "./locale/zh.json",
     "./client": "./lib/client.js",

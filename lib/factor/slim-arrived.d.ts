@@ -25,7 +25,17 @@ export interface SlimArrivedHost extends SlimEmitHost {
 /**
  * 落地精简（arrived 态；调用方 = argp-engine pre-step，钩位 = bindSession/
  * skipPresets 之后的破坏性路径侧）。契约全文见 in-place-slim.ts 文件头，
- * 时机语义单态（随剪对照案已退役）：
+ * 时机语义单态（随剪对照案已退役）。**FAC-50 二态姿势选择器（2026-12-23）**：
+ *  - 行闸（上）：`isSlimArrivedArmed()` false ⇒ 整体空转=**方案B**（落地剪退场，
+ *    瘦身回归 compact；行组件 `argp-slim-arrived` 挂载即 arm，env off 仍在更上游）；
+ *  - **方案C 一视同仁**：候选族不分工具类型——工作集族豁免与日志路径闸 arrived
+ *    接线面随姿势退役（=宿主剪姿，找回走归因桩+指南）；唯一保留闸=**召回族例外**
+ *    （用户裁定「召回豁免是必须的」：剪不吃自己的找回面，召回副本再入桩=闭合自噬，
+ *    机制 bug 非姿势选项——保留它 C 才自洽=每枚剪有整枚找回路）；
+ *  - 几何=ARRIVED_GEOMETRY 统一宿主形（8192 阈单判据，五形与收益闸弃，probe7）；
+ *  - 附件结构守卫保留（hasAttachmentBlocks 预筛）：宿主 pruneContent 保非 text 块、
+ *    本通道的整 content 替换形做不到块保留——probe8 实测 >8192 触发面含附件块 0 枚
+ *    （零行为差），保守保块形，如实披露于此；
  *  - 候选 = 游标之后**新 append** 的 tool/result ∧ 事件自身在面（replace 克隆
  *    root≠自身排除）∧ ∉shadowed ∧ ∉已瘦 ∧ 无附件 ∧ 非召回工具副本（isRecallTool
  *    = 与 decide 事实收集层同族的反递归闸）∧ 文本达瘦身阈；每批 ≤8 枚旧者先；
