@@ -57,7 +57,7 @@ export const SLIM_MAX_PER_TX = 8
  * ⚠️ 宿主 pruner 自身的 marker 属宿主包（test/factor-native-prune 锁其原生行为），
  * 与本线无关、也不可改——宿主剪出的桩天然宿主归因，语义诚实。
  */
-export const SLIM_MARKER_LINE = '[... pruned by dsh-argp — original kept in log; recall with recall_history or search_history ...]'
+export const SLIM_MARKER_LINE = '[... middle pruned by dsh-argp, recall with recall_history or search_history if needed ...]'
 
 /**
  * 通道几何（FAC-50）：给出=统一宿主形（阈值单判据，族形与 min-saving 全弃）；
