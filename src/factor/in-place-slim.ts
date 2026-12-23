@@ -47,17 +47,18 @@ import { SLIM_ARRIVED_HEAD_CHARS, SLIM_ARRIVED_THRESHOLD_CHARS, SLIM_ARRIVED_TAI
 export const SLIM_MAX_PER_TX = 8
 
 /**
- * 省略标记线（FAC-50 归因桩，2026-12-23：**弃宿主同款样式谱系**——旧线
+ * 省略标记线（FAC-50 归因桩+祈使指令，2026-12-24：**弃宿主同款样式谱系**——旧线
  * `[... tool result middle pruned ...]` 样式与宿主 pruner 逐字节同款，issue #11
  * 实锤模型把它读成宿主/工具的不可逆截断、17 枚 pwsh 调用零召回直接重跑命令。
- * 新线三要素：归因 dsh-argp（谁的行为谁负责）、原文在 log（可逆声明）、找回通道
- * `recall_history`/`search_history`（公开工具名，非内部命名空间）。
+ * 三要素=归因 dsh-argp（谁的行为谁负责）+ 公开找回通道 `recall_history`/
+ * `search_history` + 祈使指令 `rather than rerun the tool call`（探针实测：祈使式
+ * 找回率≈陈述式 2 倍且需指南语义在场，陈述式三变体间零差；摘工具面 0 编造安全降级）。
  * 措辞红线（D-clip 判据 + SA1 卫生锁沿袭）：无冒号（不示范 `ns:value`）、无 `→`
  * （无 handle 绑定形态）、非 STUB_PREFIX、非 `[elided` 合并族、不含具体标签。
  * ⚠️ 宿主 pruner 自身的 marker 属宿主包（test/factor-native-prune 锁其原生行为），
  * 与本线无关、也不可改——宿主剪出的桩天然宿主归因，语义诚实。
  */
-export const SLIM_MARKER_LINE = '[... middle pruned by dsh-argp, recall with recall_history or search_history if needed ...]'
+export const SLIM_MARKER_LINE = '[... middle pruned by dsh-argp, recall with recall_history or search_history if needed rather than rerun the tool call ...]'
 
 /**
  * 通道几何（FAC-50）：给出=统一宿主形（阈值单判据，族形与 min-saving 全弃）；

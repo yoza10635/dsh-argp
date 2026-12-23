@@ -158,6 +158,7 @@ test('T4 行挂载=方案C：read 一视同仁落地照剪 + 归因桩（dsh-arg
   assert.ok(text.includes(SLIM_MARKER_LINE) && text.includes('ROWHEAD') && text.includes('ROWTAIL'), '桩形=头尾留真')
   assert.ok(text.includes('dsh-argp') && text.includes('recall_history') && text.includes('search_history'),
     '归因桩三要素在场（#11 回归锁）')
+  assert.ok(text.includes('rather than rerun'), '祈使找回指令在场（2026-12-24 探针：祈使式找回≈陈述式 2 倍）')
   assert.ok(!text.includes('[... tool result middle pruned ...]'), '宿主同款样式谱系禁回潮')
   assert.ok(logLines.length >= 0, '日志面仅作观测不作依赖')
 })

@@ -316,6 +316,7 @@ test('SA1 即落即桩锁：游标后新落大 R 在开轮内照桩；冷启动�
     // 被读成不可逆截断）；内部命名空间必须不在（D-clip 红线沿袭）。
     assert.ok(t.includes('dsh-argp') && t.includes('recall_history') && t.includes('search_history'),
       '标记线=归因 dsh-argp + 两条公开找回通道（缺任一 ⇒ 退回「不可逆截断」误读面）')
+    assert.ok(t.includes('rather than rerun'), '祈使找回指令在场（探针实测祈使式找回≈陈述式 2 倍，禁静默丢短语）')
     assert.ok(!t.includes('宿主') && !t.includes('pruner'), '不归因宿主/不写 pruner 字样（谁剪谁署名）')
     assert.ok(!t.includes('rel:') && !t.includes('document:') && !/\[\[/.test(t), '桩内无内部标签/handle 形态（D-clip 25/25 泄漏谱系禁回潮）')
     assert.ok(!t.includes('→'), '零 handle 绑定形态')
