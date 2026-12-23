@@ -134,6 +134,16 @@ test('T3 行组件形制与数据锁：name/apply/无 inject + patch insert 行 
     'bundle patch insert 段带行（出厂缺省=挂载=C 态）')
   const exportsMap = (JSON.parse(readFileSync('package.json', 'utf8')) as { exports: Record<string, string> }).exports
   assert.equal(exportsMap['./slim-arrived'], './lib/slim-arrived-row.js', '子路径导出指向 lib 形制')
+  // 子组件卡文案走主机 readPluginMeta：行名 dsh-argp/slim-arrived ⇒ 解析
+  // `dsh-argp/slim-arrived/locale/<lang>.json` 导出资源（app-boot package-meta.ts 惯例）——
+  // 导出缺位时卡描述回落行 id（桌面实勘 2026-12-23），故资源导出+文案双钉。
+  assert.equal(exportsMap['./slim-arrived/locale/en.json'], './locale/slim-arrived/en.json', '行 locale en 资源导出在位')
+  assert.equal(exportsMap['./slim-arrived/locale/zh.json'], './locale/slim-arrived/zh.json', '行 locale zh 资源导出在位')
+  for (const lang of ['en', 'zh']) {
+    const meta = (JSON.parse(readFileSync(`locale/slim-arrived/${lang}.json`, 'utf8')) as { meta?: Record<string, string> }).meta
+    assert.ok(meta !== undefined && (meta.title ?? '').trim() !== '' && (meta.description ?? '').includes('8192'),
+      lang + ' 行文案=title+description（含 8192 触发线账）')
+  }
 })
 
 test('T4 行挂载=方案C：read 一视同仁落地照剪 + 归因桩（dsh-argp + 两条公开找回通道）', async () => {

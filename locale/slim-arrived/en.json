@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Arrival slimming",
+    "description": "Prunes large tool results (over 8192 chars) the moment they land: keeps head 4096 + tail 1024 verbatim, the middle becomes a stub with a recall hint; originals stay in the append-only log for verbatim label-addressed recall. On = every tool type is clipped on arrival (factory default); Off = no arrival clipping — all truncation happens at compaction time as usual."
+  }
+}

@@ -6,6 +6,8 @@
     ".": "./lib/index.js",
     "./engine": "./lib/index.js",
     "./slim-arrived": "./lib/slim-arrived-row.js",
+    "./slim-arrived/locale/en.json": "./locale/slim-arrived/en.json",
+    "./slim-arrived/locale/zh.json": "./locale/slim-arrived/zh.json",
     "./locale/en.json": "./locale/en.json",
     "./locale/zh.json": "./locale/zh.json",
     "./client": "./lib/client.js",
