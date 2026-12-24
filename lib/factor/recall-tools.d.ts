@@ -24,6 +24,15 @@ export declare const RECALL_TOOL_NAMES: readonly string[];
 export declare const RECALL_TOOL_KEYS: readonly string[];
 /** 召回面对识别谓词：R 贴标的 tool 字段 = issuer tool/call 注册名（factor-atoms tagRsFromLog）。 */
 export declare function isRecallTool(toolName: string): boolean;
+/**
+ * 「看图找回」语义族专用判据（image-prune v5 §3-C3，c4 批）：召回三件套 + `read_image`。
+ * **只喂两处**：engine 组剪的 open 轮豁免（原 isRecallTool 消费位）与图剪保留闸②。
+ * `RECALL_TOOL_NAMES` 本体不动——注册名册/账本副本裁决/归因面吃的仍是三件套口径，
+ * read_image 不属 argp 召回族（宿主原生工具），只是图剪视域里的找回通道。
+ * 对行关态可证惰性：open 轮事实本就带 failureNoFollowR 硬旗不入释放序，
+ * 豁免与否不改任何发射字节（engine 消费位实勘，c4 批注）。
+ */
+export declare function isRecallViewTool(toolName: string): boolean;
 /** 查询标签是否点名 tool: 召回族键——点名 ⇒ 副本可见（审计查询
  *  `['document:x','tool:recall_history']` =「该文件曾被召回过什么」必须能命中副本）。 */
 export declare function namesRecallFamilyKey(labels: Iterable<string>): boolean;

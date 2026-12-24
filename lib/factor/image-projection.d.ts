@@ -36,6 +36,20 @@ export declare function imageProjectionLine(block: Record<string, unknown>, reso
  * hasImageBlocks/hasAttachmentBlocks 同域）；resolvePaths=null ⇒ 全走无路径兜底。
  */
 export declare function withImageProjection(text: string, data: unknown, resolvePaths: ImagePathResolver | null): string;
+/** 桩整行预算（设计稿 §4：整行 ≤320；固定文案段除路径/name/WxH ≤140）。 */
+export declare const IMAGE_STUB_MAX_CHARS = 320;
+/**
+ * 单枚 image 块的剪枝桩行（原位替换 image 块的文本行）：
+ *   `[image pruned by dsh-argp, view it again with read_image(file_path="P")
+ *     rather than rerun the tool call, "<name>" (<WxH>)]`
+ * 三条纪律：
+ *  - 找回指令祈使式（issue #11 归因桩实测结论同谱：归因+公开通道+禁重跑指令）；
+ *  - 路径拿不到 / 整行超 320（长路径不得截断——截半截路径=编造可得性）⇒ 无路径
+ *    兜底形（诚实披露不可找回，绝不给假路径）；
+ *  - name 段复用 {@link sanitizeImageName}（40 截断/防破行），WxH 段复用
+ *    {@link formatImageDims}（假维度省略），斜杠经 {@link toForwardSlashes}。
+ */
+export declare function buildImageStub(block: Record<string, unknown>, resolvePaths: ImagePathResolver): string;
 /** 分词（C 臂单源）：切分=「保留集之外的一切」。保留集 `[A-Za-z0-9._:/\\+-]`
  *  （路径/URL 字符）——若切 `/` 则 document: 值段（`c:/proj/a.png`）永无 token 全等
  *  之日，②步值段匹配形同虚设；空白与常见标点（含 CJK 标点）为界。 */

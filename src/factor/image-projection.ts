@@ -140,6 +140,49 @@ export function withImageProjection(text: string, data: unknown, resolvePaths: I
   return text + (text === '' ? '' : '\n') + lines.join('\n')
 }
 
+// ── 剪枝桩（image-prune 设计稿 v5 §4，c4 批）──────────────────────────────────
+// buildImageStub 单点：tool 剪桩与 D1 浓缩输入桩**同一函数**产出（§5 后闸的逐字
+// 比对消费本函数）；§11.3 投影行**不复用**本函数——只共享本文件 helper 组
+// （name 清洗/WxH/路径解析）。归因语「pruned by dsh-argp」只属桩（投影行=中性）。
+// 冒号锁豁免口径：桩内路径段以引号包裹（file_path="…"），固定文案段无裸冒号。
+
+/** 桩整行预算（设计稿 §4：整行 ≤320；固定文案段除路径/name/WxH ≤140）。 */
+export const IMAGE_STUB_MAX_CHARS = 320
+
+/**
+ * 单枚 image 块的剪枝桩行（原位替换 image 块的文本行）：
+ *   `[image pruned by dsh-argp, view it again with read_image(file_path="P")
+ *     rather than rerun the tool call, "<name>" (<WxH>)]`
+ * 三条纪律：
+ *  - 找回指令祈使式（issue #11 归因桩实测结论同谱：归因+公开通道+禁重跑指令）；
+ *  - 路径拿不到 / 整行超 320（长路径不得截断——截半截路径=编造可得性）⇒ 无路径
+ *    兜底形（诚实披露不可找回，绝不给假路径）；
+ *  - name 段复用 {@link sanitizeImageName}（40 截断/防破行），WxH 段复用
+ *    {@link formatImageDims}（假维度省略），斜杠经 {@link toForwardSlashes}。
+ */
+export function buildImageStub(block: Record<string, unknown>, resolvePaths: ImagePathResolver): string {
+  const ref = (block.attachment !== null && typeof block.attachment === 'object'
+    ? block.attachment
+    : {}) as Record<string, unknown>
+  const name = sanitizeImageName(ref.name)
+    ?? sanitizeImageName(ref.attachmentId)
+    ?? 'image'
+  const dims = formatImageDims(ref)
+  const desc = ' "' + name + '"' + (dims !== null ? ' (' + dims + ')' : '')
+  let path: string | undefined
+  try {
+    path = resolvePaths(ref)
+  } catch {
+    path = undefined
+  }
+  if (path !== undefined && path !== '') {
+    const line = '[image pruned by dsh-argp, view it again with read_image(file_path="'
+      + toForwardSlashes(path) + '") rather than rerun the tool call,' + desc + ']'
+    if (line.length <= IMAGE_STUB_MAX_CHARS) return line
+  }
+  return '[image pruned by dsh-argp, no read-only path is available for it — do not rerun the tool call,' + desc + ']'
+}
+
 // ── C 臂：零命中标签提示的确定性分词两步匹配（设计稿 §11.4 C／五轮 P1-②③）────
 // 规则写死不自由发挥：按空白+常见标点切分（路径字符 [A-Za-z0-9._:/\\+-] 保全，
 // 否则 document: 值段永无全等之日）；token 转小写；长度 <2 丢弃（对齐

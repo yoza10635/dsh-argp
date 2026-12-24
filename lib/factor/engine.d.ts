@@ -5,6 +5,7 @@ import { VOCAB_NOTE_MARKER } from '../constants.ts';
 import { type PruneTxHost } from '../prune-tx.ts';
 import type { Atom } from '../argp-types.ts';
 import { type RTagInput } from './factor-atoms.ts';
+import type { ImagePathResolver } from './image-projection.ts';
 import { FactorLedger, type RenderVocabularyResult } from './factor-ledger.ts';
 import { type PrunePlan } from './retention-score.ts';
 import { planFocusTail, type FocusTailPlan } from './focus-tail.ts';
@@ -113,6 +114,9 @@ export declare function resolveEgress(env?: NodeJS.ProcessEnv, compactionThresho
 /** 复用 prune-tx 的窄宿主 + 文件快照探针（可再生性证明原料；缺 ⇒ 永不放行）。 */
 export interface FactorEngineHost extends PruneTxHost {
     fileSnapshot?: (canonicalKey: string) => FileSnapshot | null;
+    /** 图剪路径 resolver 装配位（image-prune c4：ArgpEngine.ctx 官方同款接线；
+     *  缺席=全 undefined ⇒ 无路径兜底桩，绝不编路径）。 */
+    imageAttachmentAccess?: () => ImagePathResolver | null;
 }
 export interface FactorDecision {
     plan: PrunePlan;
@@ -349,6 +353,13 @@ export declare class FactorEngine implements SlimArrivedHost, SlimWallHost, Plan
             toolShare: number;
         };
     }): CompactionResult | null;
+    /**
+     * 图剪薄方法（image-prune v5 §3/§9，c4 批；形制循 slim 通道薄方法）：焦点线
+     * turn 制同源复算（protectFromTurn 与 decide 同式），窄宿主直传计划本尊
+     * `image-prune.ts`。公共面=裁判锁直调位（组剪解耦测闸①②③④）。
+     * 窗未知（手动 /compact 无 opts.windowEffTokens）⇒ 闸③无基数，保守跳过本步。
+     */
+    imagePruneStep(session: Session, windowEffTokens: number | undefined): void;
     /** B2-4 四通道批：通道本尊迁出 `slim-arrived.ts` `slimArrivalsPlan`（契约与时机语义见其头注）；薄方法 = 窄宿主直传（裁判锁全经公共方法）。 */
     slimArrivals(session: Session): void;
     /** B2-4 四通道批：通道本尊迁出 `slim-wall.ts` `slimWallPlan`（契约见其头注）；薄方法 = 窄宿主直传。

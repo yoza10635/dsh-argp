@@ -30,6 +30,7 @@ import { type EngineHooksHost } from './engine-mount.js';
 import type { PreStepTriggerHost } from './engine-trigger.js';
 import { type CompactPlanHost } from './engine-plan.js';
 import type { DispatchDecision } from './factor/dispatch.ts';
+import { type ImagePathResolver } from './factor/image-projection.ts';
 /**
  * 引擎构造配置（2.0 factor-only 面）。
  *
@@ -235,6 +236,11 @@ export declare class Engine extends CompactionEngine implements LifecycleHost, B
     bindRuntimeState(session: Session): void;
     /** 引擎累计绑定过的不同会话数（WeakSet 计数；>1 时召回工具不得回退焦点会话）。 */
     sessionCount(): number;
+    /** 图剪路径 resolver 装配（image-prune c4，FactorEngineHost 契约位）：与 c3 召回侧
+     *  取文单点同款官方形（attachments.imageHostPath + fs.processPathFromHostPath）——
+     *  每次调用现取服务（boot 后迟注册可见）；服务缺席 ⇒ 全 undefined ⇒ 无路径兜底桩，
+     *  绝不编路径。 */
+    imageAttachmentAccess(): ImagePathResolver;
     /** 契约面（BudgetHost）：基类 Service.ctx 为 protected；declare 仅收窄可见性，
      *  零运行期发射（2026-12-11 契约锁批），不是对外 API。 */
     readonly ctx: Context;

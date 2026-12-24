@@ -82,6 +82,8 @@ import type { PreStepTriggerHost } from './engine-trigger.js'
 // B2-3 计划接线面（compactIfNeeded 族搬家，2026-12-09）：窄 host 单向注入，engine-plan 零回指。
 import { compactIfNeededPlan, compactByDispatchPlan, type CompactPlanHost } from './engine-plan.js'
 import type { DispatchDecision } from './factor/dispatch.ts'
+// 图剪路径 resolver 装配（image-prune c4，FactorEngineHost 契约位）。
+import { imagePathResolver, type ImagePathResolver } from './factor/image-projection.ts'
 
 /**
  * 引擎构造配置（2.0 factor-only 面）。
@@ -364,6 +366,18 @@ export class Engine extends CompactionEngine
   }
   /** 引擎累计绑定过的不同会话数（WeakSet 计数；>1 时召回工具不得回退焦点会话）。 */
   sessionCount(): number { return this.seenSessionCount }
+
+  /** 图剪路径 resolver 装配（image-prune c4，FactorEngineHost 契约位）：与 c3 召回侧
+   *  取文单点同款官方形（attachments.imageHostPath + fs.processPathFromHostPath）——
+   *  每次调用现取服务（boot 后迟注册可见）；服务缺席 ⇒ 全 undefined ⇒ 无路径兜底桩，
+   *  绝不编路径。 */
+  imageAttachmentAccess(): ImagePathResolver {
+    return imagePathResolver(
+      this.ctx.get('attachments') as { imageHostPath: (ref: Record<string, unknown>) => string | undefined } | undefined,
+      hp => (this.ctx.get('fs') as { processPathFromHostPath?: (p: string) => string | undefined } | undefined)
+        ?.processPathFromHostPath?.(hp),
+    )
+  }
   /** 契约面（BudgetHost）：基类 Service.ctx 为 protected；declare 仅收窄可见性，
    *  零运行期发射（2026-12-11 契约锁批），不是对外 API。 */
   public declare readonly ctx: Context
