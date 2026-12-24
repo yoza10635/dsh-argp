@@ -46,6 +46,11 @@ export interface RTagInput {
 }
 /** 事件 data 内是否有附件块（image/file，递归 tool-result 的嵌套 content）。 */
 export declare function hasAttachmentBlocks(data: unknown): boolean;
+/** 事件 data 内是否有 **image** 附件块（递归 tool-result 嵌套 content；**图专属**——
+ *  file 不算）。attachment:image / attachment:file 是同族独立值段，不可用
+ *  hasAttachmentBlocks 顶替（file 会把 attachment:file 预留位提前弄脏；
+ *  image-prune 设计稿 §11.2 P0-② 纪律）。 */
+export declare function hasImageBlocks(data: unknown): boolean;
 /** 桩 R 文本前缀（engine.stubText 产出）：日志驱动贴标的排除判据。 */
 export declare const STUB_PREFIX = "[\u5DF2\u526A\u00B7\u56E0\u5B50]";
 /**

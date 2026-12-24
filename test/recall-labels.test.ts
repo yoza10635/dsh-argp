@@ -468,7 +468,7 @@ test('list_labels：scope 按需可见（查询侧早已放行，词表侧对齐
     name: 'list_labels', callId: 'q2', agentSession: session,
     args: { category: 'bogus' },
   }))
-  assert.ok(bogus.includes('valid: document | command | errorcode | tool | scope'), '严拒文案与描述同口径（含 scope；tool 2026-11-16 升格）')
+  assert.ok(bogus.includes('valid: document | command | errorcode | tool | attachment | scope'), '严拒文案与描述同口径（含 scope；tool 2026-11-16 升格；attachment 随 image-prune c1 置尾入枚举）')
 })
 
 // ---------------------------------------------------------------------------

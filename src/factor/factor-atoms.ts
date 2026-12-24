@@ -138,6 +138,25 @@ export function hasAttachmentBlocks(data: unknown): boolean {
   return scan(d?.content) || scan(d?.message?.content)
 }
 
+/** 事件 data 内是否有 **image** 附件块（递归 tool-result 嵌套 content；**图专属**——
+ *  file 不算）。attachment:image / attachment:file 是同族独立值段，不可用
+ *  hasAttachmentBlocks 顶替（file 会把 attachment:file 预留位提前弄脏；
+ *  image-prune 设计稿 §11.2 P0-② 纪律）。 */
+export function hasImageBlocks(data: unknown): boolean {
+  const scan = (blocks: unknown): boolean => {
+    if (!Array.isArray(blocks)) return false
+    for (const b of blocks) {
+      if (b === null || typeof b !== 'object') continue
+      const o = b as { type?: unknown; content?: unknown }
+      if (o.type === 'image') return true
+      if (scan(o.content)) return true
+    }
+    return false
+  }
+  const d = data as { content?: unknown; message?: { content?: unknown } } | undefined
+  return scan(d?.content) || scan(d?.message?.content)
+}
+
 /** 桩 R 文本前缀（engine.stubText 产出）：日志驱动贴标的排除判据。 */
 export const STUB_PREFIX = '[已剪·因子]'
 
@@ -179,6 +198,9 @@ export function tagRsFromLog(
       isError: isErrorOf(e),
     })
     const toolName = call?.name ?? ''
+    // attachment:image 结构标签发生位（设计稿 §11.2）：恒日志面、真值才写字段——
+    // 非图原子的 RTags 对象形状零变化（行关=键集零漂移）。
+    if (hasImageBlocks(e.data)) tags.hasImage = true
     const preview = extractPreview(toolName, call?.args, resultText) ?? undefined
     out.set(e.seq, {
       seq: e.seq, turn: typeof turnRaw === 'number' ? turnRaw : 0,

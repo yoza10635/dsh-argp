@@ -2,8 +2,10 @@ import type { PreviewBits } from './interactive.ts';
 import type { Facet, RTags, StickyState } from './types.ts';
 export declare function indexKeys(tags: RTags): string[];
 /** 词表可列类别（scope 仅辅助排序不渲染；tool 2026-11-16 升格进查询键，
- *  旧「tool 仅展示」口径随 design-tool-facet §1 作废）。 */
-export declare const VOCAB_FACETS: readonly ["document", "command", "errorcode", "tool"];
+ *  旧「tool 仅展示」口径随 design-tool-facet §1 作废）。attachment 恒列尾：
+ *  声明序在 P1-3 两段化后不承担优先级，但承 list_labels 输出序与错误枚举序，
+ *  新增 facet 置尾=既有序零扰动；空表侧（默认扫掠静默/渲染零行）字节中性。 */
+export declare const VOCAB_FACETS: readonly ["document", "command", "errorcode", "tool", "attachment"];
 export type VocabFacet = (typeof VOCAB_FACETS)[number];
 export declare function facetOfKey(key: string): Facet | null;
 export interface LedgerEntry {

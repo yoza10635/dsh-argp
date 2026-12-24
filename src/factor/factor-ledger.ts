@@ -37,12 +37,19 @@ export function indexKeys(tags: RTags): string[] {
   // 空尾键 `tool:` 穿透 labelAllowed（5 字符）并罩住全部匿名原子；且 focalLabels 与
   // 本函数共享（factor-atoms.ts:202）——不设门槛即焦点污染（ZT3/ZT9 锁死）。
   if (tags.tool !== '') out.push('tool:' + tags.tool)
+  // attachment 结构面（image-prune 设计稿 §11.2 P0-②）：**图专属** hasImage（file 不算，
+  // attachment:file 预留位未发值）。非图原子 undefined ⇒ 键形零变化；含图 R 今日本就
+  // 硬保不入账本 ⇒ 行关态整条链静默（字节零漂移）。值段 image=自然语言常用 token
+  // （§11.4 命名约束），C 臂值段匹配同域。
+  if (tags.hasImage === true) out.push('attachment:image')
   return out
 }
 
 /** 词表可列类别（scope 仅辅助排序不渲染；tool 2026-11-16 升格进查询键，
- *  旧「tool 仅展示」口径随 design-tool-facet §1 作废）。 */
-export const VOCAB_FACETS = ['document', 'command', 'errorcode', 'tool'] as const
+ *  旧「tool 仅展示」口径随 design-tool-facet §1 作废）。attachment 恒列尾：
+ *  声明序在 P1-3 两段化后不承担优先级，但承 list_labels 输出序与错误枚举序，
+ *  新增 facet 置尾=既有序零扰动；空表侧（默认扫掠静默/渲染零行）字节中性。 */
+export const VOCAB_FACETS = ['document', 'command', 'errorcode', 'tool', 'attachment'] as const
 export type VocabFacet = (typeof VOCAB_FACETS)[number]
 
 export function facetOfKey(key: string): Facet | null {
@@ -51,6 +58,7 @@ export function facetOfKey(key: string): Facet | null {
   if (key.startsWith('command:')) return 'command'
   if (key.startsWith('errorcode:')) return 'errorcode'
   if (key.startsWith('tool:')) return 'tool'
+  if (key.startsWith('attachment:')) return 'attachment'
   return null
 }
 
@@ -603,6 +611,14 @@ export function renderVocabulary(o: RenderVocabularyOptions): RenderVocabularyRe
       if (truncated) break
     }
     if (!truncated) block('tool（历史已清空项，recall_history 可取回）：', plainToolRows, r => plainLine(r, true))
+    // attachment 结构面（image-prune 设计稿 §11.2）：普通段最末（辅助发现面，共享
+    // vocabBudgetChars 预算）；无键 ⇒ block() 零行不推标题 ⇒ 行关态字节零漂移。
+    if (!truncated) {
+      const attView = o.ledger.vocabularyRows('attachment', topN)
+      rejected += attView.rejected
+      if (attView.omitted > 0) omitted.attachment = attView.omitted
+      block('attachment（已清空的带附件项，recall_history 可取回）：', attView.rows, r => plainLine(r, false))
+    }
   }
 
   const omittedFacets = Object.keys(omitted) as VocabFacet[]

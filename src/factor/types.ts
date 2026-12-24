@@ -5,8 +5,9 @@
  * 全链路铁律：**除摘要外在线 0 LLM**——本目录下所有生产者都是纯函数或注入回调。
  */
 
-/** facet 类别（查询键剔除 tool，见 §1.4；scope 不进召回键，仅辅助）。 */
-export type Facet = 'document' | 'scope' | 'command' | 'errorcode' | 'tool'
+/** facet 类别（查询键剔除 tool，见 §1.4；scope 不进召回键，仅辅助）。
+ *  attachment=image-prune 结构面（image-prune 设计稿 §11.2）：内容形状标签，非论元派生。 */
+export type Facet = 'document' | 'scope' | 'command' | 'errorcode' | 'tool' | 'attachment'
 
 /** fail-closed 注入面拒收原因（§1.3：拒收者留索引、不进 prompt）。 */
 export type LabelReject = 'secret' | 'long' | 'newline' | 'empty'
@@ -30,6 +31,10 @@ export interface RTags {
   writeish: boolean
   /** read 类 R 的读取范围（staleness 覆盖证明原料：旧读范围 ⊆ 新读范围）。 */
   readRange: { offset: number | null; limit: number | null } | null
+  /** R 内含 **image** 附件块（图专属判据 hasImageBlocks，file 不算）：结构标签
+   *  attachment:image 的发生位（indexKeys 消费）。恒日志面——图剪/视图不改标签键集
+   *  （image-prune 设计稿 §11.2/锁①）。非图原子不写此字段（对象形状零变化）。 */
+  hasImage?: boolean
   sizeChars: number
   rejects: Partial<Record<LabelReject, number>>
 }

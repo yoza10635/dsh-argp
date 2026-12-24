@@ -166,7 +166,7 @@ export function registerRecallLabels(ctx: Context, factor: FactorEngine, host: R
 
   const recallHistoryTool = defineTool({
     name: 'recall_history',
-    description: 'Retrieve originals of pruned tool results by ENTITY LABEL: document:<path>, command:<family>, errorcode:<CODE>, scope:<dir>, tool:<registered-name> (a bare name matches all facets except tool:; a shortened path suffix resolves uniquely or lists candidates). Multiple labels require ALL of them to match the same item — if nothing comes back, drop a label. Use view:"outline" for one metadata line per item (each carries the item\'s full-form labels), then item=<rootSeq> / offset=<chars> to fetch text. Returns verbatim originals under a per-call and per-turn character budget; cursor/epoch continue paging. item= only addresses items a previous reply surfaced; list_labels(category) discovers labels. To find content by literal substring (including condensed-away prose), use search_history(keyword=...) instead. Pruned results of the recall tools themselves are by default excluded from queries and vocabulary counts (they would shadow the originals); name a tool:recall_history / tool:list_labels / tool:search_history label to include those copies (audit).',
+    description: 'Retrieve originals of pruned tool results by ENTITY LABEL: document:<path>, command:<family>, errorcode:<CODE>, scope:<dir>, tool:<registered-name>, attachment:image (items whose pruned result carried an image — recall gives the original text; re-view the image via read_image on the path shown in the text) (a bare name matches all facets except tool:; a shortened path suffix resolves uniquely or lists candidates). Multiple labels require ALL of them to match the same item — if nothing comes back, drop a label. Use view:"outline" for one metadata line per item (each carries the item\'s full-form labels), then item=<rootSeq> / offset=<chars> to fetch text. Returns verbatim originals under a per-call and per-turn character budget; cursor/epoch continue paging. item= only addresses items a previous reply surfaced; list_labels(category) discovers labels. To find content by literal substring (including condensed-away prose), use search_history(keyword=...) instead. Pruned results of the recall tools themselves are by default excluded from queries and vocabulary counts (they would shadow the originals); name a tool:recall_history / tool:list_labels / tool:search_history label to include those copies (audit).',
     parameters: {
       labels: { type: 'array', items: { type: 'string' }, description: 'one or more labels; ALL must match the same item (true intersection), verbatim from the vocabulary (e.g. ["document:c:/proj/a.ts","errorcode:ERESOLVE"])' },
       limit: { type: 'integer', description: 'optional maximum items to return (engine-configured default when omitted, cap 20)' },
@@ -355,9 +355,9 @@ export function registerRecallLabels(ctx: Context, factor: FactorEngine, host: R
 
   const listLabelsTool = defineTool({
     name: 'list_labels',
-    description: 'List the label vocabulary derived from the pruned ledger: every document:<path> / command:<family> / errorcode:<CODE> / tool:<registered-name> (and scope:<path> on request) that covers pruned tool results, each with how many pruned items it covers, the last operation seen on it, and an error-signal count (a text signal, not a failure verdict). Use it when a needed label is not in the short vocabulary section or when recall_history found nothing (labels must be copied from here or from a stub, never guessed). category filters one facet (default: document+command+errorcode+tool); each line is directly usable in recall_history.',
+    description: 'List the label vocabulary derived from the pruned ledger: every document:<path> / command:<family> / errorcode:<CODE> / tool:<registered-name> / attachment:image (and scope:<path> on request) that covers pruned tool results, each with how many pruned items it covers, the last operation seen on it, and an error-signal count (a text signal, not a failure verdict). Use it when a needed label is not in the short vocabulary section or when recall_history found nothing (labels must be copied from here or from a stub, never guessed). category filters one facet (default: document+command+errorcode+tool; attachment is listed only when some pruned item carries it); each line is directly usable in recall_history.',
     parameters: {
-      category: { type: 'string', description: 'optional facet filter: document | command | errorcode | tool | scope' },
+      category: { type: 'string', description: 'optional facet filter: document | command | errorcode | tool | attachment | scope' },
       limit: { type: 'integer', description: 'optional maximum labels per category (default 30, cap 200)' },
     },
     output: {
@@ -394,6 +394,9 @@ export function registerRecallLabels(ctx: Context, factor: FactorEngine, host: R
         const v = ledger.vocabularyRows(facet, limit)
         rejected += v.rejected
         if (v.rows.length === 0) {
+          // attachment 结构面**默认扫掠空表静默**（image-prune 设计稿 §11.2：有覆盖才
+          // 有意义，行关态默认输出字节零漂移）；显式 category=attachment 仍如实出空表行。
+          if (facet === 'attachment' && (a.category === undefined || a.category.trim() === '')) continue
           lines.push(facet + ': no pruned item carries a ' + facet + ' label')
           continue
         }
