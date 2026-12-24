@@ -27,7 +27,7 @@ import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { mkSession } from './helpers/mk-session.ts'
 import { ArgpEngine } from '../src/argp-engine.ts'
-import { FactorEngine } from '../src/factor/engine.ts'
+import { FactorEngine, IMAGE_GUIDE_SENTENCE, arrivedGuideText, withImageGuide } from '../src/factor/engine.ts'
 import { armImagePrune } from '../src/factor/image-prune-arm.ts'
 import { sessionEvents } from '../src/log-access.ts'
 import { IMAGE_STUB_MAX_CHARS, buildImageStub } from '../src/factor/image-projection.ts'
@@ -199,6 +199,14 @@ test('N2 行关 D1 探针门控：含图 U 仍 barrier ⇒ 首 run 破段、仅�
   const result = await prose.condense(session, { provider: 't', model: 'm' }, 100)
   assert.equal(result, null, '行关 ⇒ 图 U=barrier 破段 ⇒ 无整轮段不动作')
   assert.equal(calls, 0, '行关零 LLM 调用（探针两字段缺席，字节红线由构造）')
+})
+
+test('N3 行关指南恒等：withImageGuide 恒等、arrived 指南零追加（挂载句行闸由构造）', () => {
+  const probe = 'Narrative prose. Rules: never reconstruct.'
+  assert.equal(withImageGuide(probe), probe, '行关 ⇒ 纯函数恒等')
+  const bare = arrivedGuideText('')
+  assert.ok(!bare.includes('Images pruned by dsh-argp'), '行关不出图剪指南句')
+  assert.ok(bare.includes('the live vocabulary (list_labels)'), 'arrived 底座改写点现行')
 })
 
 test('O0 装臂：此后本进程全部行开态（c3 O0 同谱——节点 test 串行调度保证 N 系先跑完）', () => {
@@ -390,6 +398,33 @@ function surfaceTexts(session: Session): string[] {
 function atomD(seq: number, turn: number, type: Atom['type'], text: string, toolCallIds: string[] = []): Atom {
   return { id: seq, seq, type, turn, text, toolCallIds }
 }
+
+test('G7 挂载态指南句：插在 Rules 约束块前、四层找回锚+纯文本出路逐枚在场、无 Rules 退直贴', () => {
+  const out = withImageGuide('Narrative prose. Rules: never reconstruct.')
+  assert.ok(out.includes(IMAGE_GUIDE_SENTENCE), '句体=导出单点逐字')
+  assert.ok(out.indexOf(' Images pruned by dsh-argp') < out.indexOf(' Rules:'), '说明句不后挂稀释——插在约束块前')
+  assert.equal(out.match(/ Rules:/g)?.length, 1, "' Rules:' 锚不重复")
+  assert.ok(out.startsWith('Narrative prose.'), '叙述段本体不动')
+  for (const anchor of [
+    'read_image(file_path=...)', 'attachment:image', 'list_labels / recall_history',
+    'search_history', 'pruning never deletes the file',
+    'Without image modality', 'never rerun the producing call', 'never describe image content you have not seen',
+  ]) assert.ok(out.includes(anchor), `四层找回/纯文本出路锚：${anchor}`)
+  assert.equal(withImageGuide('plain tail'), 'plain tail' + IMAGE_GUIDE_SENTENCE, '无 Rules 引导退直贴尾部')
+})
+
+test('G8 arrived 指南与图剪句共存：空快照双句序=图剪先时机句后同先于 Rules；快照路不双贴', () => {
+  const bare = arrivedGuideText('')
+  assert.ok(bare.includes(IMAGE_GUIDE_SENTENCE), '空快照兜底也嵌图剪句')
+  assert.ok(bare.includes('the live vocabulary (list_labels)'), '底座改写点不被图剪句劫持')
+  const iImg = bare.indexOf(' Images pruned by dsh-argp')
+  const iTail = bare.indexOf(' Large tool results may be pruned')
+  const iRules = bare.indexOf(' Rules:')
+  assert.ok(iImg >= 0 && iTail > iImg && iRules > iTail, '两说明句先于 Rules：图剪句在前、落地时机句在后')
+  const snapshot = withImageGuide('Preamble. Rules: constraint block.\nVOCAB-ROWS')
+  const withDir = arrivedGuideText(snapshot)
+  assert.equal(withDir.match(/Images pruned by dsh-argp/g)?.length, 1, '非空快照（构造点已嵌）直通不双贴')
+})
 
 test('D1 classifyUaAtom 拆族分叉：U+图有文=textA；纯图无文=excluded；含 file/A/R 带图=barrier；form 闸优先', () => {
   assert.equal(classifyUaAtom(atomD(1, 1, 'U', '看这张图'), { attachment: true, image: true }), 'textA')

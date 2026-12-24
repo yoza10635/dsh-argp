@@ -182,6 +182,22 @@ interface SessionFactorState {
 /** 词表 note 的行首标记（单一事实源在 constants.ts；此处保留 re-export 供既有测试/调用方）。 */
 export { VOCAB_NOTE_MARKER };
 /**
+ * 图剪行挂载态指南句（image-prune 设计稿 v5 §4/§6「挂载态 +1 句」；c4c）——
+ * **四层找回机制 + 纯文本出路**（出路段在此行、桩体不背，桩只带三要素）：
+ *  ①桩原位自报只读路径 → `read_image(file_path=...)` 直读；②`attachment:image`
+ *  结构标签走 list_labels/recall_history（键形与词表逐字一致，c1 发生侧）；
+ *  ③search_history grep 桩录原文名（c3 投影面文件名可搜）；④盘上内容寻址对象
+ *  永不删——剪枝只动面不动盘。
+ * 纯文本出路：read_image 按 image modality 路由门控 ⇒ 无图模态模型没有这把工具，
+ *  诚实出路只剩转抄桩路径给人 + 禁重跑生成调用 + 禁编未见图内容（issue #11 同谱）。
+ * 插入点=arrived 尾句同规则：' Rules:' 约束块**前**（末位高权槽裁定纪律），
+ * 无 ' Rules:' 引导时退回直贴尾部。**行关态恒等**（臂 boot 期静态 ⇒ 挂载态会话内
+ * 不变 ⇒ 快照刷新点间字节恒定，前缀缓存零扰动）。三装配位（note 降级通道 /
+ * arrived 底 / 目录快照）只走本单点。
+ */
+export declare const IMAGE_GUIDE_SENTENCE = " Images pruned by dsh-argp are replaced in place by a stub line carrying a read-only path to the file. Four ways back: open that path with read_image(file_path=...), recall the original via the attachment:image label (list_labels / recall_history), grep the recorded file name with search_history, or trust the disk \u2014 pruning never deletes the file. Without image modality you cannot view images: quote the stub path to the user instead; never rerun the producing call and never describe image content you have not seen.";
+export declare function withImageGuide(guideText: string): string;
+/**
  * arrived 态的会话指引文案（落地精简专属，调用方 = argp-engine 的 context provider）。
  *
  * 存在理由：落地瘦身让原子可能在**首次压缩发生之前**就被 stub——「指南随首次压缩
