@@ -89,6 +89,8 @@ export function slimWallPlan(
     if (ev.type !== 'tool/result' || ev.data === undefined) continue
     if (st.slimmedSeqs.has(seq) || shadowed.has(seq)) continue
     if (!resolveRootSeqs(eventLog, seq as never).includes(seq as never)) continue
+    // 免疫钉（image-prune c3 **勿调顺序**）：同 slim-arrived——附件守卫先于取文，
+    // 且此处 textRaw 为发射侧取材，必须保持未投影 rawEventText（投影只属召回侧单点）。
     if (hasAttachmentBlocks(ev.data)) continue
     const textRaw = rawEventText(session, seq as never)
     if (textRaw === null) continue

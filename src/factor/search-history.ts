@@ -20,6 +20,7 @@
  *  - 零新参数之外的参数键集在刀 C 前冻结（hit= 随 C 加入）。
  */
 import type { Context } from '@deepseek-ai/cordis'
+import type { Session } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { nodeStateOf, rawEventText, sessionEvents } from '../log-access.ts'
 import { recallBudgetState } from '../recall.ts'
@@ -33,6 +34,9 @@ import {
 import { collectHits, defaultProseCapChars, proseTextOf, scanProseHits } from './prose-scan.ts'
 import { KEYWORD_MAX_CHARS, KEYWORD_MIN_CHARS, recallCallBlocked, resolveQueryLabels, sessionOfToolCall, type RecallLabelsHost } from './recall-labels.ts'
 import { isRecallTool, namesRecallFamilyKey } from './recall-tools.ts'
+import { VOCAB_FACETS } from './factor-ledger.ts'
+import { isImagePruneArmed } from './image-prune-arm.ts'
+import { imagePathResolver, matchLabelTokens, withImageProjection } from './image-projection.ts'
 import type { FactorEngine } from './engine.ts'
 
 interface SearchRow {
@@ -50,6 +54,10 @@ interface SearchRow {
   /** 前若干命中偏移（多 fragment 预览选取用）。 */
   positions: number[]
   state: string
+  /** B 臂标签行命中数（行关态恒 0；档②=原文 0 命中仅标签命中，行关永不产生）。 */
+  labelHits: number
+  /** 档② 预览的固定形源=该原子的标签行全文（labelKeysOf 连接；其余形 undefined）。 */
+  labelText?: string
 }
 
 /** U/A 行 turn 源：data.turn ?? 向前扫最近 turn/start ?? '?'（S11 口径）。 */
@@ -121,6 +129,24 @@ export function buildPreviews(text: string, positions: number[], needleLen: numb
 }
 
 export function registerSearchHistory(ctx: Context, factor: FactorEngine, host: RecallLabelsHost): void {
+  // ---- 取文单点 `searchSourceText` + B/C 臂闸（image-prune c3，设计稿 §11.3/§11.4）----
+  // R 原文取文三处（hit= 第二跳 / 工具带匹配 / 行预览）必须同源：匹配用的串与
+  // 预览切片用的串不同体 = offset 漂移。投影行属**原文域**（文件名可搜、进 TF 与
+  // 预览窗）；标签行域另立（B 臂，只喂档②）。散文带（proseTextOf）不投影——
+  // U 上传图永不剪、live/浓缩带不受影响（生效门=离场项找回）。行关态 labelArm=false
+  // ⇒ searchSourceText=rawEventText 逐字，B/C 分支不进，字节零漂移。
+  const labelArm = isImagePruneArmed()
+  const imgResolve = imagePathResolver(
+    ctx.get('attachments') as { imageHostPath: (ref: Record<string, unknown>) => string | undefined } | undefined,
+    hp => (ctx.get('fs') as { processPathFromHostPath?: (p: string) => string | undefined } | undefined)
+      ?.processPathFromHostPath?.(hp),
+  )
+  const searchSourceText = (session: Session, seq: number): string | null => {
+    const raw = rawEventText(session, seq)
+    if (raw === null || !labelArm) return raw === null ? null : raw.text
+    const data = (sessionEvents(session)[seq] as { data?: unknown } | undefined)?.data
+    return withImageProjection(raw.text, data, imgResolve)
+  }
   const tool = defineTool({
     name: 'search_history',
     description:
@@ -169,7 +195,7 @@ export function registerSearchHistory(ctx: Context, factor: FactorEngine, host: 
             + 'search_history reply, and is gone after a restart or another query) — re-run the search first.'
         }
         const events = sessionEvents(session) as readonly unknown[]
-        const text = entry.kind === 'R' ? (rawEventText(session, seq)?.text ?? '') : (proseTextOf(events[seq] as never) ?? '')
+        const text = entry.kind === 'R' ? (searchSourceText(session, seq) ?? '') : (proseTextOf(events[seq] as never) ?? '')
         // offset 续读：只推进读取窗，白名单纪律不变（地址仍只来自上一次 search）。
         const off = typeof a.offset === 'number' && Number.isFinite(a.offset) ? Math.max(0, Math.trunc(a.offset)) : 0
         const shadowed = host.shadowedSeqsOf(session)
@@ -239,17 +265,29 @@ export function registerSearchHistory(ctx: Context, factor: FactorEngine, host: 
         })
       }
       for (const seq of candT) {
-        const raw = rawEventText(session, seq)
-        if (raw === null) continue
-        const h = collectHits(raw.text, needle)
-        if (h.count === 0) continue
+        const text = searchSourceText(session, seq)
+        if (text === null) continue
+        const h = collectHits(text, needle)
+        // B 臂（行开）标签行域：标签行全文作第二匹配域，标签 TF=needle 在其内的
+        // 命中数。**只喂档②**——原文 TF>0 的行走现行键组，标签命中点不进 positions
+        // （标签行不在匹配串里，预览窗天然拉不动）。行关 labelArm=false ⇒ lh 恒 0。
+        const labelText = ledger.labelKeysOf(seq).join(',')
+        const lh = labelArm && labelText !== '' ? collectHits(labelText, needle).count : 0
+        if (h.count === 0 && lh === 0) continue
         const e = ledger.entryOf(seq)
+        const inOrigin = h.count > 0
+        // hits=**原文 TF 专用**（档②=0）——档②/定形预览/分档比较器的判别位全在
+        // `hits===0`，把标签 TF 塞进 hits 会让档②行被当档①处理（预览取空窗、
+        // 排序掉出标签 TF 键组——c3 首跑三红实证）。行内 ×N 展示另走 labelHits。
         rows.push({
-          seq, kind: 'R', turn: e?.turn ?? '?', chars: raw.text.length,
-          score: Math.min(h.count, RECALL_SEARCH_TF_CAP), hits: h.count, first: h.positions[0] as number, positions: h.positions,
+          seq, kind: 'R', turn: e?.turn ?? '?', chars: text.length,
+          score: inOrigin ? Math.min(h.count, RECALL_SEARCH_TF_CAP) : 0,
+          hits: inOrigin ? h.count : 0, first: inOrigin ? (h.positions[0] as number) : -1,
+          positions: inOrigin ? h.positions : [],
           tool: e?.tool ?? '', verdict: e === null ? 'ok' : e.failed ? 'failed' : e.errorish ? 'error-sig' : 'ok',
-          labels: labels.keys.size > 0 ? [...labels.keys].join(',') : ledger.labelKeysOf(seq).join(','),
+          labels: labels.keys.size > 0 ? [...labels.keys].join(',') : labelText,
           state: stateOfSeq(seq),
+          labelHits: lh, labelText,
         })
       }
       // ---- 散文带（仅 keyword-only；独立 cap 从旧到新，P7★） ----
@@ -275,10 +313,18 @@ export function registerSearchHistory(ctx: Context, factor: FactorEngine, host: 
           rows.push({
             seq: h.seq, kind: ev.type === 'user/message' ? 'U' : 'A', turn: turnAtSeq(events, h.seq),
             chars: h.chars, score: Math.min(h.hits, RECALL_SEARCH_TF_CAP), hits: h.hits, first: h.first, positions: h.positions, state: stateOfSeq(h.seq),
+            labelHits: 0,
           })
         }
       }
-      rows.sort((x, y) => y.score - x.score || x.seq - y.seq)
+      // 分档排序（B 臂分档；原文命中=档①，仅标签命中=档②）：档①现行键组
+      // （score desc → seq asc）**逐字不动**，档②纯追加尾（标签 TF desc → seq asc）。
+      // 行关态 labelHits 恒 0 ⇒ 每行都是档① ⇒ 比较器与旧 `y.score-x.score||x.seq-y.seq`
+      // 全输入等价——零漂移由构造成立。**勿调顺序**：档②永远垫底是「原文匹配最高优先」
+      // 的用户裁定，挪进主键组=标签行抢原文行的位。
+      const tier2 = (r: SearchRow): 0 | 1 => (r.hits === 0 && r.labelHits > 0 ? 1 : 0)
+      rows.sort((x, y) => tier2(x) - tier2(y)
+        || (tier2(x) === 1 ? y.labelHits - x.labelHits || x.seq - y.seq : y.score - x.score || x.seq - y.seq))
       const nR = rows.reduce((k, r) => k + (r.kind === 'R' ? 1 : 0), 0)
       const nP = rows.length - nR
       const echo: string[] = []
@@ -303,10 +349,27 @@ export function registerSearchHistory(ctx: Context, factor: FactorEngine, host: 
                 // 新形三件：范围如实声明（池=账本原文非面投影，dual-wield 条目全文可搜——
                 // 首版「never searches visible」误伤该场景，复核修正）+ live 内容的去处 +
                 // 被剪原文的出口（list_labels→recall_history）。
-                return host.budgetRecallText(session, header + '\nno matches in pruned tool results or condensed prose.'
+        // C 臂（行开，设计稿 §11.4 C）：零命中 + keyword-only（显式 labels= 时静默——
+        // 模型已握标签）⇒ 确定性分词两步匹配词表（matchLabelTokens 单源：整词全等
+        // 短路，否则 token 匹配全键或值段，facet 名不暴露）。B 落地后本提示纯兜底
+        // （标签行已入 B 语料，能全等命中的早该出行；出行即非零命中）——仍指路的
+        // 恰是 B 抓不到的形（词形差如 images vs image）。预算外拼接（footer 纪律）。
+        let cFoot = ''
+        if (labelArm && proseMode) {
+          const vocab: string[] = []
+          for (const f of VOCAB_FACETS) for (const vr of ledger.vocabularyRows(f, 200).rows) vocab.push(vr.key)
+          const probes = matchLabelTokens(vocab, kwRaw)
+          if (probes.length > 0) {
+            cFoot = '\n[keyword matches pruned-ledger label(s): ' + probes.slice(0, 8).join(', ')
+              + (probes.length > 8 ? ' (+' + (probes.length - 8) + ' more)' : '')
+              + ' — a label can cover items whose originals never contain these words (e.g. attachment:image); '
+              + 're-query with labels=["' + (probes[0] as string) + '"] on this tool or recall_history]'
+          }
+        }
+        return host.budgetRecallText(session, header + '\nno matches in pruned tool results or condensed prose.'
                     + ' This pool holds logged originals only, never your live surface — if the content was never pruned or shortened it is above, not here.'
                     + ' For pruned originals: list_labels(category:"document") finds its key, recall_history retrieves it verbatim.'
-          + (echo.length > 0 ? '\n' + echo.join('\n') : '')) + foot
+          + (echo.length > 0 ? '\n' + echo.join('\n') : '')) + foot + cFoot
       }
       // ---- N>阈值：标签分布直方图（faceted search 形；无预览/无索引，逼细化） ----
       const lim = typeof a.limit === 'number' && Number.isFinite(a.limit) ? Math.max(1, Math.min(RECALL_SEARCH_FACET_N, Math.trunc(a.limit))) : undefined
@@ -353,15 +416,21 @@ export function registerSearchHistory(ctx: Context, factor: FactorEngine, host: 
           if (liveShown >= RECALL_SEARCH_LIVE_MERGE_K) { collapsedLive += 1; continue }
           liveShown += 1
         }
-        const text = r.kind === 'R' ? (rawEventText(session, r.seq)?.text ?? '') : (proseTextOf(events[r.seq] as never) ?? '')
+        const text = r.kind === 'R' ? (searchSourceText(session, r.seq) ?? '') : (proseTextOf(events[r.seq] as never) ?? '')
+        // 档②（仅标签命中）预览=标签行本身固定形，不走 SERP 取窗、不随预览档缩——
+        // 命中证据就是标签行，取窗只会截掉它。
+        const isLabelRow = r.hits === 0 && r.labelHits > 0
         const kindLabel = r.kind === 'R' ? 'R·' + r.tool + ' ' + (r.verdict ?? 'ok') : r.kind
         const meta = '- hit=' + r.seq + ' · ' + kindLabel + ' · turn=' + r.turn + ' · ' + r.chars + ' chars · state=' + r.state
-          + ' · ×' + r.hits
+          // ×N 设计裁定：档①=原文命中数；档②（hits=0）=标签命中数。
+          + ' · ×' + (r.hits > 0 ? r.hits : r.labelHits)
           + (r.kind === 'R' && r.labels !== undefined && r.labels !== '' ? ' · labels=' + r.labels : '')
         const shrinkToks = [tierTok, Math.min(tierTok, RECALL_SEARCH_MID_TOK), 0]
         let rowLine = ''
         for (const t of shrinkToks) {
-          const prev = t > 0 ? ' · hit:"' + buildPreviews(text, r.positions, needle.length, t, cpt) + '"' : ''
+          const prev = isLabelRow
+            ? ' · hit:"' + (r.labelText ?? '') + '"'
+            : t > 0 ? ' · hit:"' + buildPreviews(text, r.positions, needle.length, t, cpt) + '"' : ''
           rowLine = meta + prev
           if (used + rowLine.length + 1 + RESERVED <= allowed) break
         }

@@ -86,6 +86,10 @@ export function slimArrivalsPlan(
     if (ev === undefined || ev.type !== 'tool/result' || ev.data === undefined) continue
     if (st.slimmedSeqs.has(s) || shadowed.has(s)) continue
     if (!resolveRootSeqs(events, s as never).includes(s as never)) continue
+    // 免疫钉（image-prune c3 **勿调顺序**）：附件守卫必须先于取文——带图/附件原子整体
+    // 硬保不进 slim；且此处 textRaw 是**发射侧**（桩头尾取材源），必须保持未投影的
+    // rawEventText——c3 的 image 投影只在召回侧取文单点（见 image-projection.ts），
+    // 混入此处=桩字节漂移。
     if (hasAttachmentBlocks(ev.data)) continue
     const textRaw = rawEventText(session, s as never)
     if (textRaw === null) continue

@@ -150,10 +150,10 @@ function slimShapeReplace(session: Session, rSeq: number): number {
     provider: 'argp', model: 'deterministic-guards',
   } as never)
   const prune = session.append('compaction/prune', {
-    shadowedRange: { start: rSeq, end: rSeq },
-    shadowedSeqs: [rSeq],
+    shadowedRange: { start: rSeq as never, end: rSeq as never },
+    shadowedSeqs: [rSeq as never],
     shadowedTokenCount: 2100,
-  })
+  } as never)
   const ev = session.append('tool/result', {
     turn: 1, step: 1,
     message: {

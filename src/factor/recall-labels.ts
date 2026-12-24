@@ -20,8 +20,10 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { SessionRuntimeState } from '../session-state.ts'
 import type { SeqSet } from '../seq-bitset.ts'
-import { nodeStateOf, rawEventText } from '../log-access.ts'
+import { nodeStateOf, rawEventText, sessionEvents } from '../log-access.ts'
 import { currentTurnOf, recallBudgetState } from '../recall.ts'
+import { isImagePruneArmed } from './image-prune-arm.ts'
+import { imagePathResolver, withImageProjection } from './image-projection.ts'
 import { pushBounded } from '../telemetry.ts'
 import { DEFAULT_RECALL_LIMIT } from '../constants.ts'
 import { VOCAB_FACETS, facetOfKey, type FactorLedger, type VocabFacet } from './factor-ledger.ts'
@@ -163,6 +165,24 @@ export const KEYWORD_MAX_CHARS = 100
  */
 export function registerRecallLabels(ctx: Context, factor: FactorEngine, host: RecallLabelsHost): void {
   const resolveSession = (exec: unknown): Session | null => sessionOfToolCall(exec, host)
+  // ---- 取文单点 `recallSourceText`（image-prune c3，设计稿 §11.3）----
+  // recall 三处取文（item 钻取 / outline 长度现算 / full 装配）必须同源：outline
+  // 报的长度与 full 实际回喂的内容若一臂投影一臂不投影，长度账与内容当场撕裂。
+  // 行关态 `isImagePruneArmed()` 恒 false ⇒ 返回值与 rawEventText 同一对象，
+  // 字节零漂移由构造成立。路径解析走官方同款（attachments.imageHostPath +
+  // fs.processPathFromHostPath），服务缺席=无路径兜底行（诚实文案，不编路径）。
+  const imgResolve = imagePathResolver(
+    ctx.get('attachments') as { imageHostPath: (ref: Record<string, unknown>) => string | undefined } | undefined,
+    hp => (ctx.get('fs') as { processPathFromHostPath?: (p: string) => string | undefined } | undefined)
+      ?.processPathFromHostPath?.(hp),
+  )
+  const recallSourceText = (session: Session, seq: number) => {
+    const raw = rawEventText(session, seq)
+    if (raw === null || !isImagePruneArmed()) return raw
+    const data = (sessionEvents(session)[seq] as { data?: unknown } | undefined)?.data
+    const text = withImageProjection(raw.text, data, imgResolve)
+    return text === raw.text ? raw : { ...raw, text }
+  }
 
   const recallHistoryTool = defineTool({
     name: 'recall_history',
@@ -209,7 +229,7 @@ export function registerRecallLabels(ctx: Context, factor: FactorEngine, host: R
           return 'recall_history: offset must be a non-negative character offset (got ' + String(a.offset) + ').'
         }
         const ent = ledger.entryOf(seq)
-        const raw = rawEventText(session, seq)
+        const raw = recallSourceText(session, seq)
         const state = nodeStateOf(session, seq, s => shadowed.has(s))
         pushBounded(st.recallCalls, { seq, hit: true, state }, host.telemetryCap)
         if (raw === null) {
@@ -279,7 +299,7 @@ export function registerRecallLabels(ctx: Context, factor: FactorEngine, host: R
         // outline：每行只给确定性元数据。长度**现算**（rawEventText 实际可取回长度）——
         // 贴标期 sizeChars 有 32768 采样封顶（tag-extract），对大结果系统性低报（审查 D 项）。
         for (const row of q.rows) {
-          const raw = rawEventText(session, row.rootSeq)
+          const raw = recallSourceText(session, row.rootSeq)
           const len = raw === null ? 'no-text' : raw.text.length + ' chars'
           const verdict = row.failed ? 'failed' : row.errorish ? 'error-sig' : 'ok'
           const labelPart = row.hitLabels.length > 0 ? row.hitLabels.join(',') : ledger.labelKeysOf(row.rootSeq).join(',')
@@ -298,7 +318,7 @@ export function registerRecallLabels(ctx: Context, factor: FactorEngine, host: R
         let rendered = 0
         let cut: { seq: number; offset: number } | null = null
         for (const row of q.rows) {
-          const raw = rawEventText(session, row.rootSeq)
+          const raw = recallSourceText(session, row.rootSeq)
           const state = nodeStateOf(session, row.rootSeq, s => shadowed.has(s))
           pushBounded(st.recallCalls, { seq: row.rootSeq, hit: true, state }, host.telemetryCap)
           const tag = '--- seq=' + row.rootSeq + ' turn=' + row.turn + ' state=' + state
