@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Image pruning",
+    "description": "At compaction time, image blocks attached to old out-of-focus tool results are replaced with a read-only path stub — re-view via read_image(path=...); the bytes stay content-addressed on disk and the log originals are never touched. On = images become compactable and the text of such results may leave later via group pruning (shipped OFF during rollout); Off = attachment hard protection stays absolute, image-carrying results never leave the surface. User-attached images are never pruned — they live on through summaries."
+  }
+}

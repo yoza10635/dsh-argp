@@ -17,8 +17,9 @@ import { planFocusTail } from './focus-tail.ts'
 
 export interface PlanThinkingHideHost {
   cfg: { focalTurns(): number }
-  /** 观察路结构子集（原子集 + R 贴标；返回含 cwd 为协变兼容）。 */
-  observe(session: Session): { atoms: Atom[]; tagsBySeq: Map<number, RTagInput> }
+  /** 观察路结构子集（原子集 + 面事实视图；返回含 cwd/账本图为协变兼容。
+   *  image-prune §2-C2：barrier 消费面键视图——行关态=根图别名逐字节照旧）。 */
+  observe(session: Session): { atoms: Atom[]; surfaceTagsBySeq: Map<number, RTagInput> }
 }
 
 /**
@@ -78,12 +79,15 @@ opts: { windowEffTokens?: number; stubMode?: boolean },
       covered.set(row.seq, row.mode)
     }
   }
-  const { atoms, tagsBySeq } = host.observe(session)
+  const { atoms, surfaceTagsBySeq } = host.observe(session)
   const latestTurn = atoms.reduce((m, a) => Math.max(m, a.turn), 0)
   const focalTurns = host.cfg.focalTurns()
   const protectFromTurn = focalTurns > 0 ? latestTurn - focalTurns + 1 : Number.POSITIVE_INFINITY
+  // 附件 barrier 从**面视图**取（与 engine decide 的 barrierSeqs 同源同键域——下游
+  // planFocusTail 拿面 seq 查集，根键图下克隆漏检；image-prune §2-C2「只换值不换键
+  // =虚设」勘正的 TH 侧同改。行关态视图=根图别名 ⇒ 逐字节照旧）。
   const barrierSeqs = new Set<number>()
-  for (const [seq, input] of tagsBySeq) if (input.hasAttachment === true) barrierSeqs.add(seq)
+  for (const [seq, input] of surfaceTagsBySeq) if (input.hasAttachment === true) barrierSeqs.add(seq)
   const focusTail = planFocusTail(atoms, surfaceSeqs, {
     protectFromTurn, cap: FOCUS_GROUP_CAP, latestTurn, shareThreshold: FOCUS_TURN_SHARE_THRESHOLD,
     quotaGroups: FOCUS_QUOTA_GROUPS, quotaBudgetRatio: FOCUS_QUOTA_BUDGET_RATIO,

@@ -116,9 +116,13 @@ export interface FactorEngineHost extends PruneTxHost {
 }
 export interface FactorDecision {
     plan: PrunePlan;
-    /** 非 shadowed 的 R 候选（seq → 原料），供发射与遥测。 */
+    /** 非 shadowed 的 R 候选（面 seq → 原料），供发射与遥测。 */
     candidates: Map<number, RTagInput>;
-    tagsBySeq: Map<number, RTagInput>;
+    /** 根键账本图（日志真相）：发射段折根入账的 tags/preview 唯一源（ZT6）。 */
+    ledgerTagsBySeq: Map<number, RTagInput>;
+    /** 面键事实视图（行关=ledgerTagsBySeq 恒等别名）：检查点工具名/rOnly/在线折根
+     *  输入等面 seq 消费位的数据源（image-prune §2-C2 逐键位消费表）。 */
+    surfaceTagsBySeq: Map<number, RTagInput>;
     latestTurn: number;
     focalSize: number;
     stickyActive: number;
@@ -287,10 +291,32 @@ export declare class FactorEngine implements SlimArrivedHost, SlimWallHost, Plan
     shadowedSeqs(session: Session): SeqSet;
     /**
      * 观察路（sticky 通道 + 被剪账本 + 在线文件快照）。幂等：ledger rootSeq 去重。
+     *
+     * **双 map**（image-prune 设计稿 §2-C2，五轮 P2-⑤ 定名）：
+     *  - `ledgerTagsBySeq`：根键 = tagRsFromLog 原样输出，喂账本与快照（日志真相）；
+     *  - `surfaceTagsBySeq`：**面键**候选面视图——键=面 atom.seq；
+     *    `tags/tool/callId/turn/preview` 恒日志面（标签键集=召回地址，剪图不改地址），
+     *    `resultText/hasAttachment/sizeChars` 随面（节点自身 data；hasAttachment 与
+     *    发射段 :867 消费同一 hasAttachmentBlocks 定义，单源禁二定义）；值=浅拷贝
+     *    `{...rootTags, sizeChars: 面长度}`——RTags 对象两 map 共享引用，原地改=污染
+     *    账本（五轮 P0-② 纪律）。**视图域=候选面域**：排除 shadowed 节点与
+     *    「root≠self ∧ root∈shadowed」占位符克隆（与发射段 stubSeqs 判据同形——
+     *    锁②「视图不复活 shadowed 原子」：占位符喂事实=已释放文本二次计价 +
+     *    检查点交互工具名/降级带 superseded 判定的行位漂移）。
+     *    **行关态=恒等别名 ledgerTagsBySeq**（臂 `image-prune-arm`）：宿主 pruner
+     *    切片克隆（root∉shadowed）无条件入视图会让混合引擎余面今日就漂移——行
+     *    关一切照旧是字节红线。
+     *
+     * 账本冷重放入账 = **纯折根并集**（image-prune v5／五轮 P0-①，不受臂约束=恒等
+     * 修复）：shadowed 的每个面节点折根链入集。现行各剪枝形 shadowed 恒含根 ⇒
+     * 与旧判据 `shadowed.has(seq)` 逐形一致；新增恰仅「剪枝克隆的根」形（图剪+组剪
+     * 形③）——在线折根路（:987→:993）从不看存活克隆，冷重放自此与在线同路（ZT6）。
+     * 四形检验与 slim 混合夹具锁见 design §2-C2 与 factor-v4-reload.test.ts。
      */
     observe(session: Session): {
         atoms: Atom[];
-        tagsBySeq: Map<number, RTagInput>;
+        ledgerTagsBySeq: Map<number, RTagInput>;
+        surfaceTagsBySeq: Map<number, RTagInput>;
         cwd: string | undefined;
     };
     /** 纯决策（无发射副作用）：单测主对象。targetReleaseChars = 需释放的下界。 */

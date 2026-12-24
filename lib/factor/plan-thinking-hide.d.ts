@@ -15,10 +15,11 @@ export interface PlanThinkingHideHost {
     cfg: {
         focalTurns(): number;
     };
-    /** 观察路结构子集（原子集 + R 贴标；返回含 cwd 为协变兼容）。 */
+    /** 观察路结构子集（原子集 + 面事实视图；返回含 cwd/账本图为协变兼容。
+     *  image-prune §2-C2：barrier 消费面键视图——行关态=根图别名逐字节照旧）。 */
     observe(session: Session): {
         atoms: Atom[];
-        tagsBySeq: Map<number, RTagInput>;
+        surfaceTagsBySeq: Map<number, RTagInput>;
     };
 }
 /**
