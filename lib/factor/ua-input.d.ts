@@ -16,6 +16,11 @@ export interface UaEventProbe {
     kind?: string;
     /** 内容含 image/file 块 ⇒ barrier（浓缩不吃附件，且切断段）。 */
     attachment: boolean;
+    /** 图专属事实（image-prune v5 §5 D1 拆族原料；由构造处**臂闸门控**扫描产出——
+     *  行关态恒缺席 ⇒ 分类逐字节恒等现行）。 */
+    image?: boolean;
+    /** file 专属事实（同上；含 file 的 U 不享 D1 解禁——file 不桩化）。 */
+    file?: boolean;
 }
 /** 已浓缩形态（二次浓缩禁令；与 constants.DEFAULT_SKIP_CONTEXT_FORMS 同名单）。 */
 export declare const SKIP_SUMMARY_FORMS: readonly string[];

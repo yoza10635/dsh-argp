@@ -30,11 +30,17 @@ export declare function summarySendTokens(declaredWindow: number): number;
  * 只记路径/命令/决定/结果级事实（原文经 recall_history(labels) 召回）。
  */
 export declare const CTX_COMPACTION_INSTRUCTION: string;
-/** 事件读侧探针（同 ua-input 口径：source.form + source.kind + 附件块）。 */
+/** 事件读侧探针（同 ua-input 口径：source.form + source.kind + 附件块）。
+ *  image/file/imageStubs=**臂闸门控**的 D1 拆族原料（image-prune v5 §5）：行关态
+ *  恒缺席 ⇒ classify/回放/输入装配三消费位全部短路回现行字节。 */
 export interface ProseEventProbe {
     form?: string;
     kind?: string;
     attachment: boolean;
+    image?: boolean;
+    file?: boolean;
+    /** U 含图原子的浓缩输入桩行（buildImageStub 单点逐枚；后闸逐字核对本多重集）。 */
+    imageStubs?: string[];
 }
 /**
  * §B-2/§C 接管授权：分派器（factor/dispatch.ts）已按「F/缺口地板/transcript 发送
@@ -132,6 +138,12 @@ export declare class ProseCondenser {
      * 不传 = 自动/直调旧闸一逐字节不变。不借 approved：淘汰口径（hrMode）不动。
      */
     condense(session: Session, route: AgentRouteHint, windowTokens: number, signal?: AbortSignal, declaredWindow?: number, dispatch?: CondenseDispatch): Promise<CompactionResult | null>;
+    /**
+     * 单次摘要腿（§G host 形态/旧 A 形态 + 终态分流 B1，自 condense 逐字搬入；D1 后闸
+     * 重试=同参确定性再调用，输入面无写入点故两次装配逐字节同形）。kind:'drop'=失败
+     * 保原文本轮不处置；外部取消 throw 向上传播（compactNow 契约：取消 ≠ 本轮不处置）。
+     */
+    private summarizeAttempt;
     /** 焦点轮数活读：宿主侧旋钮与 FactorEngine 同源（引擎构造期传 getter 到本类）。 */
     focalTurnsOf(): number;
     /**
@@ -154,6 +166,8 @@ export declare class ProseCondenser {
         faceChars: number;
     };
     private buildProbes;
+    /** span 内 U 含图原子的桩行多重集（D1 后闸判据原料；非 U/无图=空）。 */
+    private spanImageStubs;
     /** open turn 首节点 seq（detectOpenTurn 的位置版：日志尾向前找最近 turn/start）。 */
     private openTurnFirstSeq;
     /**
@@ -193,3 +207,13 @@ export declare class ProseCondenser {
  * （调用点已保证声明未知不进入浓缩路径，此处纯防御）。
  */
 export declare function summaryMaxTokensOut(declaredWindow: number): number;
+/** 桩行前缀（与 buildImageStub 产出同串；后闸/回放/断言共认的判别位）。 */
+export declare const D1_STUB_LINE_PREFIX = "[image pruned by dsh-argp";
+/** 浓缩指令点名句（辅助位；主权在确定性后闸）。仅当本次输入含桩行时追加——行关态
+ *  指令面逐字节现行（追加位=boot 行开 ∧ span 含图 U，二者皆无 ⇒ 零扰动）。 */
+export declare const D1_STUB_RULE = "- Image placeholder lines (lines starting with \"[image pruned by dsh-argp\") are load-bearing identity records: copy EVERY such line verbatim, exactly as many times as it appears, into the checkpoint (Critical Context section).";
+/**
+ * 后闸判据（决策 0 LLM 宪法）：输入桩行多重集逐枚**完整行**在产物（同前缀多枚按
+ * 计数核对）。缺失 ⇒ 调用方重试 1 次 ⇒ 终态放弃本段浓缩保留原文（写死上限）。
+ */
+export declare function d1StubsPreserved(out: string, lines: readonly string[]): boolean;

@@ -32,6 +32,9 @@ import { armImagePrune } from '../src/factor/image-prune-arm.ts'
 import { sessionEvents } from '../src/log-access.ts'
 import { IMAGE_STUB_MAX_CHARS, buildImageStub } from '../src/factor/image-projection.ts'
 import { estimateImageVisualTokens } from '../src/factor/image-prune.ts'
+import { D1_STUB_RULE, D1_STUB_LINE_PREFIX, ProseCondenser, d1StubsPreserved } from '../src/factor/prose-condenser.ts'
+import { classifyUaAtom } from '../src/factor/ua-input.ts'
+import type { Atom } from '../src/argp-types.ts'
 
 // ── S 系列：桩形单元锁（无引擎，纯函数）──────────────────────────────────────
 
@@ -180,6 +183,24 @@ test('N1 行关图剪步空转：零事件零扰动（含 open 轮/焦点轮在�
   assert.ok(!dump.includes('[image pruned by dsh-argp'), '行关日志零桩痕')
 })
 
+test('N2 行关 D1 探针门控：含图 U 仍 barrier ⇒ 首 run 破段、仅散点不浓缩零调用', async () => {
+  const { ctx, internals } = await bootD()
+  const session = await mkProseSess('c4-n2')
+  ;(internals as { bindSession(s: Session): void }).bindSession(session)
+  appendUserImg(session, '先看这张截图：' + '散'.repeat(100), 1)
+  appendGroupD(session, 1, 'c1', 'bash', '{"command":"ls"}', 'R1-' + 'out'.repeat(60))
+  appendUserD(session, '焦点轮：' + '焦'.repeat(100), 2)
+  appendGroupD(session, 2, 'c2', 'read', '{"file_path":"C:/Proj/z.ts"}', '焦点活体')
+  let calls = 0
+  const prose = new ProseCondenser(ctx, internals as never, {
+    focalTurns: 1,
+    complete: async () => { calls += 1; return '不该被调用的摘要' },
+  })
+  const result = await prose.condense(session, { provider: 't', model: 'm' }, 100)
+  assert.equal(result, null, '行关 ⇒ 图 U=barrier 破段 ⇒ 无整轮段不动作')
+  assert.equal(calls, 0, '行关零 LLM 调用（探针两字段缺席，字节红线由构造）')
+})
+
 test('O0 装臂：此后本进程全部行开态（c3 O0 同谱——节点 test 串行调度保证 N 系先跑完）', () => {
   armImagePrune()
 })
@@ -297,4 +318,178 @@ test('O1 compactIfNeeded 事务内图剪先于组剪：decide 见桩后面，日
     assert.ok(!JSON.stringify(face.data).includes('"image"'), '面形无 image 块（活体图不随事务存活于面）')
   }
   assert.ok(byCall.size === 2)
+})
+
+// ── D 系列：D1 摘要侧（设计稿 v5 §5，c4b 批；prose-condenser 直构+complete 注入）──
+
+const IMG_U_STUB = '[image pruned by dsh-argp, no read-only path is available for it — do not rerun the tool call, "scan.png" (800x600)]'
+
+async function bootD(): Promise<{ ctx: Context; internals: unknown }> {
+  const ctx = new Context()
+  await mountAgentLoopTestDependencies(ctx, { systemPrompt: { personaPrefix: 'c4 D lock' } })
+  await ctx.plugin(ArgpEngine, { engine: 'factor', windowTokens: 100, retainTokens: 50, recencyGuard: 0 } as never)
+  return { ctx, internals: ctx.compaction }
+}
+
+async function mkProseSess(id: string): Promise<Session> {
+  const session = await mkSession(id)
+  session.append('system/message', { content: 'prose persona' } as never, { surfaceOp: 'append' })
+  return session
+}
+
+function appendUserD(session: Session, text: string, turn: number): void {
+  session.append('user/message', {
+    ...createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }), turn,
+  } as never, { surfaceOp: 'append' })
+}
+
+function appendUserImg(session: Session, text: string, turn: number): void {
+  session.append('user/message', {
+    ...createUserMessage({
+      content: [
+        { type: 'text', text },
+        { type: 'image', attachment: { attachmentId: 'sha256:u1f1', name: 'scan.png', width: 800, height: 600, mediaType: 'image/png' } } as never,
+      ],
+      source: { kind: 'user' },
+    }), turn,
+  } as never, { surfaceOp: 'append' })
+}
+
+function appendGroupD(session: Session, turn: number, callId: string, tool: string, args: string, resultText: string): void {
+  session.append('assistant/message', {
+    stream: [], turn, step: 1,
+    message: createAssistantMessage({
+      source: { provider: 'test', model: 'test' },
+      content: [{ type: 'text', text: 'doing ' + tool + ' ' + callId }, { type: 'tool-call', id: callId, name: tool, arguments: args } as never],
+    }),
+  } as never, { surfaceOp: 'append' })
+  session.append('tool/call', { turn, callId, name: tool, arguments: args } as never)
+  session.append('tool/result', {
+    turn, step: 1,
+    message: {
+      role: 'user',
+      content: [{ type: 'tool-result', toolCallId: callId, content: [{ type: 'text', text: resultText }], isError: false }],
+      source: { kind: 'tool', callId }, id: 'm_' + callId,
+    },
+  } as never, { surfaceOp: 'append' })
+}
+
+function surfaceTexts(session: Session): string[] {
+  const events = sessionEvents(session) as unknown as Array<{ data?: Record<string, unknown> }>
+  return [...session.surface.nodes as readonly number[]].map(seq => {
+    const data = events[seq]?.data ?? {}
+    const raw = Array.isArray(data['content'])
+      ? data['content']
+      : Array.isArray((data['message'] as { content?: unknown[] } | undefined)?.content)
+        ? (data['message'] as { content: unknown[] }).content
+        : []
+    return (raw as Array<{ type?: string; text?: string }>).map(b => typeof b.text === 'string' ? b.text : '').join('')
+  })
+}
+
+function atomD(seq: number, turn: number, type: Atom['type'], text: string, toolCallIds: string[] = []): Atom {
+  return { id: seq, seq, type, turn, text, toolCallIds }
+}
+
+test('D1 classifyUaAtom 拆族分叉：U+图有文=textA；纯图无文=excluded；含 file/A/R 带图=barrier；form 闸优先', () => {
+  assert.equal(classifyUaAtom(atomD(1, 1, 'U', '看这张图'), { attachment: true, image: true }), 'textA')
+  assert.equal(classifyUaAtom(atomD(1, 1, 'U', ''), { attachment: true, image: true }), 'excluded', '纯图无文常驻不摘')
+  assert.equal(classifyUaAtom(atomD(1, 1, 'U', '  '), { attachment: true, image: true }), 'excluded', '空白文同纯图')
+  assert.equal(classifyUaAtom(atomD(1, 1, 'U', '图+件'), { attachment: true, image: true, file: true }), 'barrier', '含 file 的 U 不桩化')
+  assert.equal(classifyUaAtom(atomD(1, 1, 'A', 'final', []), { attachment: true, image: true }), 'barrier', 'A 侧带图维持 barrier（图会被摘要真吞，d1ImageU 显式限 U）')
+  assert.equal(classifyUaAtom(atomD(1, 1, 'R', 'out', ['c1']), { attachment: true, image: true }), 'barrier', 'R 侧图归图剪通道管')
+  assert.equal(classifyUaAtom(atomD(1, 1, 'U', 'relay 图'), { attachment: true, image: true, form: 'relay' }), 'excluded', 'form 二次浓缩禁令优先于 D1')
+  assert.equal(classifyUaAtom(atomD(1, 1, 'U', '件'), { attachment: true, file: true }), 'barrier', 'file-only 现行')
+  assert.equal(classifyUaAtom(atomD(1, 1, 'U', '无件'), { attachment: false }), 'textA', '无附件现行恒等')
+})
+
+test('D2 d1StubsPreserved 完整行多重集：同文多枚按计数；缺失即假', () => {
+  const a = IMG_U_STUB
+  const b = '[image pruned by dsh-argp, view it again with read_image(file_path="E:/x/b.png") rather than rerun the tool call, "b.png" (2x2)]'
+  assert.equal(d1StubsPreserved('前 ' + a + ' 中 ' + b + ' 尾', [a, b]), true)
+  assert.equal(d1StubsPreserved(a + '\n' + a, [a, a]), true, '同文两枚=两次出现')
+  assert.equal(d1StubsPreserved(a, [a, a]), false, '只出现一次不满足计数两')
+  assert.equal(d1StubsPreserved(b, [a]), false)
+  assert.equal(d1StubsPreserved('什么桩行都没有', [a]), false)
+  assert.equal(d1StubsPreserved('', []), true, '空多重集=闸恒开（行关/无图路径）')
+})
+
+test('D3 行开浓缩：U 原文+桩行入输入、指令点名桩行、产物含桩行 ⇒ 浓缩节点带桩落面', async () => {
+  const { ctx, internals } = await bootD()
+  const session = await mkProseSess('c4-d3')
+  ;(internals as { bindSession(s: Session): void }).bindSession(session)
+  appendUserImg(session, '先看这张截图：' + '散'.repeat(100), 1)
+  appendGroupD(session, 1, 'c1', 'bash', '{"command":"ls"}', 'R1-' + 'out'.repeat(60))
+  appendUserD(session, '焦点轮：' + '焦'.repeat(100), 2)
+  appendGroupD(session, 2, 'c2', 'read', '{"file_path":"C:/Proj/z.ts"}', '焦点活体')
+  let captured = ''
+  const prose = new ProseCondenser(ctx, internals as never, {
+    focalTurns: 1,
+    complete: async (_spec, prompt) => { captured = prompt; return '浓缩正文。\n' + IMG_U_STUB },
+  })
+  const result = await prose.condense(session, { provider: 't', model: 'm' }, 100)
+  assert.ok(result !== null, '含图 U 拆 barrier 后整轮段成立可浓缩')
+  assert.ok(captured.includes(IMG_U_STUB), '摘要输入原文后逐枚附路径桩行（回放侧）')
+  assert.ok(captured.includes('load-bearing identity records'), '指令点名句在场（辅助位）')
+  const cpText = surfaceTexts(session).find(t => t.startsWith('[散文压缩]'))
+  assert.ok(cpText !== undefined && cpText.includes(IMG_U_STUB), '浓缩产物=身份保留（桩行进 checkpoint）')
+})
+
+test('D3b host 形态：span 内 user image 块 → 桩 text 块原位替换，日志原件 image 块不动', async () => {
+  const { ctx, internals } = await bootD()
+  const session = await mkProseSess('c4-d3b')
+  ;(internals as { bindSession(s: Session): void }).bindSession(session)
+  appendUserImg(session, '看图：' + '散'.repeat(100), 1)
+  appendGroupD(session, 1, 'c1', 'bash', '{"command":"ls"}', 'R1-' + 'out'.repeat(60))
+  appendUserD(session, '焦点轮：' + '焦'.repeat(100), 2)
+  appendGroupD(session, 2, 'c2', 'read', '{"file_path":"C:/Proj/z.ts"}', '焦点活体')
+  let captured = ''
+  const prose = new ProseCondenser(ctx, internals as never, {
+    focalTurns: 1,
+    complete: async (_spec, prompt) => { captured = prompt; return '浓缩。\n' + IMG_U_STUB },
+  })
+  const result = await prose.condense(session, { provider: 't', model: 'm' }, 100, undefined, 0, { form: 'host' })
+  assert.ok(result !== null)
+  assert.ok(captured.includes(IMG_U_STUB), 'ctx 形态输入含桩 text 块（image 块替位）')
+  assert.ok(captured.includes('load-bearing identity records'))
+  assert.ok(!captured.includes('"attachmentId"'), '输入面无原始 image 块残留')
+})
+
+test('D4 后闸重试与终态放弃：产物丢桩行 ⇒ 重试恰 1 次仍缺 ⇒ 保留原文零发射', async () => {
+  const { ctx, internals } = await bootD()
+  const session = await mkProseSess('c4-d4')
+  ;(internals as { bindSession(s: Session): void }).bindSession(session)
+  appendUserImg(session, '看图：' + '散'.repeat(100), 1)
+  appendGroupD(session, 1, 'c1', 'bash', '{"command":"ls"}', 'R1-' + 'out'.repeat(60))
+  appendUserD(session, '焦点轮：' + '焦'.repeat(100), 2)
+  appendGroupD(session, 2, 'c2', 'read', '{"file_path":"C:/Proj/z.ts"}', '焦点活体')
+  const nodesBefore = (session.surface.nodes as readonly number[]).length
+  let calls = 0
+  const prose = new ProseCondenser(ctx, internals as never, {
+    focalTurns: 1,
+    complete: async () => { calls += 1; return '吞掉了桩行的摘要正文（永远吞）' },
+  })
+  const result = await prose.condense(session, { provider: 't', model: 'm' }, 100)
+  assert.equal(result, null, '终态=放弃本段浓缩保留原文')
+  assert.equal(calls, 2, '写死上限：首调+重试 1 次')
+  assert.equal((session.surface.nodes as readonly number[]).length, nodesBefore, '零发射零扰动')
+})
+
+test('D5 行开无图会话：指令面零追加、桩行零出现（非图路径逐字现行）', async () => {
+  const { ctx, internals } = await bootD()
+  const session = await mkProseSess('c4-d5')
+  ;(internals as { bindSession(s: Session): void }).bindSession(session)
+  appendUserD(session, '纯文任务：' + '散'.repeat(100), 1)
+  appendGroupD(session, 1, 'c1', 'bash', '{"command":"ls"}', 'R1-' + 'out'.repeat(60))
+  appendUserD(session, '焦点轮：' + '焦'.repeat(100), 2)
+  appendGroupD(session, 2, 'c2', 'read', '{"file_path":"C:/Proj/z.ts"}', '焦点活体')
+  let captured = ''
+  const prose = new ProseCondenser(ctx, internals as never, {
+    focalTurns: 1,
+    complete: async (_spec, prompt) => { captured = prompt; return '纯文浓缩正文。' },
+  })
+  const result = await prose.condense(session, { provider: 't', model: 'm' }, 100)
+  assert.ok(result !== null)
+  assert.ok(!captured.includes(D1_STUB_LINE_PREFIX), '无桩行')
+  assert.ok(!captured.includes(D1_STUB_RULE), '指令面无点名句（行开但无图 ⇒ 零追加）')
 })

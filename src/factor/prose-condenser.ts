@@ -35,7 +35,9 @@ import { pruneIntervals, type CompactionSummaryMeta, type PruneTxHost } from '..
 import type { Atom } from '../argp-types.ts'
 import { isFactorTombstoneText, isMergeableTombstoneText } from '../tombstone-text.js'
 import { classifyUaAtom, HOST_REINJECTED_FORMS, HOST_REINJECTED_KINDS, type HostReinjectedMode, type SummaryInputClass } from './ua-input.ts'
-import { hasAttachmentBlocks, STUB_PREFIX } from './factor-atoms.ts'
+import { hasAttachmentBlocks, hasFileBlocks, hasImageBlocks, STUB_PREFIX } from './factor-atoms.ts'
+import { isImagePruneArmed } from './image-prune-arm.ts'
+import { buildImageStub, collectImageBlocks, imagePathResolver, type ImagePathResolver } from './image-projection.ts'
 import { DEFAULT_FOCAL_TURNS, FACTOR_COMPACTED_MARKER, VOCAB_NOTE_MARKER } from '../constants.ts'
 import { DEFAULT_TOOLFACE_SHARE_THETA } from './dispatch.ts'
 import { liveBlendCharsPerToken } from '../budget.js'
@@ -155,11 +157,17 @@ export const CTX_COMPACTION_INSTRUCTION =
   'You are now acting as a compaction engine for this AI coding assistant. Condense the conversation ABOVE into a structured checkpoint that lets another model resume the work with no loss of essential context. The conversation above is the live routed transcript INCLUDING tool calls and tool outputs: do NOT transcribe tool output bodies — tool-level facts are recallable by label, so record only file paths, commands, decisions, and outcome-level results that the prose depends on.' +
   PROSE_INSTRUCTION_TAIL
 
-/** 事件读侧探针（同 ua-input 口径：source.form + source.kind + 附件块）。 */
+/** 事件读侧探针（同 ua-input 口径：source.form + source.kind + 附件块）。
+ *  image/file/imageStubs=**臂闸门控**的 D1 拆族原料（image-prune v5 §5）：行关态
+ *  恒缺席 ⇒ classify/回放/输入装配三消费位全部短路回现行字节。 */
 export interface ProseEventProbe {
   form?: string
   kind?: string
   attachment: boolean
+  image?: boolean
+  file?: boolean
+  /** U 含图原子的浓缩输入桩行（buildImageStub 单点逐枚；后闸逐字核对本多重集）。 */
+  imageStubs?: string[]
 }
 
 /**
@@ -511,32 +519,81 @@ export class ProseCondenser {
     const evictedSet = new Set<number>(plan.spanSeqs)
     // 旧 A 形态才需要重建 transcript；host 形态直接用路面消息（构建它就等于多扫一遍）。
     const spanMessages = hostForm ? [] : this.buildProseMessages(atoms, probes, surfaceSeqs, evictedSet, hrMode)
+    // D1 后闸原料（image-prune v5 §5，c4 批）：span 内 U 含图原子的桩行多重集
+    // （行关/无图 ⇒ 空数组 ⇒ 后闸恒不进，字节红线由构造）。
+    const spanStubs = this.spanImageStubs(atoms, probes, plan.spanSeqs)
     // 接管时输出预算用分派器给的剩余空间（仍封顶 PROSE_SUMMARY_MAX_TOKENS、保底 1024）；
     // 未授权（含手动 form:'host'）⇒ undefined，由 callLlmCtx 按 H5 标准式兜底。
     const outBudget = approved && dispatch?.maxOutputTokens !== undefined
       ? Math.max(1024, Math.min(PROSE_SUMMARY_MAX_TOKENS, dispatch.maxOutputTokens))
       : undefined
     // §G：host 形态 ⇒ 宿主同款上下文装配（热前缀逐字节复用）；否则旧 A 形态。
+    // D1 后闸（image-prune v5 §5，c4b 批）+ 终态分流搬入 summarizeAttempt（重试=同参
+    // 确定性再调用）；「失败方向永远少压」：桩行缺失 ⇒ 重试至多 1 次 ⇒ 终态放弃本段。
+    const attemptArgs = { session, spec, hostForm, spanMessages, probes, spanSeqs: plan.spanSeqs, outBudget, declaredWindow, signal, spanStubs, approved }
+    let seg = await this.summarizeAttempt(attemptArgs)
+    if (seg.kind === 'ok' && spanStubs.length > 0 && !d1StubsPreserved(seg.summary, spanStubs)) {
+      this.host.log.warn('[argp-factor-prose] D1 后闸：浓缩产物缺桩行（写死上限），重试 1 次')
+      seg = await this.summarizeAttempt(attemptArgs)
+      if (seg.kind === 'ok' && !d1StubsPreserved(seg.summary, spanStubs)) {
+        this.host.log.warn('[argp-factor-prose] D1 后闸重试仍缺桩行：放弃本段浓缩，保留原文')
+        return null
+      }
+    }
+    if (seg.kind !== 'ok') return null
+    const summary = seg.summary
+    const summaryMeta = seg.summaryMeta
+    // 发射：整轮段 1 区间 + 1 浓缩检查点。**不再逐原子指针**（用户裁定：召回走标签，
+    // 不走指针；partial 散点原样保留，避免产生任何 seq 指针墓碑）。
+    const atomsBySeq = new Map<number, Atom>(atoms.map(a => [a.seq, a]))
+    const intervals: { seqs: number[]; chars: number; atoms: Atom[] }[] = []
+    const tombstones: { type: 'user'; text: string }[] = []
+    const spanAtoms = plan.spanSeqs.map(s => atomsBySeq.get(s)).filter((a): a is Atom => a !== undefined)
+    const spanChars = plan.spanSeqs.reduce((sum, s) => sum + (atomsBySeq.get(s)?.text.length ?? 0), 0)
+    intervals.push({ seqs: [...plan.spanSeqs], chars: spanChars, atoms: spanAtoms })
+    tombstones.push({ type: 'user', text: proseCheckpointText(summary) })
+    this.host.log.info('[argp-factor-prose] 浓缩 ' + plan.spanSeqs.length + ' 整轮节点（' + spanChars
+      + ' chars）→ 单检查点；散点 ' + plan.partialSeqs.length + ' 个原样保留（无指针）；stop=' + plan.stopReason)
+    // 手动回执前导句（2026-12-07）：份额存在 ⇒ factor-prose 句带「工具内容占比 X%」前导；
+    // 自动路径不传 ⇒ 回执逐字节不变。
+    return pruneIntervals(this.host, session, intervals, intervals.length, false, tombstones, 'factor-prose', summaryMeta,
+      dispatch?.manualToolShare !== undefined ? { toolShare: dispatch.manualToolShare } : undefined)
+  }
+
+  /**
+   * 单次摘要腿（§G host 形态/旧 A 形态 + 终态分流 B1，自 condense 逐字搬入；D1 后闸
+   * 重试=同参确定性再调用，输入面无写入点故两次装配逐字节同形）。kind:'drop'=失败
+   * 保原文本轮不处置；外部取消 throw 向上传播（compactNow 契约：取消 ≠ 本轮不处置）。
+   */
+  private async summarizeAttempt(a: {
+    session: Session; spec: { provider: string; model: string }; hostForm: boolean
+    spanMessages: Message[]; probes: ReadonlyMap<number, ProseEventProbe>
+    spanSeqs: readonly number[]; outBudget: number | undefined; declaredWindow: number
+    signal: AbortSignal | undefined; spanStubs: readonly string[]; approved: boolean
+  }): Promise<{ kind: 'ok'; summary: string; summaryMeta?: CompactionSummaryMeta } | { kind: 'drop' }> {
+    // 提示词点名只是辅助（§5），主权在 d1StubsPreserved 后闸；行关/无图 ⇒ undefined
+    // ⇒ 指令面逐字节现行。
+    const extraRule = a.spanStubs.length > 0 ? D1_STUB_RULE : undefined
     let summary: string
     let summaryMeta: CompactionSummaryMeta | undefined
     // 终态 finish（宿主契约：超时/取消/provider 报错不抛异常，只发 finish chunk）。
     // 丢弃它会把四种失败塌缩成同一条“空摘要”，且会让取消被当成“本轮不处置”。
     let finish: PeratomLlmFinish | undefined
-    if (hostForm) {
-      const ctxInput = this.buildCtxInput(session, plan.spanSeqs)
+    if (a.hostForm) {
+      const ctxInput = this.buildCtxInput(a.session, a.spanSeqs, a.probes)
       // 路由（含 reasoningEffort 原值）全部取 header.config——与 agent 上一发同参数
       // 是前缀缓存复用的前提（2026-11-25 wire 实锤：同字节 body 在
       // reasoning_effort=null+流式 下读 0~2048 块，同值 medium 读 97.6%；low≠medium 不共享）。
       const specCtx = ctxInput.route?.provider !== undefined && ctxInput.route?.model !== undefined
         ? { provider: ctxInput.route.provider, model: ctxInput.route.model }
-        : spec
-      const llmOut = await this.callLlmCtx(specCtx, ctxInput, signal, outBudget, ctxInput.route?.reasoningEffort)
+        : a.spec
+      const llmOut = await this.callLlmCtx(specCtx, ctxInput, a.signal, a.outBudget, ctxInput.route?.reasoningEffort, extraRule)
       summary = llmOut.text
       finish = llmOut.finish
       if (llmOut.usage !== undefined) {
         summaryMeta = {
           provider: specCtx.provider, model: specCtx.model,
-          ...(outBudget !== undefined ? { maxTokens: outBudget } : {}),
+          ...(a.outBudget !== undefined ? { maxTokens: a.outBudget } : {}),
           usage: {
             inputTokens: llmOut.usage.promptTokens,
             outputTokens: llmOut.usage.completionTokens,
@@ -546,7 +603,7 @@ export class ProseCondenser {
           llmStreamCall: true,
         }
         // 手动的 host 形态也在这里落账单（approved 时 summaryMeta 已带 usage，不重复打）。
-        if (!approved) {
+        if (!a.approved) {
           const p = llmOut.usage.promptTokens
           const c = llmOut.usage.cacheReadTokens ?? 0
           this.host.log.info('[argp-factor-prose] 摘要调用 usage: prompt=' + p + ' cached=' + c
@@ -554,7 +611,7 @@ export class ProseCondenser {
         }
       }
     } else {
-      const legacy = await this.callLlm(spec, spanMessages, signal, declaredWindow, undefined)
+      const legacy = await this.callLlm(a.spec, a.spanMessages, a.signal, a.declaredWindow, undefined, extraRule)
       summary = legacy.text
       finish = legacy.finish
       // 旧 A 形态的账单可见性（2026-11-27 实测：手动 /compact 走这条，摘要请求
@@ -572,41 +629,27 @@ export class ProseCondenser {
     // 与 provider 报错按“保原文 + 明示原因”处置，不再统一报成“空摘要”。
     const verdict = classifyLlmFinish(finish)
     if (verdict.kind === 'aborted') {
-      if (signal?.aborted === true) signal.throwIfAborted()
+      if (a.signal?.aborted === true) a.signal.throwIfAborted()
       this.host.log.warn('[argp-factor-prose] 摘要调用超时（aborted finish，外部 signal 未取消）：保原文，本轮不处置')
-      return null
+      return { kind: 'drop' }
     }
     if (verdict.kind === 'error') {
       this.host.log.warn('[argp-factor-prose] 摘要调用失败（provider error'
         + (verdict.failure === undefined ? '' : '：' + verdict.failure) + '）：保原文，本轮不处置')
-      return null
+      return { kind: 'drop' }
     }
     if (verdict.kind === 'tool-calls') {
       this.host.log.warn('[argp-factor-prose] 摘要模型返回 tool-calls 而非文本（适配器只收 text-delta）：保原文，本轮不处置')
-      return null
+      return { kind: 'drop' }
     }
     if (verdict.kind === 'truncated') {
       this.host.log.warn('[argp-factor-prose] 摘要被 max-tokens 截断（checkpoint 可能不完整，' + summary.length + ' chars）')
     }
     if (summary.trim().length === 0) {
       this.host.log.warn('[argp-factor-prose] LLM 摘要空输出（保原文，本轮不浓缩）')
-      return null
+      return { kind: 'drop' }
     }
-    // 发射：整轮段 1 区间 + 1 浓缩检查点。**不再逐原子指针**（用户裁定：召回走标签，
-    // 不走指针；partial 散点原样保留，避免产生任何 seq 指针墓碑）。
-    const atomsBySeq = new Map<number, Atom>(atoms.map(a => [a.seq, a]))
-    const intervals: { seqs: number[]; chars: number; atoms: Atom[] }[] = []
-    const tombstones: { type: 'user'; text: string }[] = []
-    const spanAtoms = plan.spanSeqs.map(s => atomsBySeq.get(s)).filter((a): a is Atom => a !== undefined)
-    const spanChars = plan.spanSeqs.reduce((sum, s) => sum + (atomsBySeq.get(s)?.text.length ?? 0), 0)
-    intervals.push({ seqs: [...plan.spanSeqs], chars: spanChars, atoms: spanAtoms })
-    tombstones.push({ type: 'user', text: proseCheckpointText(summary) })
-    this.host.log.info('[argp-factor-prose] 浓缩 ' + plan.spanSeqs.length + ' 整轮节点（' + spanChars
-      + ' chars）→ 单检查点；散点 ' + plan.partialSeqs.length + ' 个原样保留（无指针）；stop=' + plan.stopReason)
-    // 手动回执前导句（2026-12-07）：份额存在 ⇒ factor-prose 句带「工具内容占比 X%」前导；
-    // 自动路径不传 ⇒ 回执逐字节不变。
-    return pruneIntervals(this.host, session, intervals, intervals.length, false, tombstones, 'factor-prose', summaryMeta,
-      dispatch?.manualToolShare !== undefined ? { toolShare: dispatch.manualToolShare } : undefined)
+    return { kind: 'ok', summary, ...(summaryMeta !== undefined ? { summaryMeta } : {}) }
   }
 
   /** 焦点轮数活读：宿主侧旋钮与 FactorEngine 同源（引擎构造期传 getter 到本类）。 */
@@ -665,6 +708,17 @@ export class ProseCondenser {
   private buildProbes(session: Session): Map<number, ProseEventProbe> {
     const events = sessionEvents(session) as unknown as Array<{ seq: number; data?: Record<string, unknown> }>
     const probes = new Map<number, ProseEventProbe>()
+    // D1 拆族原料（臂闸门控，boot 期静态）：行关 ⇒ 三字段恒缺席，本循环与现行逐字节
+    // 等价的 probe 面（字节红线由构造成立）。resolver=官方同款（与 c3 取文/c4 图剪
+    // 同形：attachments.imageHostPath + fs.processPathFromHostPath，缺席=无路径兜底桩）。
+    const d1 = isImagePruneArmed()
+    const resolve: ImagePathResolver = d1
+      ? imagePathResolver(
+        this.ctx.get('attachments') as { imageHostPath: (ref: Record<string, unknown>) => string | undefined } | undefined,
+        hp => (this.ctx.get('fs') as { processPathFromHostPath?: (p: string) => string | undefined } | undefined)
+          ?.processPathFromHostPath?.(hp),
+      )
+      : () => undefined
     for (const seq of session.surface.nodes as unknown as number[]) {
       const data = events[seq]?.data
       if (data === undefined) continue
@@ -672,13 +726,31 @@ export class ProseCondenser {
       // 附件判据与 factor 硬保护同源：递归 tool-result 嵌套 content（顶层扫会漏掉
       // R 里的 image/file，浓缩时附件被摘要吞掉）。
       const attachment = hasAttachmentBlocks(data)
-      probes.set(seq, {
+      const probe: ProseEventProbe = {
         form: typeof src?.form === 'string' ? src.form : undefined,
         kind: typeof src?.kind === 'string' ? src.kind : undefined,
         attachment,
-      })
+      }
+      if (d1) {
+        probe.image = hasImageBlocks(data)
+        probe.file = hasFileBlocks(data)
+        if (probe.image) probe.imageStubs = collectImageBlocks(data).map(b => buildImageStub(b, resolve))
+      }
+      probes.set(seq, probe)
     }
     return probes
+  }
+
+  /** span 内 U 含图原子的桩行多重集（D1 后闸判据原料；非 U/无图=空）。 */
+  private spanImageStubs(atoms: readonly Atom[], probes: ReadonlyMap<number, ProseEventProbe>, spanSeqs: readonly number[]): string[] {
+    const typeBySeq = new Map<number, Atom>(atoms.map(a => [a.seq, a]))
+    const out: string[] = []
+    for (const s of spanSeqs) {
+      if (typeBySeq.get(s)?.type !== 'U') continue
+      const stubs = probes.get(s)?.imageStubs
+      if (stubs !== undefined) out.push(...stubs)
+    }
+    return out
   }
 
   /** open turn 首节点 seq（detectOpenTurn 的位置版：日志尾向前找最近 turn/start）。 */
@@ -772,7 +844,12 @@ export class ProseCondenser {
       const probe = probes.get(seq) ?? { attachment: false }
       if (classifyUaAtom(atom, probe, hostReinjected) !== 'textA') continue
       if (atom.type === 'U') {
-        messages.push(createUserMessage({ content: [{ type: 'text', text: 'U: ' + atom.text }], source: { kind: 'user' } }))
+        // D1（image-prune v5 §5）：含图 U 的摘要输入在原文后逐枚附**路径桩行**
+        // （buildImageStub 单点，与 tool 剪桩同函数）——摘要产物以桩行保留图片身份，
+        // 后闸逐字核对；日志原件永不动。行关态 imageStubs 缺席 ⇒ 逐字现行。
+        const stubs = probe.imageStubs
+        const body = stubs !== undefined && stubs.length > 0 ? atom.text + '\n' + stubs.join('\n') : atom.text
+        messages.push(createUserMessage({ content: [{ type: 'text', text: 'U: ' + body }], source: { kind: 'user' } }))
       } else if (atom.type === 'A') {
         messages.push(createAssistantMessage({
           source: { provider: 'argp-prose', model: 'condense-replay' },
@@ -783,7 +860,8 @@ export class ProseCondenser {
     return messages
   }
 
-  private async callLlm(spec: { provider: string; model: string }, spanMessages: Message[], signal?: AbortSignal, declaredWindow = 0, maxOutTokens?: number): Promise<{ text: string; usage?: { promptTokens: number; completionTokens: number; cacheReadTokens?: number }; finish?: PeratomLlmFinish }> {
+  private async callLlm(spec: { provider: string; model: string }, spanMessages: Message[], signal?: AbortSignal, declaredWindow = 0, maxOutTokens?: number, extraRule?: string): Promise<{ text: string; usage?: { promptTokens: number; completionTokens: number; cacheReadTokens?: number }; finish?: PeratomLlmFinish }> {
+    const instruction = PROSE_COMPACTION_INSTRUCTION + (extraRule !== undefined ? '\n' + extraRule : '')
     if (this.cfg.complete !== undefined) {
       // 测试注入形：span 栈平铺进 prompt（形状同构：前缀 replay + 尾部指令）。
       // 行内标记（U:/A:）已在 buildProseMessages 写入文本，此处不再叠角色前缀。
@@ -791,9 +869,9 @@ export class ProseCondenser {
         const blocks = (m as unknown as { content?: ReadonlyArray<{ type?: string; text?: string }> }).content ?? []
         return blocks.map(b => typeof b.text === 'string' ? b.text : '').join('')
       }).join('\n')
-      return { text: await this.cfg.complete(spec, flat + '\n\n' + PROSE_COMPACTION_INSTRUCTION, this.cfg.llmTimeoutMs) }
+      return { text: await this.cfg.complete(spec, flat + '\n\n' + instruction, this.cfg.llmTimeoutMs) }
     }
-    return await completeViaDshLlm(this.ctx, spec, PROSE_COMPACTION_INSTRUCTION, this.cfg.llmTimeoutMs,
+    return await completeViaDshLlm(this.ctx, spec, instruction, this.cfg.llmTimeoutMs,
       spanMessages, undefined, signal, maxOutTokens ?? summaryMaxTokensOut(declaredWindow))
   }
 
@@ -807,7 +885,7 @@ export class ProseCondenser {
    * 1 块；头原子入队后 @102 形态 cache=24576/25283）。
    * 驱逐集合仍只有 spanSeqs——入队≠驱逐。
    */
-  private buildCtxInput(session: Session, spanSeqs: readonly number[]): {
+  private buildCtxInput(session: Session, spanSeqs: readonly number[], probes: ReadonlyMap<number, ProseEventProbe>): {
     messages: Message[]
     tools?: ToolSchema[]
     route?: { provider?: string; model?: string; reasoningEffort?: string }
@@ -831,7 +909,14 @@ export class ProseCondenser {
       const seq = node as number
       if (seq > spanEnd) break
       const m = deriveSafe(seq)
-      if (m !== null) msgs.push(m)
+      if (m === null) continue
+      // D1（image-prune v5 §5）：**span 内**（=将驱逐域，头部逐字节前缀不动 ⇒ 热缓存
+      // 只让到 span 起点）含图 U 的 image 块 → 桩 text 块原位替换（同 buildProseMessages
+      // 桩源同序）。行关态 imageStubs 缺席 ⇒ 消息逐字原样（缓存面零扰动）。
+      const stubs = probes.get(seq)?.imageStubs
+      msgs.push(stubs !== undefined && stubs.length > 0 && (m as { role?: string }).role === 'user'
+        ? applyImageStubs(m, stubs)
+        : m)
     }
     const tools = header?.tools
     const route = header?.config
@@ -851,16 +936,18 @@ export class ProseCondenser {
     signal: AbortSignal | undefined,
     maxOutTokens: number | undefined,
     reasoningEffort?: string,
+    extraRule?: string,
   ): Promise<{ text: string; usage?: { promptTokens: number; completionTokens: number; cacheReadTokens?: number }; finish?: PeratomLlmFinish }> {
+    const instruction = CTX_COMPACTION_INSTRUCTION + (extraRule !== undefined ? '\n' + extraRule : '')
     if (this.cfg.complete !== undefined) {
       const flat = input.messages.map(m => {
         const blocks = (m as unknown as { content?: ReadonlyArray<{ type?: string; text?: string }> }).content ?? []
         return blocks.map(b => typeof b.text === 'string' ? b.text : '').join('')
       }).join('\n')
-      const text = await this.cfg.complete(spec, flat + '\n\n' + CTX_COMPACTION_INSTRUCTION, this.cfg.llmTimeoutMs)
+      const text = await this.cfg.complete(spec, flat + '\n\n' + instruction, this.cfg.llmTimeoutMs)
       return { text }
     }
-    const r = await completeViaDshLlm(this.ctx, spec, CTX_COMPACTION_INSTRUCTION, this.cfg.llmTimeoutMs,
+    const r = await completeViaDshLlm(this.ctx, spec, instruction, this.cfg.llmTimeoutMs,
       input.messages, input.tools, signal, maxOutTokens, reasoningEffort)
     return {
       text: r.text,
@@ -891,6 +978,52 @@ export class ProseCondenser {
 export function summaryMaxTokensOut(declaredWindow: number): number {
   if (declaredWindow <= 0) return PROSE_SUMMARY_MAX_TOKENS
   return Math.max(1024, Math.min(PROSE_SUMMARY_MAX_TOKENS, Math.floor(declaredWindow * 0.2) - PROSE_INSTRUCTION_TOKEN_RESERVE))
+}
+
+// ── D1 摘要侧（image-prune 设计稿 v5 §5，c4b 批）─────────────────────────────
+
+/** 桩行前缀（与 buildImageStub 产出同串；后闸/回放/断言共认的判别位）。 */
+export const D1_STUB_LINE_PREFIX = '[image pruned by dsh-argp'
+
+/** 浓缩指令点名句（辅助位；主权在确定性后闸）。仅当本次输入含桩行时追加——行关态
+ *  指令面逐字节现行（追加位=boot 行开 ∧ span 含图 U，二者皆无 ⇒ 零扰动）。 */
+export const D1_STUB_RULE =
+  '- Image placeholder lines (lines starting with "[image pruned by dsh-argp") are load-bearing identity records: copy EVERY such line verbatim, exactly as many times as it appears, into the checkpoint (Critical Context section).'
+
+/**
+ * 后闸判据（决策 0 LLM 宪法）：输入桩行多重集逐枚**完整行**在产物（同前缀多枚按
+ * 计数核对）。缺失 ⇒ 调用方重试 1 次 ⇒ 终态放弃本段浓缩保留原文（写死上限）。
+ */
+export function d1StubsPreserved(out: string, lines: readonly string[]): boolean {
+  const need = new Map<string, number>()
+  for (const l of lines) need.set(l, (need.get(l) ?? 0) + 1)
+  for (const [line, want] of need) {
+    let have = 0
+    let idx = out.indexOf(line)
+    while (idx >= 0) {
+      have += 1
+      idx = out.indexOf(line, idx + line.length)
+    }
+    if (have < want) return false
+  }
+  return true
+}
+
+/** user 消息的 image 块 → 桩 text 块原位替换（展示序逐枚消费，块位保留；克隆返回，
+ *  日志/derive 原件不动——D1 只改喂给摘要的输入形）。 */
+function applyImageStubs(m: Message, stubs: readonly string[]): Message {
+  const content = (m as unknown as { content?: unknown }).content
+  if (!Array.isArray(content)) return m
+  let i = 0
+  const next = (content as unknown[]).map(b => {
+    if (i < stubs.length && (b as { type?: string } | null)?.type === 'image') {
+      const stub = stubs[i] as string
+      i += 1
+      return { type: 'text', text: stub }
+    }
+    return b
+  })
+  return { ...(m as unknown as Record<string, unknown>), content: next } as unknown as Message
 }
 
 // 2026-11-13 用户裁定：散文侧不再产生部分散点的 seq 指针墓碑（召回走标签，不走指针）；

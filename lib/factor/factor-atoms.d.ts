@@ -51,6 +51,10 @@ export declare function hasAttachmentBlocks(data: unknown): boolean;
  *  hasAttachmentBlocks 顶替（file 会把 attachment:file 预留位提前弄脏；
  *  image-prune 设计稿 §11.2 P0-② 纪律）。 */
 export declare function hasImageBlocks(data: unknown): boolean;
+/** 事件 data 内是否有 **file** 附件块（递归同域；file 专属——image 不算）。
+ *  D1 barrier 拆族（image-prune v5 §5）需要 image/file 独立事实，hasAttachmentBlocks
+ *  合并布尔不够；三兄弟判据同形同域（§11.2 单源纪律）。 */
+export declare function hasFileBlocks(data: unknown): boolean;
 /** 桩 R 文本前缀（engine.stubText 产出）：日志驱动贴标的排除判据。 */
 export declare const STUB_PREFIX = "[\u5DF2\u526A\u00B7\u56E0\u5B50]";
 /**

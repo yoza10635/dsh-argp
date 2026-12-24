@@ -18,6 +18,11 @@ export interface UaEventProbe {
   kind?: string
   /** 内容含 image/file 块 ⇒ barrier（浓缩不吃附件，且切断段）。 */
   attachment: boolean
+  /** 图专属事实（image-prune v5 §5 D1 拆族原料；由构造处**臂闸门控**扫描产出——
+   *  行关态恒缺席 ⇒ 分类逐字节恒等现行）。 */
+  image?: boolean
+  /** file 专属事实（同上；含 file 的 U 不享 D1 解禁——file 不桩化）。 */
+  file?: boolean
 }
 
 /** 已浓缩形态（二次浓缩禁令；与 constants.DEFAULT_SKIP_CONTEXT_FORMS 同名单）。 */
@@ -51,7 +56,12 @@ export function classifyUaAtom(
   if (atom.type === 'X') return 'excluded'
   // 已浓缩的 U-info 聚合副本（sourceSeq 即识别判据）：禁二次浓缩。
   if (atom.type === 'U' && atom.sourceSeq !== undefined) return 'excluded'
-  if (probe.attachment) return 'barrier'
+  // D1 barrier 拆族（image-prune v5 §5，c4 批）：**显式限定 atom.type === 'U'** ∧
+  // 不含 file——A 侧带图维持 barrier（A 的图会被摘要真吞），R 侧图归图剪通道管亦
+  // barrier，含 file 的 U 不桩化亦 barrier。probe.image/file 由构造处（buildProbes）
+  // 臂闸门控产出——行关态两字段恒缺席 ⇒ 本分叉短路回现行 barrier，字节零漂移。
+  const d1ImageU = atom.type === 'U' && probe.image === true && probe.file !== true
+  if (probe.attachment && !d1ImageU) return 'barrier'
   if (atom.type === 'U') {
     if (probe.form !== undefined && SKIP_SUMMARY_FORMS.includes(probe.form)) return 'excluded'
     if (hostReinjected === 'exclude') {
@@ -60,6 +70,11 @@ export function classifyUaAtom(
       if (probe.form !== undefined && HOST_REINJECTED_FORMS.includes(probe.form)) return 'excluded'
       if (probe.kind !== undefined && HOST_REINJECTED_KINDS.includes(probe.kind)) return 'excluded'
     }
+    // 纯图无文 U（eventTextOf 只认 text/tool-call/tool-result-text ⇒ 此类原子
+    // atom.text===''，五轮 P1-② 已代核）：显式 excluded 向=**常驻不摘**（至宿主
+    // offload 接管，设计固有盲区如实披露）——落 textA 会进 proseCharsAll 度量与
+    // 回放，与常驻语义矛盾（image-prune v5 §5）。
+    if (d1ImageU && atom.text.trim() === '') return 'excluded'
     return 'textA'
   }
   if (atom.type === 'A') return atom.toolCallIds.length > 0 ? 'toolCallA' : 'textA'
