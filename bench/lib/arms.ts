@@ -385,14 +385,24 @@ export async function mountCompactionArm(ctx: Context, arm: Arm, profile: Pressu
     }
   }
   await ctx.plugin(BasicCompactionEngine, {
-    // Basic 阈值 = min(W×ratio, W−max−headroom)，与 meter.measure 的 totalTokens（真实
-    // usage 锚读数）比较——ratio 取 egressLine/W 使越线值 = B/C 线（W−摘要输出预留）的
-    // 真实 token 值；retain 仍按 meter 单位换算（selectCompactableRange 逐节点累计的是
-    // meter 价节点）。maxTokens = 摘要输出预算（与触发线的预留同源，token-estimate.ts）。
+    // Basic 阈值（0.4.0 起）= min(W×ratio, W−headroom)，与 meter.measure 的 totalTokens
+    // （真实 usage 锚读数）比较——ratio 取 egressLine/W 使越线值 = B/C 线（W−摘要输出
+    // 预留）的真实 token 值；retain 仍按 meter 单位换算（selectCompactableRange 逐节点
+    // 累计的是 meter 价节点）。maxTokens = 摘要输出预算（与触发线的预留同源，
+    // token-estimate.ts）。
     thresholdRatio: profile.egressLineTokens / profile.windowTokens,
+    // 0.4.0 缺省 retainTail=false（尾窗保留改为 quote 近话模型），本基准的保留几何
+    // 是显式尾窗 retainTokens（宿主旧缺省形）——不锁则 retainTokens 被忽略、C/C+
+    // 保留面与历史测量不可比。
+    retainTail: true,
     retainTokens: Math.round(profile.retainTokens / METER_TO_REAL),
     headroomTokens: profile.headroomTokens,
     maxTokens: summaryOutputReserve(profile.windowTokens),
+    // 0.4.0 新增 minSummaryTokens（缺省 min(16384, maxTokens)）对触发点的摘要出参
+    // 空间设闸；bench 用 16K 玩具窗 + 脚本化摘要，该闸的前提（真摘要模型满窗）不成立，
+    // 缺省值会令 TargetPressureConfigError 静默跳过全部自动压缩（2026-12-27 首跑实锤）。
+    // 显式置 1 = 关闭该 sanity 闸，保住上面预注册的触发线不变。
+    minSummaryTokens: 1,
   })
   if (arm === 'C+') {
     return {

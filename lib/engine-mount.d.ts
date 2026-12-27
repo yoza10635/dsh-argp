@@ -7,7 +7,8 @@
  *      + 钳制双闸门判定（只写标志）/ max-tokens 触发臂（TRG-21 三形消歧，
  *      只写标志＋plateau 经 §A 降档）/ 溢出重试计数复位；
  *   ② agent/status —— idle 复位重试计数；
- *   ③ agent/request-error —— 思考义务 400 自愈 / observedCap 学习 / 溢出恢复事务；
+ *   ③ agent/request-error（0.3.x）/ agent/request-finish（0.4.x）—— 思考义务 400
+ *      自愈 / observedCap 学习 / 溢出恢复事务；
  *   ④ agent/request —— 声明输出预算捕获（钳制护栏判据的 L2 半）；
  *   ⑤ agent/pre-step —— 五步序与互斥（B2-2 拆出 `engine-trigger.ts`，本文件末尾
  *      委托注册——注册顺序=原构造器顺序不变）。

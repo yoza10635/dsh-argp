@@ -88,19 +88,32 @@ function appendGroup(session: Session, turn: number, step: number, callId: strin
   session.append('step/end', { turn, step } as never)
 }
 
-/** 宿主同形驱动：agentEvents 融合 agent ⇒ ctx.waterfall，terminal=()=>undefined（next 面）。 */
+/** 宿主同形驱动：agentEvents 融合 agent ⇒ ctx.waterfall，terminal=()=>undefined（next 面）。
+ *  双代事件名各驱一次（0.3.x=request-error / 0.4.x=request-finish）：宿主只认自己那代，
+ *  另一代零监听器 ⇒ 走 terminal 返回 undefined，两代互不干扰；取先命中的非 undefined
+ *  动作作断言面。 */
 async function fireRequestError(
   ctx: Context, agent: unknown,
   failure: { code?: string; message: string },
 ): Promise<unknown> {
-  return agentEvents(ctx as never, agent as never).waterfall(
+  const bus = agentEvents(ctx as never, agent as never) as unknown as {
+    waterfall: (name: string, payload: unknown, terminal: () => Promise<unknown>) => Promise<unknown>
+  }
+  const signal = new AbortController().signal
+  const legacy = await bus.waterfall(
     'agent/request-error',
+    { turn: 9, step: 1, provider: 'test', failure, retryPolicy: undefined, signal },
+    () => Promise.resolve(undefined),
+  )
+  const modern = await bus.waterfall(
+    'agent/request-finish',
     {
-      turn: 9, step: 1, provider: 'test', failure: failure as never, retryPolicy: undefined,
-      signal: new AbortController().signal,
+      turn: 9, step: 1, attemptId: 'attempt-1', config: { provider: 'test', model: 'test' },
+      reason: { kind: 'error', failure }, startTime: 0, endTime: 1, retryPolicy: undefined, signal,
     },
     () => Promise.resolve(undefined),
   )
+  return legacy ?? modern
 }
 
 const OVERFLOW_MSG = 'pi-ai detected context overflow: this request would exceed the model context window.'

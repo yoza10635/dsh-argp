@@ -7,7 +7,8 @@
  *      + 钳制双闸门判定（只写标志）/ max-tokens 触发臂（TRG-21 三形消歧，
  *      只写标志＋plateau 经 §A 降档）/ 溢出重试计数复位；
  *   ② agent/status —— idle 复位重试计数；
- *   ③ agent/request-error —— 思考义务 400 自愈 / observedCap 学习 / 溢出恢复事务；
+ *   ③ agent/request-error（0.3.x）/ agent/request-finish（0.4.x）—— 思考义务 400
+ *      自愈 / observedCap 学习 / 溢出恢复事务；
  *   ④ agent/request —— 声明输出预算捕获（钳制护栏判据的 L2 半）；
  *   ⑤ agent/pre-step —— 五步序与互斥（B2-2 拆出 `engine-trigger.ts`，本文件末尾
  *      委托注册——注册顺序=原构造器顺序不变）。
@@ -22,7 +23,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { CompactionAgentContext, CompactionResult, CompactionTrigger } from '@deepseek-ai/dsh-compaction'
 import { CONTEXT_WINDOW_EXCEEDED_CODE, isContextWindowExceededError } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
-import type { Agent, RequestErrorAction } from '@deepseek-ai/dsh-agent'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { turnOf } from './log-access.js'
 import { isForeignCompactionId } from './preset-guard.js'
 import { clampGateVerdict, clampStopReasonOf } from './clamp-gate.js'
@@ -258,10 +259,17 @@ export function installEngineHooks(ctx: Context, host: EngineHooksHost): void {
   // token 数）时，强制剪枝并把请求重发出去。识别靠 LlmFailure.code ——
   // provider 特定错误（DeepSeek 的 {"type":"exceed_context_size_error"}）由
   // dsh-llm 适配器归一化到该稳定码。
-  ctx.on('agent/request-error', async (
-    { agent, failure, signal },
-    next,
-  ): Promise<RequestErrorAction> => {
+  // 宿主代际差（2026-12-27 适配批）：0.3.x 发 `agent/request-error`（仅失败时）；
+  // 0.4.x 并入 `agent/request-finish`（每次尝试完成都发，含成功腿），失败挂在
+  // `reason.kind='error'|'aborted'` 的 `reason.failure`。cordis 的 `on` 按字符串键
+  // 注册、不校验事件名（不存在的名字永不触发），两代 retry action 又同为
+  // `{kind:'retry'}` 结构形 ⇒ 双挂即同时支持 0.3.x/0.4.x，运行时无版本分支。
+  const recoverFromRequestFailure = async (
+    agent: Agent,
+    failure: { code?: string; message: string },
+    signal: AbortSignal,
+    next: () => Promise<{ kind: 'retry' } | undefined>,
+  ): Promise<{ kind: 'retry' } | undefined> => {
     // 思考义务自愈（2026-12-07 批）：官方文档要求跨轮 reasoning_content 必须回传，
     // 当前实测不执法（P/R/Q/T/N 探针组全 200）；若端点改天执法 ⇒ 认签名 ⇒ 本会话翻
     // **桩模式**并重发（桩非空且逐枚唯一，非空判据 Q1-Q4 实锤够用；开轮侧本就只出
@@ -356,6 +364,29 @@ export function installEngineHooks(ctx: Context, host: EngineHooksHost): void {
     host.consumeThinkingHide(session)
     host.overflowRetries.set(agent, retries + 1)
     return { kind: 'retry' }
+  }
+  const onLoose = ctx.on.bind(ctx) as unknown as (
+    name: string,
+    listener: (...args: never[]) => unknown,
+  ) => void
+  onLoose('agent/request-error', (
+    { agent, failure, signal }: {
+      agent: Agent
+      failure: { code?: string; message: string }
+      signal: AbortSignal
+    },
+    next: () => Promise<{ kind: 'retry' } | undefined>,
+  ) => recoverFromRequestFailure(agent, failure, signal, next))
+  onLoose('agent/request-finish', (
+    { agent, reason, signal }: {
+      agent: Agent
+      reason: { kind: string; failure?: { code?: string; message: string } }
+      signal: AbortSignal
+    },
+    next: () => Promise<{ kind: 'retry' } | undefined>,
+  ) => {
+    if (reason.kind !== 'error' && reason.kind !== 'aborted') return next()
+    return recoverFromRequestFailure(agent, reason.failure ?? { message: '' }, signal, next)
   })
   // 本次请求声明的输出预算（L2 判据的一半）。只读 waterfall：不改配置，仅记录，供
   // assistant/message 落账时区分"输出被**外部**钳制"与"模型自己写满预算"。
