@@ -18,8 +18,8 @@
   {
     "id": "EV1 摘「在轮 recall 不进剪序」守卫（等价变异登记，论证见 factor-eviction-p6iii 头注）",
     "file": "src/factor/engine.ts",
-    "from": "if (inOpenTurn && isRecallTool(input.tool)) continue",
-    "to": "if (false && inOpenTurn && isRecallTool(input.tool)) continue",
+    "from": "if (inOpenTurn && isRecallViewTool(input.tool)) continue",
+    "to": "if (false && inOpenTurn && isRecallViewTool(input.tool)) continue",
     "expectTest": "test/factor-eviction-p6iii.test.ts",
     "expectCase": "T1 召回对轮闭合后进剪序",
     "expectKill": false
