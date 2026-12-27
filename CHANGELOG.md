@@ -6,7 +6,25 @@
 
 > **2.0.0 说明**：1.x 图引擎已退役，老方案冻结在 npm `1.11.2`（tag `v1.11.2`）。2.x 只维护 factor 引擎；老 profile 的 graph 旋钮宽容读 + 告警忽略。
 
+## [2.7.1] - 2026-12-27（patch：宿主兼容面收窄到 0.4 单线——preset 快照按 0.4.0-rc.1 重生成，2.7.0 的双代声明在 preset 面不成立）
+
+> **版本号记账注**：2.7.0 已发布（tag `v2.7.0`、npm `latest`）⇒ 下一可用号 **2.7.1**。口径裁定：本版按 **patch**——无新契约无新配置面，改的是兼容声明与 preset 快照数据；但它同时是对 0.3 宿主「从声称兼容到明确不兼容」的声明面收紧，故记账注写在此处而非只躺在 `### Changed` 里。
+
+### Changed
+- **宿主兼容面收窄到 0.4 单线**：`engines.dsh` 由 `>=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0` 收为 `>=0.4.0-rc.1 <0.5.0-0`，7 枚 `@deepseek-ai/dsh-*` peer 由 `^0.3.0-rc.1 || ^0.4.0-rc.1` 收为 `^0.4.0-rc.1`（cordis `^4.2.0`、schemastery `^3.20.0` 不动）。
+- **preset 快照按 0.4.0-rc.1 重生成**：`cordis.patch.yml` 尾部 GENERATED 段以 `dsh-v0.4.0-rc.1` 出厂 `standard / cordis / ptc` 三枚 preset 为基线整段重生成。0.4 形与 0.3 形结构互斥：`delegation` 组摊平到顶层（`tool-subagent-control` / `tool-subagent` 由组内 8 空格变顶层 6 空格、config 缩进 10 空格）、新增 `progress-updates` 行、`dsh-tool-workflow` / `dsh-workflow-ptc` 退役。`test/preset-patch-entries.test.ts` 的缩进锁与幽灵键锁随 0.4 形校准。
+
+### Fixed
+- **2.7.0 的「双代兼容」声明在 preset 面不成立（`Preset drift` 闸红）**：2.7.0 只改了事件面（`agent/request-error` / `agent/request-finish` 双面注册）与 peer/engines 声明，GENERATED 快照仍是 0.3 形——`@deepseek-ai/dsh` `dist-tags.next` 切到 0.4.0-rc.1 后 `Preset drift` 判红（push 检查面 4 项中唯一红项）。preset 快照是行特定的：两线出厂 preset 结构互斥，一份静态快照无法同时服务两线，与其留一份对 0.4 错误的快照，不如收窄到 0.4 单线并重生成。2.7.0 在 npm 标 deprecated 指向本版。
+
+### 提示
+- **0.4 宿主**：装 `dsh-argp@2.7.1`（宿主 `@deepseek-ai/dsh@next` = 0.4.0-rc.1）。
+- **0.3 宿主**：本版起不在兼容域，宿主 loader 会**静默跳过**插件。2.7.0 是 0.3 线最后可用版（其 preset 快照对齐 0.3），但它对 0.4 漂移、已标 deprecated；0.3 线要么停在 2.7.0，要么随宿主升 0.4。
+- 配置面零变化：无新旋钮、无 env 语义变更、历史会话 append-only 不受影响。
+
 ## [2.7.0] - 2026-12-27（minor：宿主 0.4.0-rc.1 双代兼容＋image-prune 图剪基础设施（灰度缺省关）＋attachment:image 结构标签＋归因桩可得性语＋review 六项修复）
+
+> **〔2026-12-27 勘误〕** 本节「双代兼容」只在**事件面**成立；GENERATED preset 快照仍为 0.3 形，对 0.4.0-rc.1 漂移（`Preset drift` 闸红）。2.7.1 收窄 0.4 单线并重生成快照，见 `[2.7.1]`。
 
 > **版本号记账注**：2.6.0 已发布（tag `v2.6.0`、npm `latest`）⇒ 下一可用号 **2.7.0**。口径裁定：本版按 **minor**——新增宿主 0.4.0-rc.1 兼容面（peer/engines 扩双代）、attachment:image 标签档（`list_labels` 可扫 attachment 类别）、image-prune 图剪基础设施（灰度子组件行，缺省关、不入发布 bundle）；无破坏性变更（0.3.x 存量配置纯增量、env 语义与层级优先级不变）。
 

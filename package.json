@@ -1,6 +1,6 @@
 {
   "name": "dsh-argp",
-  "version": "2.7.0",
+  "version": "2.7.1",
   "main": "./lib/index.js",
   "exports": {
     ".": "./lib/index.js",
@@ -26,7 +26,7 @@
   "type": "module",
   "engines": {
     "node": "^24.22.3 || >=26.13.1",
-    "dsh": ">=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0"
+    "dsh": ">=0.4.0-rc.1 <0.5.0-0"
   },
   "description": "Factor context compaction for DeepSeek Harness (dsh): deterministic label-addressed eviction of tool results (0-LLM), prose condensation as the only LLM path (transaction-only, decision-table-gated), and an egress gate that never sends a request that would necessarily overflow. Everything evicted stays in the append-only log and comes back verbatim by label. 剪枝确定、遗忘可撤销。",
   "keywords": [
@@ -106,13 +106,13 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.2.0",
-    "@deepseek-ai/dsh-agent": "^0.3.0-rc.1 || ^0.4.0-rc.1",
-    "@deepseek-ai/dsh-commands": "^0.3.0-rc.1 || ^0.4.0-rc.1",
-    "@deepseek-ai/dsh-compaction": "^0.3.0-rc.1 || ^0.4.0-rc.1",
-    "@deepseek-ai/dsh-llm": "^0.3.0-rc.1 || ^0.4.0-rc.1",
-    "@deepseek-ai/dsh-session": "^0.3.0-rc.1 || ^0.4.0-rc.1",
-    "@deepseek-ai/dsh-session-store": "^0.3.0-rc.1 || ^0.4.0-rc.1",
-    "@deepseek-ai/dsh-tools": "^0.3.0-rc.1 || ^0.4.0-rc.1",
+    "@deepseek-ai/dsh-agent": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-commands": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-compaction": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-llm": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-session": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-session-store": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-tools": "^0.4.0-rc.1",
     "@deepseek-ai/schemastery": "^3.20.0"
   },
   "devDependencies": {

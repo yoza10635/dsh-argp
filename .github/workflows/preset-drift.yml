@@ -5,12 +5,15 @@
 # 0.2 线包名 ⇒ 0.3 宿主上 standard/PTC 整枚 broken——旧钉 dsh-v0.2.3-alpha.2 让本闸
 # 在换线后持续判绿、真机线静默坏，即本文件基线失配的代价）。
 # 只检测不自动改：重生成是人工裁决动作（防把新幽灵键/毒子路径烤进包里）。
-# 【2.5.1 基线换轨】基线 = npm `@deepseek-ai/dsh` dist-tags.next——0.3 支持线经 next
-# 频道发布、latest 仍是 0.2.2-rc.5，「稳定频道用户」教义随换线批失效：插件装进 0.2
-# 宿主本就撞 engines/peer 墙（engines.dsh >=0.3.0-rc.1 <0.4.0-0），我们真实用户手里的
-# 宿主 = next 频道版；next 每发 0.3.x（全在 peer 接受域）漂移都是真信号，非前瞻淹没
-# （alpha 频道仍属前瞻，看上游用 workflow_dispatch 的 ref 输入）。0.3 线落 latest 后
-# 两 tag 合一，本式子自然过渡；若宿主停发 dsh-v* tag 则红在 clone 上，人工处理。
+# 【2.5.1 基线换轨】基线 = npm `@deepseek-ai/dsh` dist-tags.next——0.4 支持线经 next
+# 频道发布、latest 仍是 0.3.0-rc.5，「稳定频道用户」教义随换线批失效：插件装进 next
+# 域外宿主本就撞 engines/peer 墙（2.7.1 起 engines.dsh >=0.4.0-rc.1 <0.5.0-0），我们
+# 真实用户手里的宿主 = next 频道版；next 每发 0.4.x（全在 peer 接受域）漂移都是真信号，
+# 非前瞻淹没（alpha 频道仍属前瞻，看上游用 workflow_dispatch 的 ref 输入）。0.4 线落
+# latest 后两 tag 合一，本式子自然过渡；若宿主停发 dsh-v* tag 则红在 clone 上，人工处理。
+# 【2.7.1 单线快照】preset 快照是行特定的：0.3/0.4 两线出厂 preset 结构互斥（delegation
+# 组摊平、progress-updates 增删、workflow 工具换包），一份静态快照无法同时服务两线，
+# 故 peer 与 engines 一并收窄到 0.4 一线——双代兼容在 preset 面不成立。
 # 注意 peer 包（@deepseek-ai/dsh-agent 等）的 npm 版本线与宿主版本线不同步，
 # 宿主版本必须经 @deepseek-ai/dsh 查询，勿拿 peer 包当前缀。
 name: Preset drift
@@ -24,7 +27,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'host git ref to compare against (empty = npm next 对应 tag——0.3 支持线；前瞻上游填 master 或 dsh-v0.3.0-alpha.N)'
+        description: 'host git ref to compare against (empty = npm next 对应 tag——0.4 支持线；前瞻上游填 master 或 dsh-v0.4.0-alpha.N)'
         required: false
         default: ''
 
@@ -40,14 +43,14 @@ jobs:
         with:
           node-version: 24
 
-      # 基线解析：npm @deepseek-ai/dsh 的 dist-tags.latest → git tag dsh-v<version>。
+      # 基线解析：npm @deepseek-ai/dsh 的 dist-tags.next → git tag dsh-v<version>。
       # 若宿主改 tag 前缀或停发 tag，这里会红在 clone 上——人工修本文件或用 ref 输入过渡。
       - name: Resolve host ref (npm next → dsh-v* tag unless dispatch override)
         run: |
           REF="${{ github.event.inputs.ref }}"
           if [ -z "$REF" ]; then
-            # 基线 = dist-tags.next（0.3 支持线发布频道，见文件头【2.5.1 基线换轨】注）。
-            # next 缺席时回退 latest 并在注释留痕；0.3 线落 latest 后两者合一自然过渡。
+            # 基线 = dist-tags.next（0.4 支持线发布频道，见文件头【2.5.1 基线换轨】注）。
+            # next 缺席时回退 latest 并在注释留痕；0.4 线落 latest 后两者合一自然过渡。
             V=$(curl -s https://registry.npmjs.org/@deepseek-ai/dsh | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const t=JSON.parse(s)['dist-tags'];console.log(t.next||t.latest)})")
             if [ -z "$V" ]; then echo "::error::无法解析 @deepseek-ai/dsh dist-tags（registry 异常或包名变更）"; exit 1; fi
             echo "resolved host version: $V"

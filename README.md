@@ -45,7 +45,7 @@ dsh plugin --profile <name> add dsh-argp
 - 召回三工具 `recall_history` / `search_history` / `list_labels` 对模型自动可用（共享单次 5%、累计 10% 窗的字符预算，耗尽会显式说明）。
 
 ```text
-ARGP 2.7.0 · engine: factor · preset: standard
+ARGP 2.7.1 · engine: factor · preset: standard
 world: egress=on(occupancy)@live slim=arrived@boot pressure=off@boot shadow=off@boot presetGuard=on@boot peratomDebug=off@live
 budget: trigger 209.7k / retain 41.9k · now 88.4k (source=anchored)
 prunes: 7 · last 3 ranges / 41 items / 12.8k→3.1k · pruned index 156
@@ -163,7 +163,7 @@ post-compaction: 1 refill(s) · 0 repeat miss(es) [this process]
 
 ## 附录：安装与宿主兼容
 
-- **宿主要求**：DeepSeek Harness `>=0.2.0-rc.1 <0.3.0-0`（预发布参与匹配）。npm `latest` 与 `next` 现均为 `0.2.2-rc.5`（0.2.x 线，任一渠道可直接安装，对应桌面版同线；安装冒烟实测于 rc.3）。宿主仍停在 `0.1.x` 老线时不在兼容版本范围，插件会被**静默跳过**。装完不见 `[argp]` 日志 / `/argp` 命令时，克隆本仓库跑预检：`node scripts/doctor.mjs --dsh <dsh 安装根>`。
+- **宿主要求**：DeepSeek Harness `>=0.4.0-rc.1 <0.5.0-0`（2.7.1 起单线，预发布参与匹配）。npm `@deepseek-ai/dsh` 当前 `next` = `0.4.0-rc.1`、`latest` = `0.3.0-rc.5`——0.4 宿主走 `next` 频道；0.3 宿主不在本版兼容域（2.7.0 的双代声明在 preset 面不成立，见 CHANGELOG `[2.7.1]`）。宿主不在兼容版本范围时插件会被**静默跳过**。装完不见 `[argp]` 日志 / `/argp` 命令时，克隆本仓库跑预检：`node scripts/doctor.mjs --dsh <dsh 安装根>`。
 - **极简（minimal）preset 下默认不生效**（`skipPresets: ['minimal']`）。需要时在 profile 层 modify 加 `config: { skipPresets: [] }`。
 - **preset 覆盖块（整段替换快照）**：包尾 GENERATED 段对 `standard / cordis / ptc` 三枚默认 preset 做整段 modify——摘除其组内 `compaction-basic` / `tool-result-pruner` 行与 `isolate` 块（宿主 patch 层对 preset 没有局部手术语义，整段替换是缺省 preset 下关掉原生压缩的唯一机制）。层次序：profile 层的 patch 在所有 bundle 层之后应用——**你的自定义赢过本包**，不是反过来；这三枚之外的自定义 preset id 本包完全不碰。若你自己的 preset 的 compaction 组是从宿主模板复制的，需做同款手术（摘上述两行 + 整个 `isolate:` 块，三者缺一不可：摘 provider 留 isolate 会让 `/compact` 永久等待；留 stock 行则正文压缩静默回退原生）。宿主更新 shipped preset 后需重跑 `scripts/generate-preset-overrides.ts` 重生成快照对齐，期间快照会遮蔽宿主改动。
 

@@ -154,7 +154,7 @@ const DEFAULT_SKIP_PRESETS: readonly string[] = ['minimal']
  * `@deepseek-ai/dsh-session-store`（Session 具体类同包；0.2 线在 dsh-session，已随
  * peer 地板 `^0.3.0-rc.1` 出局），故探测命名空间 = store 包。运行时探测而非具名 import
  * 的纪律不变：通道缺席 ⇒ 返回 undefined，emitThinkingHide 据此拒写（宁可不隐、绝不写
- * 毒）；store 包本身由 peers/宿主 0.3 线保证在世（具名缺导出即整模块崩载，61f93a5 教训）。
+ * 毒）；store 包本身由 peers/宿主 0.4 线保证在世（具名缺导出即整模块崩载，61f93a5 教训）。
  */
 type PluginRecordWriter = (session: Session, type: string, data: { targets: unknown[] }) => number
 const appendPluginRecordSafe: PluginRecordWriter | undefined =

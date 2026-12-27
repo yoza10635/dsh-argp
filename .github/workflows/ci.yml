@@ -64,7 +64,7 @@ jobs:
 
   # 批次 3-4：宿主契约矩阵（评审 §7 第 3 层）——Win/Linux × Node × DSH 线，全量测试
   # + tarball 安装冒烟（矩阵上不重复完整 check，主线 job 已覆盖）。
-  # 宿主 0.3.0 适配批（2026-12-13）起矩阵收缩：peer 地板=devDeps 钉版（皆 0.3.0-rc.1），
+  # 宿主 0.3.0 适配批（2026-12-13）起矩阵收缩、2.7.1 收窄 0.4 后依旧：peer 地板=devDeps 钉版（皆 0.4.0-rc.1），
   # oldest≠latest 的分化不存在——oldest 格（原 v1.11.0-beta.0 的 0.2 树锚点）退役，
   # 将来 peer 地板低于钉版的发版重新引入（锚点 tag=确立该地板的发版版本）；
   # node 22 格随 engines 排除 22 线退役。ARGP_OLDEST_DSH_LINE 旗标与 bench-smoke 的
