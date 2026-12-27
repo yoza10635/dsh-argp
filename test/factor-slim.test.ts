@@ -317,12 +317,16 @@ test('SA1 即落即桩锁：游标后新落大 R 在开轮内照桩；冷启动�
     assert.ok(t.includes('dsh-argp') && t.includes('recall_history') && t.includes('search_history'),
       '标记线=归因 dsh-argp + 两条公开找回通道（缺任一 ⇒ 退回「不可逆截断」误读面）')
     assert.ok(t.includes('rather than rerun'), '祈使找回指令在场（探针实测祈使式找回≈陈述式 2 倍，禁静默丢短语）')
+    assert.ok(t.includes('the full original'), '可得性语在场（2026-12-26 探针：点明完整原文仍在，下一拍找回 57%→77%；缺此半句模型自述「recall 未必含被剪段」转重取材）')
     assert.ok(!t.includes('宿主') && !t.includes('pruner'), '不归因宿主/不写 pruner 字样（谁剪谁署名）')
     assert.ok(!t.includes('rel:') && !t.includes('document:') && !/\[\[/.test(t), '桩内无内部标签/handle 形态（D-clip 25/25 泄漏谱系禁回潮）')
     assert.ok(!t.includes('→'), '零 handle 绑定形态')
     const markerLine = t.split('\n').find(l => l.includes(SLIM_MARKER_LINE))!
     assert.ok(!markerLine.includes(':'), '标记线自身无冒号（不示范 ns:value）')
     assert.ok(!markerLine.includes('[... tool result middle pruned ...]'), '宿主同款样式谱系禁回潮（FAC-50 弃谱系裁定）')
+    // 状态与指令同处缺口位：指令单独挪到结果末尾=模型读成无出路的截断（同批探针 42% vs 合写 61%，p<.001）
+    assert.ok(markerLine.includes('rather than rerun') && t.split('\n').filter((l) => l.includes('rather than rerun')).length === 1,
+      '祈使指令只在中段标记线内（禁拆成「中段状态 + 尾行指令」）')
   }
   const replacedCallIds = (sessionEvents(session) as unknown as Array<{ type: string; surfaceOp?: unknown; data?: { message?: { toolCallId?: string } } }>)
     .filter(e => e.type === 'tool/result' && e.surfaceOp !== undefined && e.surfaceOp !== 'append')
