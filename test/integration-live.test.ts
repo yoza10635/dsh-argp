@@ -39,6 +39,13 @@
  *     「refill 一次 ⇒ 续作 93–99%」的正向恢复（`spike/52` 同口径复算，审计文档 §7.3
  *     复算段）——本层绿仍不代替该结论，「十万级保留段」的靶未打。
  *
+ *  L3 会话写入静默成功 ⇒ 读取失败检测（issue #2/#5 病理类）：真模型压缩落盘后，把整段
+ *     会话过宿主原生 strict 完整加载链（createRestore strict/transformed → assertV4RowAdmission
+ *     → decodeRow → assertReleasedV4Relationships，即用户重启重开会话走的同一条路径）。写入侧
+ *     append 静默成功（账本不以 error 收尾）但加载链拒绝 ⇒ 判红——「落盘静默成功、重启才炸」
+ *     正是本检测要拦的病理类（确定性半边已在 `factor-v4-reload.test.ts` 锁死，本层补真模型
+ *     全路径这一半）。
+ *
  * 分层现状：原进程内端到端层（`integration-loop.test.ts`，脚本化 LlmAdapter）曾随
  * `a20cd10` 退役（测试体系审计报告 T1），现由 `test/tier-a-prime.test.ts` 补位
  * （真 AgentLoop + 脚本化 LlmAdapter/脚本化工具 + 宿主加载校验，零网络）。本层只在
@@ -56,8 +63,10 @@ import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deep
 import type { AgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { LlmAdapter, createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, Message, StreamChunk } from '@deepseek-ai/dsh-llm'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { KNOWN_SESSION_EVENT_TYPES, SessionId } from '@deepseek-ai/dsh-session'
 import type { Session } from '@deepseek-ai/dsh-session'
+import { sessionFormatCatalog as formatCatalog } from '@deepseek-ai/dsh-session-format-catalog'
+import { assertReleasedV4Relationships, assertV4RowAdmission } from '@deepseek-ai/dsh-session-format-v3-to-v4'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import { eventText, sessionEvents } from '../src/log-access.ts'
@@ -68,6 +77,7 @@ import {
   REFILL_MAX_HIT_RATIO, REFILL_MIN_PROMPT_TOKENS, type RequestCacheSample,
 } from '../src/cache-audit.ts'
 import type { GraphPruneRecord } from '../src/prune-tx.ts'
+import { mkSession } from './helpers/mk-session.ts'
 
 // ---------------------------------------------------------------------------
 // 门控与预检（env 未设 / 端点不可达 ⇒ 零网络，整文件 skip）
@@ -250,13 +260,25 @@ function assertHostFormStructure(calls: readonly LiveCall[], summary: LiveCall, 
     + '% 字节作前缀 ⇒ 没有走宿主同款装配（host-form），前缀在头部就分叉')
 }
 
-/** 铺 `count` 轮大段散文（U/A 各一份），轮号自 `startTurn` 起。 */
-function seedProse(session: Session, startTurn: number, count: number, tagPrefix: string): void {
+/**
+ * 铺 `count` 轮大段散文（U/A 各一份），轮号自 `startTurn` 起。
+ *
+ * `strictFraming`：每轮补全 V4 生命周期（turn/start → user → step/start → assistant →
+ * step/end → turn/end），与 `factor-v4-reload.test.ts` 的 `buildV4CompressibleTurn` 同构。
+ * 活体 L3 用它把自建会话喂给宿主 strict 完整加载链——孤儿 user/assistant（无 turn/step
+ * 框）会在 `Relationships.requireStep` 处先炸掉，根本到不了压缩事务。缺省关：L1/L2 走
+ * harness 真 agent 轮，其 turn 计数在 `agents.create` 时定格（`turnBoundaryOf`），若垫入
+ * 带框轮会与其 turn 1 起撞号，故那两例维持原孤儿垫形。
+ */
+function seedProse(session: Session, startTurn: number, count: number, tagPrefix: string, opts: { strictFraming?: boolean } = {}): void {
+  const strict = opts.strictFraming === true
   for (let t = startTurn; t < startTurn + count; t++) {
+    if (strict) session.append('turn/start', { turn: t } as never)
     session.append('user/message', createUserMessage({
       content: [{ type: 'text', text: 'Turn ' + t + ': build log batch, keep going.\n' + logBlock(tagPrefix + t, SEED_LINES) }],
       source: { kind: 'user' },
     }), { surfaceOp: 'append' })
+    if (strict) session.append('step/start', { turn: t, step: 1 } as never)
     session.append('assistant/message', {
       turn: t, step: 1,
       message: createAssistantMessage({
@@ -264,6 +286,10 @@ function seedProse(session: Session, startTurn: number, count: number, tagPrefix
         content: [{ type: 'text', text: 'Turn ' + t + ': batch ' + t + ' looks like routine build output; no fatal errors.' }],
       }),
     } as never, { surfaceOp: 'append' })
+    if (strict) {
+      session.append('step/end', { turn: t, step: 1 } as never)
+      session.append('turn/end', { turn: t, reason: { kind: 'completed' } } as never)
+    }
   }
 }
 
@@ -428,5 +454,68 @@ test('L2 活体：真 usage 前缀缓存——手动压缩摘要命中 ≥90%、
 
   } finally {
     await flow.ctx.fiber.dispose()
+  }
+})
+
+// ---------------------------------------------------------------------------
+// L3 会话写入静默成功 ⇒ 读取失败检测（issue #2/#5 病理类：落盘静默成功、重启才炸）
+// ---------------------------------------------------------------------------
+
+/**
+ * 宿主原生完整加载链（与 `factor-v4-reload.test.ts` / `factor-slim.test.ts` 同一道入口）：
+ * encodeCurrentHeader / encodeCurrentEvent → createRestore(strict/transformed)
+ * → assertV4RowAdmission → decodeRow → assertReleasedV4Relationships。
+ * 这正是用户重启 dsh 重新打开会话走的同一条路径（SessionLogScanner.finish()）。
+ * 写入侧静默成功（append 不抛）但加载链拒绝 ⇒ 本函数抛出 ⇒ L3 判红。
+ */
+function reloadThroughHostLoadChain(session: Session): void {
+  const s = session as unknown as { header: Record<string, unknown>; inheritedEventCount: number }
+  const headerRow = formatCatalog.encodeCurrentHeader({ ...s.header, delegationDepth: 0 } as never, s.inheritedEventCount)
+  const rows = [headerRow, ...session.snapshotEvents().map(e => formatCatalog.encodeCurrentEvent(e as never))]
+  const restore = formatCatalog.createRestore(rows[0], { recovery: 'strict', validation: 'transformed' })
+  for (let i = 1; i < rows.length; i += 1) {
+    assertV4RowAdmission(rows[i], KNOWN_SESSION_EVENT_TYPES)
+    restore.decodeRow(rows[i])
+  }
+  assertReleasedV4Relationships(restore.finish(), KNOWN_SESSION_EVENT_TYPES)
+}
+
+test('L3 活体：会话写入静默成功 ⇒ 宿主 strict 完整加载链读取不炸（issue #2/#5 病理类）', { skip: liveSkip || undefined, timeout: 900_000 }, async () => {
+  // 与 L1/L2 不同：本例不跑 harness 真 agent 轮（其 turn 计数在 agents.create 时定格，
+  // 垫入带框轮会撞号），而是自建 strict-valid 会话（mkSession + 全框 V4 轮，与
+  // factor-v4-reload 同构），把「压缩写入能否被宿主 strict 重载」隔离成唯一变量。真模型
+  // 仍经 LiveHttpLlm 参与散文浓缩——被测面是真实压缩事务的落盘形，不是脚本化夹具。
+  const ctx = new Context()
+  await mountAgentLoopTestDependencies(ctx, {
+    systemPrompt: { personaPrefix: 'argp-live-l3. Reply with one short sentence; no lists.' },
+  })
+  const adapter = new LiveHttpLlm(LIVE, servedModel || MODEL)
+  ;(ctx.get('llm') as unknown as { registerAdapter(p: string[], a: LlmAdapter): unknown }).registerAdapter(['a'], adapter)
+  await ctx.plugin(ArgpEngine, { engine: 'factor', windowTokens: DECLARED_WINDOW, retainTokens: 6_000 })
+  const engine = ctx.compaction as ArgpEngine
+  try {
+    const session = await mkSession('argp-live-l3')
+    seedProse(session, 1, SEED_TURNS, 'prose-', { strictFraming: true })
+    engine.bindSession(session)
+
+    // 写入侧：手动压缩静默成功（compactNow 不抛、账本不以 error 收尾）。最小 agent 形
+    // 即可——compactNow 仅取 session/options，无 runMaintenance 时直跑维护体。
+    const agentLike = { session, options: { provider: 'a', model: servedModel || MODEL } }
+    await engine.compactNow(agentLike as never, new AbortController().signal)
+    const records = engine.records
+    const record: GraphPruneRecord | null = records.length > 0 ? records[records.length - 1] ?? null : null
+    assert.ok(record !== null, '手动压缩必须留下一笔剪枝账（否则无从谈「写入成功」）')
+    assert.ok(record!.error === undefined, '写入侧不得以 error 收尾：' + String(record!.error))
+
+    // 读取侧：把写入后的会话过宿主原生完整加载链（重启同构）。
+    // 「落盘静默成功、重启才炸」= append 报成功但 strict 加载链拒绝 = 本检测要拦的病理类。
+    reloadThroughHostLoadChain(session)
+
+    // 读回后检查点仍在面、可取回（不是「写进去读不出」）。
+    const surfaceText = [...session.surface.nodes].map(seq => eventText(session, seq)).join('\n')
+    assert.ok(surfaceText.includes(PROSE_CHECKPOINT_PREFIX),
+      '读回后面上仍须存在散文检查点（前缀 ' + PROSE_CHECKPOINT_PREFIX + '）')
+  } finally {
+    await ctx.fiber.dispose()
   }
 })
