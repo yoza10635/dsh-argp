@@ -138,8 +138,8 @@ export function imagePruneStepPlan(
     if (a.turn >= opts.protectFromTurn) continue // 闸①焦点轮（turn 制保守向）
     const cid = a.toolCallIds[0]
     if (typeof cid === 'string' && isRecallViewTool(namesByCall.get(cid)?.name ?? '')) continue // 闸②找回族
-    const ev = events[a.seq] as { data?: Record<string, unknown> } | undefined
-    if (ev?.data === undefined) continue
+    const ev = events[a.seq] as { seq?: number; data?: Record<string, unknown> } | undefined
+    if (ev?.seq !== a.seq || ev.data === undefined) continue // 稠密 seq 不变式（review #6）：错位即保守跳过
     cands.push({ seq: a.seq, turn: a.turn, data: ev.data })
   }
   cands.sort((x, y) => x.turn - y.turn || x.seq - y.seq)
@@ -148,6 +148,7 @@ export function imagePruneStepPlan(
   const picked: Array<{ seq: number; data: Record<string, unknown>; stubCount: number }> = []
   let remaining = budgetTokens
   for (const c of cands) {
+    if (remaining <= 0) break // 预算已耗尽：后续候选克隆后必取 0 枚，直接停（review #3）
     const data = structuredClone(c.data)
     const stubs: string[] = []
     for (const b of collectBlocksInOrder(c.data)) {

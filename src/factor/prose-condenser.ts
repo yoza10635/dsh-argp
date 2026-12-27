@@ -991,8 +991,8 @@ export const D1_STUB_RULE =
   '- Image placeholder lines (lines starting with "[image pruned by dsh-argp") are load-bearing identity records: copy EVERY such line verbatim, exactly as many times as it appears, into the checkpoint (Critical Context section).'
 
 /**
- * 后闸判据（决策 0 LLM 宪法）：输入桩行多重集逐枚**完整行**在产物（同前缀多枚按
- * 计数核对）。缺失 ⇒ 调用方重试 1 次 ⇒ 终态放弃本段浓缩保留原文（写死上限）。
+ * 后闸判据（决策 0 LLM 宪法）：输入桩行多重集逐枚**完整桩行字符串**在产物中的出现次数
+ * （子串计数、不限行边界；同前缀多枚按全串计数核对）。缺失 ⇒ 重试 1 次 ⇒ 终态放弃本段。
  */
 export function d1StubsPreserved(out: string, lines: readonly string[]): boolean {
   const need = new Map<string, number>()

@@ -65,6 +65,17 @@ export function toForwardSlashes(p: string): string {
 }
 
 /**
+ * 路径可表示性闸（review #4）：`read_image(file_path="…")` 引号形内出现 `"` 或控制符
+ * 即退无路径兜底（与长路径退兜底同纪律——绝不编造/半截路径、绝不吐破形调用串）。
+ * 正斜杠统一后回传；正常路径逐字不变（仅病态形触发）。
+ */
+export function safeImagePath(path: string): string | undefined {
+  const slashed = toForwardSlashes(path)
+  if (slashed === '' || /["\r\n\t\x00-\x1f]/.test(slashed)) return undefined
+  return slashed
+}
+
+/**
  * name 清洗（防破行 + 定长）：剥引号/反斜杠/控制符与换行、连续空白压单空格、
  * 首尾去空、截断 {@link IMAGE_NAME_MAX_CHARS}。空/缺席 → null（调用侧走兜底名）。
  */
@@ -123,8 +134,9 @@ export function imageProjectionLine(block: Record<string, unknown>, resolvePaths
     path = undefined
   }
   const desc = '"' + name + '"' + (dims !== null ? ' ' + dims : '') + (media !== null ? ', ' + media : '')
-  return '[image ' + desc + (path !== undefined && path !== ''
-    ? ' — read_image(file_path="' + toForwardSlashes(path) + '")'
+  const safePath = path !== undefined ? safeImagePath(path) : undefined
+  return '[image ' + desc + (safePath !== undefined
+    ? ' — read_image(file_path="' + safePath + '")'
     : ' — no read-only path is available for this item') + ']'
 }
 
@@ -175,9 +187,10 @@ export function buildImageStub(block: Record<string, unknown>, resolvePaths: Ima
   } catch {
     path = undefined
   }
-  if (path !== undefined && path !== '') {
+  const safePath = path !== undefined ? safeImagePath(path) : undefined
+  if (safePath !== undefined) {
     const line = '[image pruned by dsh-argp, view it again with read_image(file_path="'
-      + toForwardSlashes(path) + '") rather than rerun the tool call,' + desc + ']'
+      + safePath + '") rather than rerun the tool call,' + desc + ']'
     if (line.length <= IMAGE_STUB_MAX_CHARS) return line
   }
   return '[image pruned by dsh-argp, no read-only path is available for it — do not rerun the tool call,' + desc + ']'

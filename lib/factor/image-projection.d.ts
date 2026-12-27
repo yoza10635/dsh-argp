@@ -15,6 +15,12 @@ export declare function imagePathResolver(attachments: AttachmentHostPaths | nul
 /** 正斜杠统一（Node 可读、JSON 转义不易错；去盘符**否**——v3 勘正分开两事）。 */
 export declare function toForwardSlashes(p: string): string;
 /**
+ * 路径可表示性闸（review #4）：`read_image(file_path="…")` 引号形内出现 `"` 或控制符
+ * 即退无路径兜底（与长路径退兜底同纪律——绝不编造/半截路径、绝不吐破形调用串）。
+ * 正斜杠统一后回传；正常路径逐字不变（仅病态形触发）。
+ */
+export declare function safeImagePath(path: string): string | undefined;
+/**
  * name 清洗（防破行 + 定长）：剥引号/反斜杠/控制符与换行、连续空白压单空格、
  * 首尾去空、截断 {@link IMAGE_NAME_MAX_CHARS}。空/缺席 → null（调用侧走兜底名）。
  */
