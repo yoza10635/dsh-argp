@@ -245,7 +245,10 @@ const BAD_CONCLUSIONS = new Set(['failure', 'timed_out', 'cancelled', 'action_re
 const GREEN_CONCLUSIONS = new Set(['success', 'skipped', 'neutral'])
 
 function parseGitHubRepo(remoteUrl) {
-  const m = /github\.com[:/]([^/]+)\/([^/.]+?)(?:\.git)?\s*$/.exec((remoteUrl ?? '').trim())
+  // 三种形都要认：https://github.com/o/r.git、git@github.com:o/r.git、
+  // ssh://git@ssh.github.com:443/o/r.git（本机 HTTPS push 被干扰时的 443 备用端口，
+  // 见 CONTRIBUTING「换设备后重建凭证」——带 :port 的形此前不认，闸会误判「无 GitHub 远端」）
+  const m = /github\.com(?::\d+)?[:/]([^/]+)\/([^/]+?)(?:\.git)?\s*$/.exec((remoteUrl ?? '').trim())
   return m ? { owner: m[1], repo: m[2] } : null
 }
 
@@ -254,7 +257,7 @@ async function fetchCheckRuns(owner, repo, sha) {
   const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'dsh-argp-prerelease-check' }
   const token = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN
   if (token) headers.Authorization = `Bearer ${token}`
-  const res = await fetch(url, { headers })
+  const res = await fetch(url, { headers, signal: AbortSignal.timeout(20_000) })
   if (res.status === 403 || res.status === 429) {
     throw new Error(`GitHub API 限流（${res.status}）：设 GH_TOKEN/GITHUB_TOKEN 或调大 ARGP_CHECK_POLL_MS`)
   }
@@ -276,12 +279,21 @@ if (process.argv.includes('--wait-checks')) {
   const startedAt = Date.now()
   console.log(`[prerelease] 推送检查面 @ ${parsed.owner}/${parsed.repo}@${sha.slice(0, 7)}（轮询 ${Math.round(pollMs / 1000)}s，超时 ${Math.round(timeoutMs / 60000)}min）`)
   let lastLine = ''
+  let netErrors = 0
   for (;;) {
     let runs
     try {
       runs = await fetchCheckRuns(parsed.owner, parsed.repo, sha)
+      netErrors = 0
     } catch (e) {
-      fail(`推送检查查询失败: ${e.message}`)
+      // 网络抖动（本机 api.github.com 间歇 connect timeout）不直接判死：连续 5 次才认，
+      // 单次失败等下一轮——否则一次连接抖动就能打断一整条其余全绿的发布链。
+      netErrors += 1
+      if (netErrors >= 5) fail(`推送检查查询连续 ${netErrors} 次失败: ${e.message}`)
+      console.warn(`[prerelease] 推送检查查询失败（${netErrors}/5）: ${e.message}`)
+      if (Date.now() - startedAt > timeoutMs) fail('等待推送检查超时（查询持续失败）')
+      await new Promise((resolve) => setTimeout(resolve, pollMs))
+      continue
     }
     const line = runs.map((r) => `${r.name}=${r.status}${r.conclusion ? '/' + r.conclusion : ''}`).join(' | ')
     if (line !== lastLine) {
