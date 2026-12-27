@@ -41,7 +41,7 @@ test('preset 不许出现未核实的包子路径条目（issue #3 毒行 never 
 test('delegation 组三 preset 完整：control 与 subagent 各 3 处，list-agents 残留为 0', () => {
   assert.equal(patch.includes('tool-subagent-list-agents'), false, 'list-agents 毒行被塞回来了')
   assert.equal((patch.match(/id: tool-subagent-control/g) ?? []).length, 3, 'tool-subagent-control 应恰好 3 处（standard/cordis/ptc）')
-  assert.equal((patch.match(/^ {10}- id: tool-subagent$/gm) ?? []).length, 3, 'tool-subagent 应恰好 3 处')
+  assert.equal((patch.match(/^ {6}- id: tool-subagent$/gm) ?? []).length, 3, 'tool-subagent 应恰好 3 处（0.4 形：delegation 组摊平后在顶层 6 空格）')
 })
 
 test('幽灵键锁（issue #4 教训）：宿主 schema 外键禁入，modelSelection×3 与出厂对齐', () => {
@@ -51,7 +51,7 @@ test('幽灵键锁（issue #4 教训）：宿主 schema 外键禁入，modelSele
   // 快照过期就红在这里：重生成对齐后变绿（变异验证：塞回幽灵键 ⇒ 红）。
   assert.equal(patch.includes('modelSelectionSettings'), false, '幽灵键 modelSelectionSettings 溜回来了（正键 = modelSelection）')
   assert.equal(patch.includes('backgroundMode'), false, 'backgroundMode 已不在宿主 tool-subagent schema（幽灵键）')
-  assert.equal((patch.match(/^ {14}modelSelection: true$/gm) ?? []).length, 3, '三 preset 的 tool-subagent 行须带 modelSelection: true（rc.3 出厂对齐）')
+  assert.equal((patch.match(/^ {10}modelSelection: true$/gm) ?? []).length, 3, '三 preset 的 tool-subagent 行须带 modelSelection: true（0.4 形：顶层后 config 缩进 10 空格）')
 })
 
 test('0.2 线退役包名禁回（issue #7 教训：never started ⇒ preset 整枚 broken）', () => {
@@ -59,7 +59,8 @@ test('0.2 线退役包名禁回（issue #7 教训：never started ⇒ preset 整
   // dsh-tool-executor-ptc⇒dsh-tool-registry-ptc（ptc 一处）。旧包 npm 上只发到 0.2.x，0.3 安装包（asar）
   // 里没有 ⇒ GENERATED 段滞留旧名即整枚 preset 激活失败，症状=标准/PTC「加载失败」+新会话
   // SessionCreateError: agent-preset/invalid … never started（报告者真机实证，issue #7）。
-  // 快照对 0.2 宿主同样不该复活：本锁与漂移闸（preset-drift.yml，基线 dsh-v0.3.0-rc.1）互为冗余。
+  // 快照对 0.2 宿主同样不该复活：本锁与漂移闸（preset-drift.yml，基线 = npm @deepseek-ai/dsh
+  // dist-tags.next 动态解析，2026-12-27 起为 0.4.0-rc.1）互为冗余。
   assert.equal(patch.includes('@deepseek-ai/dsh-tool-office'), false, '0.2 线退役包 tool-office 溜回（0.3 宿主无此包，preset 必 broken）')
   assert.equal(patch.includes('@deepseek-ai/dsh-tool-executor-ptc'), false, '0.2 线退役包 tool-executor-ptc 溜回（正名 = dsh-tool-registry-ptc）')
 })
