@@ -66,7 +66,7 @@ git config core.hooksPath .githooks
 
 ## 分支与协作
 
-- 单分支 `main`，直接推送；**CI 通过是唯一放行条件**。
+- 单分支 `main`，直接推送；**CI 通过是唯一放行条件**——完整检查面 = 4 枚（`check` + `matrix ubuntu` + `matrix windows` + `Preset drift`），缺一不算绿，见「发布流程」的 `push:gate`。
 - **当日必推**：trunk 提交当天推出去，不过夜。CI 与 oldest 臂只覆盖「已推送的 main」——本地攒提交会让「main 恒绿」的前提被推送滞后击穿（oldest 臂事故根因：修复停在本地，远端 main 继续红着接新提交）。
 - 若提交破坏了 `main`（CI 红）：优先 `git revert` 最近提交，而非 force-push。
 - 未来引入协作者时再启用 PR 流程与分支保护。
@@ -108,8 +108,10 @@ tag 推送自动触发 CI 中的 Release job（生成 GitHub Release），同步
 npm version X.Y.Z --no-git-tag-version   # bump package.json + lock（不打 tag）
 npm run build                            # 刷新 lib/（提交进 git，市场扫描直接 clone 使用）
 git add -A && git commit -m "chore(release): vX.Y.Z — …"
-npm run release                          # prerelease:check（mutate+脏树/版本断言）→ live 活体闸 → --tag 建 annotated tag → npm publish（prepublishOnly=check 全门禁）→ --push 单推（先 main 后 v<version>；绝不 --tags 全量推）
+npm run release                          # prerelease:check（mutate+脏树/版本断言）→ live 活体闸 → push:gate（推 main + 等完整推送检查面 4 枚全绿）→ --tag 建 annotated tag → npm publish（prepublishOnly=check 全门禁）→ --push 单推（先 main 后 v<version>；绝不 --tags 全量推）
 ```
+
+> **推送检查面 = 4 枚，缺一不算绿**：`CI/check`、`CI/matrix (ubuntu-latest, …)`、`CI/matrix (windows-latest, …)`、`Preset drift`。`Preset drift` 是**独立 workflow**（不在 `ci.yml` 里），只盯 CI 工作流就会漏掉它——2.7.0 正是这么把 0.3 形 preset 快照发给了已切 0.4.0-rc.1 的宿主（漂移闸红着，版却发出去了）。`push:gate` 把这件事机械化：`--push-main` 先把 main 推上去让远端 HEAD 长出 check runs，`--wait-checks` 轮询该 commit 的 check runs，必含 4 枚、任一红或缺一即拒绝走到 tag/publish。手工发版同样必须先过 `npm run push:gate`。
 
 > 把**不可逆**的 `npm publish` 排在**可逆**的 tag 之后：publish 之后唯一可能失败的是 push，可原样重跑，不再产生「npm 已发布但 tag/push 未完成」的死局（`scripts/prerelease-check.mjs` 的脏树 / 残留 tag 闸门在此把关）。
 

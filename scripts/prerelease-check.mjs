@@ -4,6 +4,8 @@
 //   node scripts/prerelease-check.mjs            # 只检查：脏树 + 目标 tag 状态（release 流程第一步）
 //   node scripts/prerelease-check.mjs --tag     # 检查通过后创建 annotated tag v<version>（幂等）
 //   node scripts/prerelease-check.mjs --push    # publish 后单推：先 main 后 v<version>（逐 ref 显式推送）
+//   node scripts/prerelease-check.mjs --push-main # 只推 main（推送闸前置：让远端 HEAD 长出 check runs）
+//   node scripts/prerelease-check.mjs --wait-checks # 轮询远端推送检查面，4 枚全绿才放行 tag/publish
 //
 // 为什么用 spawnSync 而不是 shell:
 //   旧 release 脚本 `git tag v$(node -p …)` 在 Windows cmd 下 $(…) 不展开（已实际踩坑），
@@ -13,8 +15,12 @@
 //   Windows cmd / Git Bash / Linux 行为完全一致，彻底避免 shell 展开问题。
 //
 // release 流程（package.json 的 "release"）:
-//   prerelease:check → --tag → npm publish → --push（单推形制：`git push origin main` 之后
-//   `git push origin refs/tags/v<version>`——绝不 `--tags` 全量推，历史遗留 tag 不得顺带出厂）
+//   prerelease:check → live → --push-main → --wait-checks → --tag → npm publish → --push
+//   （单推形制：`git push origin main` 之后 `git push origin refs/tags/v<version>`——
+//   绝不 `--tags` 全量推，历史遗留 tag 不得顺带出厂）
+//   --wait-checks 是**完整推送检查面**闸（4 枚：check / matrix ubuntu / matrix windows /
+//   preset-drift）：任一红、或缺一，即拒绝走到 tag/publish。2.7.0 的教训——只盯 CI 工作流、
+//   漏掉独立 workflow 的 Preset drift，把 0.3 形 preset 快照发给了已切 0.4 的宿主。
 //   把不可逆的 npm publish 放到可逆的 tag 之后:
 //     - tag 不存在        → 创建 annotated tag（指向当前 HEAD）
 //     - tag 已存在且指向 HEAD → 幂等跳过创建（上次 publish 失败的重跑场景，本次直接补完发布）
@@ -210,4 +216,97 @@ if (process.argv.includes('--push')) {
   const pushTag = git(['push', 'origin', `refs/tags/${tag}`])
   if (pushTag.status !== 0) fail(`git push origin refs/tags/${tag} 失败: ${pushTag.stderr}`)
   console.log(`[prerelease] 单推完成: origin/main（或已同步）+ origin/${tag}`)
+}
+
+// ── 5) --push-main：推送闸前置——先把 main 推到 origin ──
+// --wait-checks 查的是**远端 HEAD** 的 check runs；本地 HEAD 没推上去就什么都查不到。
+// 先推 main（幂等：远端已同步时 git 返回 Everything up-to-date），再进闸。
+if (process.argv.includes('--push-main')) {
+  const pushMain = git(['push', 'origin', 'main'])
+  if (pushMain.status !== 0) fail(`git push origin main 失败: ${pushMain.stderr}`)
+  console.log('[prerelease] main 已同步到 origin（推送闸前置完成）')
+}
+
+// ── 6) --wait-checks：完整推送检查面（4 枚）全绿才放行 tag/publish ──
+// 为什么机械化成闸：2.7.0 发布时人只盯了 CI 工作流（check + 两枚 matrix），漏掉独立
+// workflow 的 Preset drift——那正是当时唯一红的一枚，而它拦的恰是「preset 快照对
+// 0.4.0-rc.1 漂移」这种发出去才会咬人的缺陷。检查面从此不靠人记：
+//   必含 = check / preset-drift / matrix(ubuntu-latest…) / matrix(windows-latest…)
+//   任一枚 completed 且结论为坏 ⇒ 立即判红（不等超时）
+//   必含项缺席 ⇒ 继续等（远端刚推、runs 尚未注册是瞬态），直到超时判红
+//   额外出现的 check run（矩阵加格、新 workflow）同在「任一坏」面上，不会静默漏网
+const REQUIRED_CHECKS = [
+  { kind: 'exact', name: 'check' },
+  { kind: 'exact', name: 'preset-drift' },
+  { kind: 'prefix', name: 'matrix (ubuntu-latest' },
+  { kind: 'prefix', name: 'matrix (windows-latest' },
+]
+const BAD_CONCLUSIONS = new Set(['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure', 'stale'])
+const GREEN_CONCLUSIONS = new Set(['success', 'skipped', 'neutral'])
+
+function parseGitHubRepo(remoteUrl) {
+  const m = /github\.com[:/]([^/]+)\/([^/.]+?)(?:\.git)?\s*$/.exec((remoteUrl ?? '').trim())
+  return m ? { owner: m[1], repo: m[2] } : null
+}
+
+async function fetchCheckRuns(owner, repo, sha) {
+  const url = `https://api.github.com/repos/${owner}/${repo}/commits/${sha}/check-runs?per_page=100`
+  const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'dsh-argp-prerelease-check' }
+  const token = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN
+  if (token) headers.Authorization = `Bearer ${token}`
+  const res = await fetch(url, { headers })
+  if (res.status === 403 || res.status === 429) {
+    throw new Error(`GitHub API 限流（${res.status}）：设 GH_TOKEN/GITHUB_TOKEN 或调大 ARGP_CHECK_POLL_MS`)
+  }
+  if (!res.ok) throw new Error(`GitHub API ${res.status} ${res.statusText} ← ${url}`)
+  const body = await res.json()
+  return Array.isArray(body.check_runs) ? body.check_runs : []
+}
+
+const isGreen = (r) => r.status === 'completed' && GREEN_CONCLUSIONS.has(r.conclusion)
+
+if (process.argv.includes('--wait-checks')) {
+  const remote = git(['remote', 'get-url', 'origin'])
+  if (remote.status !== 0) fail(`git remote get-url origin 失败: ${remote.stderr}`)
+  const parsed = parseGitHubRepo(remote.stdout)
+  if (parsed === null) fail(`无法从 origin URL 解析 owner/repo（${remote.stdout}）——推送闸需要 GitHub 远端`)
+  const sha = head.stdout
+  const pollMs = Math.max(5_000, Number(process.env.ARGP_CHECK_POLL_MS ?? 60_000))
+  const timeoutMs = Math.max(60_000, Number(process.env.ARGP_CHECK_TIMEOUT_MS ?? 45 * 60_000))
+  const startedAt = Date.now()
+  console.log(`[prerelease] 推送检查面 @ ${parsed.owner}/${parsed.repo}@${sha.slice(0, 7)}（轮询 ${Math.round(pollMs / 1000)}s，超时 ${Math.round(timeoutMs / 60000)}min）`)
+  let lastLine = ''
+  for (;;) {
+    let runs
+    try {
+      runs = await fetchCheckRuns(parsed.owner, parsed.repo, sha)
+    } catch (e) {
+      fail(`推送检查查询失败: ${e.message}`)
+    }
+    const line = runs.map((r) => `${r.name}=${r.status}${r.conclusion ? '/' + r.conclusion : ''}`).join(' | ')
+    if (line !== lastLine) {
+      console.log(`[prerelease] ${line || '(远端尚无 check runs)'}`)
+      lastLine = line
+    }
+    const bad = runs.find((r) => r.status === 'completed' && BAD_CONCLUSIONS.has(r.conclusion))
+    if (bad) fail(`推送检查判红: ${bad.name} = ${bad.conclusion}（${bad.html_url}）`)
+    const matched = REQUIRED_CHECKS.map((req) => ({
+      req,
+      runs: runs.filter((r) => (req.kind === 'exact' ? r.name === req.name : r.name.startsWith(req.name))),
+    }))
+    const missing = matched.filter((m) => m.runs.length === 0).map((m) => m.req.name)
+    const notGreen = runs.filter((r) => !isGreen(r))
+    if (runs.length > 0 && missing.length === 0 && notGreen.length === 0) {
+      console.log(`[prerelease] 推送检查面全绿（${runs.length} 枚）：${runs.map((r) => r.name).join('、')}`)
+      break
+    }
+    if (Date.now() - startedAt > timeoutMs) {
+      const detail = [
+        missing.length > 0 ? `缺 ${missing.join('、')}` : '',
+        notGreen.length > 0 ? `未绿 ${notGreen.map((r) => `${r.name}=${r.status}${r.conclusion ? '/' + r.conclusion : ''}`).join('、')}` : '',
+      ].filter(Boolean).join('；')
+      fail(`等待推送检查超时（${Math.round(timeoutMs / 60000)}min）：${detail || '无 check runs'}`)
+    }
+    await new Promise((resolve) => setTimeout(resolve, pollMs))
+  }
 }
