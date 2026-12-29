@@ -46,7 +46,7 @@ dsh plugin --profile <name> add dsh-argp
 
 ```text
 ARGP 2.7.1 · engine: factor · preset: standard
-world: egress=on(occupancy)@live slim=arrived@boot pressure=off@boot shadow=off@boot presetGuard=on@boot peratomDebug=off@live
+world: egress=on(deliverable)@live slim=arrived@boot pressure=off@boot shadow=off@boot presetGuard=on@boot peratomDebug=off@live
 budget: trigger 209.7k / retain 41.9k · now 88.4k (source=anchored)
 prunes: 7 · last 3 ranges / 41 items / 12.8k→3.1k · pruned index 156
 recall: 12 calls · 9 hits (75%) [this process]
