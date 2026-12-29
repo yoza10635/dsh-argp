@@ -501,8 +501,8 @@ test('EG-22 缺省可兑现线：三源 max 取预算，钳制带内必剪（12-
   internals.requestMaxTokens.set(session, 300)
   const spy = spyCompact(factor)
   const fired = await internals.egressGate(makeAgent(session, { maxTokens: 300, provider: 'test', model: 'test' }), sig(), 0)
-  assert.equal(fired, true, '投影 200 虽远低于 W_eff=1000，但兑现不了 300 预算承诺 ⇒ 先剪后发')
-  assert.ok(spy.targets.length >= 1)
+  assert.notEqual(fired, false, '投影 200 虽远低于 W_eff=1000，但兑现不了 300 预算承诺 ⇒ 闸必须动作（发剪；剪后仍在线上方则 blocked 拒发，同属动作）')
+  assert.ok(spy.targets.length >= 1, '过线必进 compactIfNeeded')
 })
 
 test('EG-22b 三源取 max：options / 观测 / 注册面探测谁高按谁扣', async () => {
@@ -516,8 +516,27 @@ test('EG-22b 三源取 max：options / 观测 / 注册面探测谁高按谁扣',
   internals.requestMaxTokens.set(session, 100)
   const spy = spyCompact(factor)
   const fired = await internals.egressGate(makeAgent(session, { maxTokens: 50, provider: 'test', model: 'test' }), sig(), 0)
-  assert.equal(fired, true, '注册面 300 为三源最大 ⇒ 线 188，200 过线（若只取 options 50 则线 438 不过）')
+  assert.notEqual(fired, false, '注册面 300 为三源最大 ⇒ 线 188，200 过线（若只取 options 50 则线 438 不过）')
   assert.ok(spy.targets.length >= 1)
+})
+
+test('EG-27 可兑现线剪后仍在带上方 ⇒ blocked（线即承诺边界，带内不放行）', async () => {
+  delete process.env['ARGP_FACTOR_EGRESS']
+  const { ctx, internals, factor } = await bootFactor()
+  // 窗 20000、预算 1 ⇒ ε=512、线 19487；face 19700 过线触发剪。
+  // 会话主体是一枚不可剪的大 U 消息（≈19600 tok），组剪动不了它 ⇒
+  // postPrune ∈ [19487, 20000) ⇒ 走新带 blocked（超窗支路 after≥20000 不命中）。
+  const session = await makeSession('eg-band-blocked')
+  session.append('user/message', { ...createUserMessage({ content: [{ type: 'text', text: 'x'.repeat(68_600) }], source: { kind: 'user' } }), turn: 1 } as never, { surfaceOp: 'append' })
+  appendGroup(session, 1, 'c1', '{}', 'OLD CONTENT'.repeat(200))
+  anchorUsage(session, 2, 19700)
+  internals.bindSession(session)
+  bridgeDeclaredWindow(ctx, session, 20000)
+  internals.requestMaxTokens.set(session, 1)
+  const spy = spyCompact(factor)
+  const fired = await internals.egressGate(makeAgent(session, { maxTokens: 1, provider: 'test', model: 'test' }), sig(), 0)
+  assert.equal(fired, 'blocked', '剪后仍 ≥ 可兑现线 ⇒ 拒绝发送（occupancy/ratio 支路保留旧「放行下轮再剪」）')
+  assert.ok(spy.targets.length >= 1, 'blocked 前必须已发剪事务')
 })
 
 test('EG-23 三源全缺 ⇒ 退占用率线 + warn（不兑现自己不知道的许诺）', async () => {

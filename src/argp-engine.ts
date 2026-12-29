@@ -1025,6 +1025,14 @@ export class Engine extends CompactionEngine
       return 'blocked'
     }
     if (after >= line) {
+      if (lineRatio === null && lineMode === 'deliverable') {
+        // 可兑现线：线就是承诺边界，剪后仍在线上方 = 预算承诺依旧兑不了，
+        // 发出去必被服务端钳 max_tokens——这正是本线形要封死的处决带，不放行。
+        this.log.warn('[argp-factor-egress] 剪后仍在可兑现线上方：projected=' + after
+          + ' ≥ line=' + line + '（有效窗=' + declaredWindow + '，输出预算=' + outputBudget
+          + '）；本步拒绝发送（可兑现线即承诺边界，带内不发）')
+        return 'blocked'
+      }
       this.log.info('[argp-factor-egress] 剪后仍在线上但未超窗：projected=' + after
         + ' ≥ line=' + line + '（估计误差；本步放行，下轮再剪）')
     }
