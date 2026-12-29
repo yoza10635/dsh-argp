@@ -35,6 +35,8 @@ import { DEFAULT_WINDOW_TOKENS } from './constants.js'
 import { resolveUiLocale, type UiLocale } from './ui-locale.js'
 import { classifyCacheSample, isLowCacheHit } from './cache-audit.js'
 import type { WorldFingerprint } from './env-world.js'
+import type { EgressLineMode } from './factor/engine.ts'
+import { formatThresholdRule, type ThresholdMatchKind } from './model-threshold.js'
 
 /**
  * 状态行首展示的版本号。**必须与 `package.json` 的 `version` 一致**——
@@ -48,6 +50,25 @@ export const ARGP_COMMAND_NAME = 'argp'
 /** 命令描述（发现 UI 的一行说明）。 */
 export const ARGP_COMMAND_DESCRIPTION = 'Show ARGP context-compression status for this session (read-only)'
 
+/** `/argp` 出口闸按模型阈值解析摘要（只读诊断，Issue #10）。 */
+export interface EgressThresholdSummary {
+  /** 本次解析所用的规范模型键（`provider/model` 或裸 `model`）；未知为 undefined。 */
+  modelKey: string | undefined
+  /** 命中的规则类型。 */
+  matchKind: ThresholdMatchKind
+  /** 命中的配置键原文（回退全局默认时为 null）。 */
+  matchedPattern: string | null
+  /** 出口闸是否开启（`ARGP_FACTOR_EGRESS=0` 时为 false）。 */
+  enabled: boolean
+  /** 生效的比例（非 null = 比例线；null = 默认线）。 */
+  lineRatio: number | null
+  /** 出口闸线形（ratio / deliverable / occupancy）。 */
+  lineMode: EgressLineMode
+  /** 当前有效上下文窗（token；0 = 未知）。 */
+  windowTokens: number
+  /** 计算出的触发线（token；null = 未知或关闸）。 */
+  lineTokens: number | null
+}
 /**
  * 状态渲染所需的引擎切片（窄接口）。
  *
@@ -84,6 +105,13 @@ export interface ArgpStatusHost extends BudgetHost {
    * 不实现（缺省 = 卡面不显示世界行）。
    */
   worldFingerprint?: () => WorldFingerprint
+  /**
+   * Issue #10：当前会话出口闸的按模型阈值命中摘要（只读；缺省 = 卡面不显示该行）。
+   */
+  egressThresholdSummary?: (
+    session: Session,
+    agent?: { options?: { provider?: string; model?: string; maxTokens?: number } },
+  ) => EgressThresholdSummary | null
 }
 
 /** 宿主命令服务的窄接口（避免 import 运行时实现，只触达 register）。 */
@@ -162,6 +190,7 @@ interface StatusCopy {
   cacheNone(): string
   b6Risk(nonPrunable: string, pct: string, line: string): string
   world(facts: string, overrides: string): string
+  egressThreshold(model: string, rule: string, ratio: string, window: string, line: string): string
 }
 
 const enCopy: StatusCopy = {
@@ -189,6 +218,8 @@ const enCopy: StatusCopy = {
     + ' tok (' + pct + '% of declared window, risk line ' + line + ') — after pruning everything prunable the request still nears the window;'
     + ' the host assembler truncates oldest live nodes silently (README known limitations) [approximate]',
   world: (facts, overrides) => 'world: ' + facts + (overrides === '' ? '' : ' · env ' + overrides),
+  egressThreshold: (model, rule, ratio, window, line) => 'egress: model=' + model + ', rule=' + rule
+    + ', ratio=' + ratio + ', window=' + window + ', line=' + line,
 }
 
 const zhCopy: StatusCopy = {
@@ -215,6 +246,8 @@ const zhCopy: StatusCopy = {
   b6Risk: (nonPrunable, pct, line) => '⚠ B-6 盲区风险：不可剪 live ≈ ' + nonPrunable + ' tok（占声明窗 ' + pct
     + '%，风险线 ' + line + '）——可剪面全剪后请求仍逼近声明窗，宿主会把输出预算钳到「窗 − prompt」（轮次趋零空转；严格端点则 400 拒收），非无痕截断（2026-11-19 勘误）；出口闸接管下缺省已开，可设「压缩阈值」前移触发（README 已知限制）[近似]',
   world: (facts, overrides) => '世界：' + facts + (overrides === '' ? '' : ' · env ' + overrides),
+  egressThreshold: (model, rule, ratio, window, line) => '出口闸：model=' + model + ', rule=' + rule
+    + ', ratio=' + ratio + ', window=' + window + ', line=' + line,
 }
 
 /**
@@ -271,6 +304,27 @@ export function renderArgpStatus(host: ArgpStatusHost, invocation: Pick<CommandI
   } else {
     const m = measureTokens(host, session)
     lines.push(T.budgetNow(fmtTokens(trigger), fmtTokens(retain), capNote, fmtTokens(m.contextTokens), m.source))
+  }
+
+  // 段 2.2（Issue #10）：按模型出口闸阈值摘要——显示本次命中的模型、规则、比例、有效窗与 line，
+  // 便于用户确认规则命中与切模型后的实时生效；无模型/无规则/无窗的空会话省略不刷屏。
+  if (session !== null && session !== undefined && host.egressThresholdSummary !== undefined) {
+    const agentLike = invocation.agent as unknown as { options?: { provider?: string; model?: string; maxTokens?: number } } | undefined
+    const eg = host.egressThresholdSummary(session, agentLike)
+    if (eg !== null) {
+      const ratioText = !eg.enabled
+        ? 'off'
+        : eg.lineRatio !== null
+          ? String(eg.lineRatio)
+          : '0 (' + eg.lineMode + ')'
+      const winText = eg.windowTokens > 0 ? fmtTokens(eg.windowTokens) : 'unknown'
+      const lineText = !eg.enabled
+        ? 'off'
+        : eg.lineTokens !== null && eg.lineTokens > 0
+          ? fmtTokens(eg.lineTokens)
+          : 'n/a'
+      lines.push(T.egressThreshold(eg.modelKey ?? 'unknown', formatThresholdRule(eg), ratioText, winText, lineText))
+    }
   }
 
   // 段 2.5（Issue4）：B-6 盲区风险行——仅触发时显示（不可剪 live ≥ windowRatio×声明窗，

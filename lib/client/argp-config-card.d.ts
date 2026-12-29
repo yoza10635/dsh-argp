@@ -22,6 +22,12 @@ export interface ArgpCardProps {
     discard: () => void;
     edit: (field: string, text: string) => void;
     resetField: (field: string) => void;
+    addModelRule: () => void;
+    editModelRule: (index: number, patch: {
+        pattern?: string;
+        threshold?: string;
+    }) => void;
+    removeModelRule: (index: number) => void;
 }
 /**
  * Render the ARGP card.

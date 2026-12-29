@@ -23,7 +23,9 @@ import { type RecallHost } from './recall.js';
 import type { SeqSet } from './seq-bitset.js';
 import type { GraphPruneRecord, PruneTxHost } from './prune-tx.js';
 export type { GraphPruneRecord } from './prune-tx.js';
-import { type ArgpStatusHost } from './argp-command.js';
+import { type ArgpStatusHost, type EgressThresholdSummary } from './argp-command.js';
+import type { CompactionThresholdByModel } from './argp-types.js';
+import { type ModelThresholdResolution } from './model-threshold.js';
 import { type LifecycleHost } from './session-lifecycle.js';
 export { ARG_SETTINGS_KEY, ArgpUserSettingsSchema } from './session-lifecycle.js';
 import { type EngineHooksHost } from './engine-mount.js';
@@ -83,25 +85,33 @@ export interface ArgpConfig {
     /** 2.0 判别式仅剩 'factor'：旧的 'graph' 值宽容读但在构造期告警并按 factor 运行。 */
     engine?: 'factor';
     /**
-     * 压缩阈值（2.0.1 唯一活旋钮，volatile）：出口闸触发线 = 声明窗 × 本比例。
-     * 0/缺省 = 关闭（模型撞墙 400 → 自动压缩兜底）。宿主 settings 源驱动时到达
+     * 压缩阈值（全局默认，volatile）：出口闸触发线 = 有效窗 × 本比例。
+     * 0/缺省 = 走默认出口线（可兑现线/占用率线）。宿主 settings 源驱动时到达
      * Volatile thunk，经 getter `.get()` 读实时值（设置页改动免重挂生效）；profile
      * 直给裸数字也认（getter 两态兼容）。
      */
     compactionThreshold?: Volatile<number> | number;
+    /**
+     * 按模型分类覆盖的压缩阈值映射（Issue #10，volatile）：支持 `provider/model`
+     * 精确匹配与通配符（如 `provider/*`、`model-family-*`）。命中时优先于全局
+     * `compactionThreshold`；项值为 0 表示该模型显式走默认出口线、不回退全局值。
+     */
+    compactionThresholdByModel?: Volatile<CompactionThresholdByModel> | CompactionThresholdByModel;
 }
 export { parseObservedContextCap } from './engine-mount.js';
 export declare class Engine extends CompactionEngine implements LifecycleHost, BudgetHost, ArgpStatusHost, EngineHooksHost, PreStepTriggerHost, CompactPlanHost, PruneTxHost, FactorEngineHost, RecallHost, GraphBuildHost, RecallLabelsHost {
     /**
      * UI 设置页旋钮（dsh 0.1.7+）。Settings 通过扫描插件的 `static Config` 生成
-     * 表单；2.0.1 起名册唯一活键 = `compactionThreshold`（压缩阈值）：出口闸触发线
-     * = 声明窗 × 本比例，0=关闭（模型撞墙 400 → 自动压缩兜底）。volatile = 设置页
-     * 改动免重挂即生效。其余五枚旧旋钮保持退役（constants 固化 + 老键宽容告警）。
+     * 表单；活键 = `compactionThreshold`（全局默认压缩阈值）+
+     * `compactionThresholdByModel`（Issue #10 按模型分类覆盖映射）。volatile =
+     * 设置页改动免重挂即生效。其余六枚旧旋钮保持退役（constants 固化 + 老键宽容告警）。
      */
     static Config: z<Schemastery.ObjectS<NoInfer<{
         compactionThreshold: z<number, number, "volatile-defined">;
+        compactionThresholdByModel: z<NoInfer<import("@deepseek-ai/cosmokit").Dict<number, string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<number, string>>, "volatile-defined">;
     }>>, Schemastery.ObjectT<NoInfer<{
         compactionThreshold: z<number, number, "volatile-defined">;
+        compactionThresholdByModel: z<NoInfer<import("@deepseek-ai/cosmokit").Dict<number, string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<number, string>>, "volatile-defined">;
     }>>, "plain">;
     static inject: string[];
     /** 2.0 因子引擎（构造期恒装配、会话内不变）。 */
@@ -201,11 +211,15 @@ export declare class Engine extends CompactionEngine implements LifecycleHost, B
      *  真环境联调实证：物理窗口探测（llama.cpp n_ctx=262144）与声明窗口（32000）
      *  在 pre-step 时刻可能错位，声明值缺失时宁可跳过检查也不用物理口径。 */
     readonly declaredContextWindows: WeakMap<Session, number>;
+    /** 与 declaredContextWindows 同源的最近 `request/context` 模型键（`provider/model`）。 */
+    readonly declaredWindowModels: WeakMap<Session, string>;
     /** §A observedCap（session → 从数字型 400 报文学到的**真实**上下文上限）。
      *  仅当 provider 在 400 里报了真实 max（如 OpenAI "maximum context length is N tokens"）
      *  才落账；未知 ⇒ 有效窗退回声明（行为不变）。用于 `W_eff = min(声明, observedCap)`，
      *  修「声明窗 > 真实上限 ⇒ 压力/散文闸永不触发」的死锁。 */
     readonly observedContextWindows: WeakMap<Session, number>;
+    /** 学习到 observedCap 时的模型键（会话内切模型时避免串用旧模型上限）。 */
+    readonly observedWindowModels: WeakMap<Session, string>;
     /** 锚点：lastRealPromptTokens 已覆盖的 surface 最大 seq（其后新增内容需增量估算）。 */
     get lastRealAnchorSeq(): number;
     set lastRealAnchorSeq(v: number);
@@ -228,8 +242,10 @@ export declare class Engine extends CompactionEngine implements LifecycleHost, B
     /** 一次性告警去重（预算三源全缺 / 可兑现线 ≤0）。 */
     readonly egressBudgetUnknownWarned: WeakSet<Session>;
     readonly egressLineZeroWarned: WeakSet<Session>;
-    /** §9.37 可兑现线·输出预算档③：模型注册面的缺省输出预算（每会话探一次，0=已探无）。 */
+    /** §9.37 可兑现线·输出预算档③：模型注册面的缺省输出预算（按会话+模型探一次，0=已探无）。 */
     private readonly modelDefaultMaxTokensCache;
+    /** 会话内切换模型后在首个新 `request/context` 落账前探测的新模型声明窗缓存（每会话+模型一次）。 */
+    private readonly switchedModelWindowCache;
     /** TRG-21：上一枚 max-tokens 占用样本（face+out，仅钳制形∪失真形采样；
      *  引擎级 WeakMap 不入会话态桶——同 observedContextWindows 先例，plateau
      *  只在坐实那一句经 §A 通道落 observedCap，跨轮样本本身无需持久语义）。 */
@@ -470,6 +486,20 @@ export declare class Engine extends CompactionEngine implements LifecycleHost, B
      */
     /** 压缩阈值实时值（volatile thunk / 裸值两态兼容；0 或缺省 = 关）。 */
     get compactionThreshold(): number;
+    /** 按模型分类的压缩阈值实时映射（volatile thunk / 裸对象两态兼容；缺省 = {}）。 */
+    get compactionThresholdByModel(): CompactionThresholdByModel;
+    /** 解析本次请求或会话的目标模型标识（优先 agent.options，缺席回退 requestContext / 日志缓存）。 */
+    private resolveModelRefFor;
+    /** 按本次请求实际模型解析生效压缩阈值（供 pre-step 出口闸使用，支持会话内切模型即时生效）。 */
+    resolveEgressThreshold(agent: CompactionAgentContext): ModelThresholdResolution;
+    /** `/argp` 状态卡出口闸按模型阈值命中摘要（纯只读，零状态写入）。 */
+    egressThresholdSummary(session: Session, agent?: {
+        options?: {
+            provider?: string;
+            model?: string;
+            maxTokens?: number;
+        };
+    }): EgressThresholdSummary | null;
     /**
      * §A 有效上下文窗：`min(声明窗, observedCap)`；任一未知则取已知的那个。
      * 只有当 400 报文报出真实上限（observedCap）时才会 < 声明窗，进而修死锁；
@@ -499,8 +529,10 @@ export declare class Engine extends CompactionEngine implements LifecycleHost, B
      * （等价锁，见 budget.liveBlendCharsPerToken）。
      */
     liveCharsPerToken(session: Session): number;
-    egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null, lineMode?: EgressLineMode): Promise<boolean | 'blocked'>;
-    /** §9.37 出口闸·输出预算档③：模型注册面的缺省输出预算（每会话探一次，0=已探无；2.8.0 回迁）。 */
+    egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null, lineMode?: EgressLineMode, thresholdRule?: ModelThresholdResolution): Promise<boolean | 'blocked'>;
+    /** 会话内切模型时探测新模型声明窗（每会话+模型缓存一次，5s 超时防挂起）。 */
+    private modelSwitchedContextWindow;
+    /** §9.37 出口闸·输出预算档③：模型注册面的缺省输出预算（每会话+模型探一次，0=已探无；2.8.0 回迁）。 */
     private modelDefaultMaxTokens;
     /**
      * 宿主原生 tool-result-pruner 二次收紧（2026-11-13 引入，2026-11-14 裁定改为组剪之后）。

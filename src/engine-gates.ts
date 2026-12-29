@@ -14,6 +14,7 @@
 import type { CompactionAgentContext } from '@deepseek-ai/dsh-compaction'
 import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { resolveEgress, type EgressLineMode } from './factor/engine.ts'
+import type { ModelThresholdResolution } from './model-threshold.js'
 
 /**
  * 两闸的窄 host 契约：pressure hatch 与出口闸用到的引擎成员——恒为
@@ -27,7 +28,9 @@ export interface PreStepGatesHost {
   factorPressure(agent: CompactionAgentContext & { steer(message: unknown): unknown }, incomingTokens?: number): Promise<void>
   /** 压缩阈值实时值（volatile thunk / 裸值两态兼容；0 或缺省 = 关）。 */
   readonly compactionThreshold: number
-  egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null, lineMode?: EgressLineMode): Promise<boolean | 'blocked'>
+  /** 按本次请求实际模型解析生效压缩阈值（Issue #10；含命中规则来源）。 */
+  resolveEgressThreshold(agent: CompactionAgentContext): ModelThresholdResolution
+  egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null, lineMode?: EgressLineMode, thresholdRule?: ModelThresholdResolution): Promise<boolean | 'blocked'>
 }
 
 /**
@@ -64,12 +67,13 @@ export async function runPreStepGates(
   // 「截断即死宿主」的钳制处决带（2026-12-29 36 分钟实跑）。
   // env=0 为对照硬覆盖（设置也不开）。
   // 返回真值=本步已发剪事务；'blocked'=剪后仍超窗（下方按有无用户输入分岔）。
-  const egress = resolveEgress(process.env, host.compactionThreshold)
+  const thresholdRule = host.resolveEgressThreshold(agent)
+  const egress = resolveEgress(process.env, thresholdRule.threshold)
   // 与 PRESSURE 逃生口互斥（审查 F5）：hatch=旧世界字节级复现契约，两 env 各管各的
   // 对照世界——要"旧世界+出口闸"的第三组合请显式改码，别靠 env 叠乘出第四态。
   if (!signal.aborted && egress.enabled && !host.pressureTriggerEnabled) {
     try {
-      const gate = await host.egressGate(agent, signal, incoming, egress.lineRatio, egress.lineMode)
+      const gate = await host.egressGate(agent, signal, incoming, egress.lineRatio, egress.lineMode, thresholdRule)
       if (gate === 'blocked') {
         // 剪后仍 ≥ 声明窗：不进入本步请求（宿主 PreStepDecision 硬拒）。但若本步已
         // claim 了用户消息，reject 会让这条 prompt 永久丢失（宿主 claim 已从 inbox

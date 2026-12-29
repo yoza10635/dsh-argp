@@ -1,12 +1,10 @@
 /**
- * 单旋钮名册锁（2.0.1：唯一活键 compactionThreshold；2.0.0 退役的五枚保持退役）。
- *
- * 2.0.1 起 `ArgpEngine.Config` 与 `ArgpUserSettingsSchema` 的唯一键 =
- * compactionThreshold（压缩阈值：出口闸触发线 = 声明窗 × 比例，0=关闭撞墙兜底）；
- * 五枚退役旋钮的缺省值固化在 constants.ts，老 profile 写它们只告警、不生效。
+ * 设置名册锁：活键 = `compactionThreshold`（全局默认）+ `compactionThresholdByModel`（Issue #10
+ * 按模型覆盖映射）；2.0.0 退役的六枚保持退役（缺省值固化在 constants.ts，老 profile 写它们
+ * 只告警、不生效）。
  *
  * 变异台账（摘锁必须变红，逐条执行）：
- *  ZK1 static Config 回加第二枚旋钮 ⇒ T1 红（schema 默认键集断言）。
+ *  ZK1 static Config 回加未声明旋钮 ⇒ T1 红（schema 默认键集断言）。
  *  ZK1b schema 的 min/max 边界删除 ⇒ T1 的 1.5 拒收断言红。
  *  ZK2 normalizeConfig 的退役告警块删除 ⇒ T2 红（warn 文案断言）。
  *  ZK3 退役键被重新接线（如 recallLimitOf 回读 config）⇒ T3 红（行为仍按固化缺省）。
@@ -79,7 +77,8 @@ async function bootFactor(extra: Record<string, unknown>, warns?: string[]): Pro
 
 const RETIRED_KNOBS = ['windowRatio', 'retainRatio', 'charsPerToken', 'focalTurns', 'vocabTopN', 'recallLimit'] as const
 
-test('ZK1 单旋钮名册：static Config 与 ArgpUserSettingsSchema 唯一键 = compactionThreshold（缺省 0=关）', () => {
+test('ZK1 设置名册：static Config 与 ArgpUserSettingsSchema 活键 = compactionThreshold + compactionThresholdByModel', () => {
+  const expectedKeys = ['compactionThreshold', 'compactionThresholdByModel']
   const std = (ArgpUserSettingsSchema as unknown as {
     '~standard': { validate: (x: unknown) => { value?: Record<string, unknown>; issues?: unknown[] } }
   })['~standard']
@@ -89,11 +88,19 @@ test('ZK1 单旋钮名册：static Config 与 ArgpUserSettingsSchema 唯一键 =
     return r.value as Record<string, unknown>
   }
   const defaults = validate({})
-  assert.deepEqual(Object.keys(defaults).sort(), ['compactionThreshold'], 'schema 默认键集 = 唯一活键（回加第二枚=红）')
-  assert.equal(defaults.compactionThreshold, 0, '缺省 0 = 关（撞墙 400 兜底）')
+  assert.deepEqual(Object.keys(defaults).sort(), expectedKeys, 'schema 默认键集 = 活键名册（夹带未知键=红）')
+  assert.equal(defaults.compactionThreshold, 0, '缺省 0 = 默认出口线')
+  assert.deepEqual(defaults.compactionThresholdByModel, {}, '按模型覆盖缺省为空映射')
   assert.equal(validate({ compactionThreshold: 0.5 }).compactionThreshold, 0.5, '比例可设')
+  assert.deepEqual(
+    validate({ compactionThresholdByModel: { 'provider-a/model-x': 0.6, 'provider-b/*': 0 } }).compactionThresholdByModel,
+    { 'provider-a/model-x': 0.6, 'provider-b/*': 0 },
+    '按模型映射可设（含 0）',
+  )
   const bad = std.validate({ compactionThreshold: 1.5 })
   assert.equal((bad.issues ?? []).length > 0, true, '>1 必须被 schema 拒（ZK1b）')
+  const badMap = std.validate({ compactionThresholdByModel: { 'provider-a/model-x': 1.5 } })
+  assert.equal((badMap.issues ?? []).length > 0, true, '按模型映射中 >1 必须被 schema 拒')
   const tolerant = validate({ windowRatio: 0.5, focalTurns: 2, recallLimit: 7 })
   assert.equal(tolerant.windowRatio, 0.5, '老键宽容透传：validate 不拒（normalizeConfig 据此告警）')
   assert.equal(tolerant.focalTurns, 2)
@@ -103,16 +110,19 @@ test('ZK1 单旋钮名册：static Config 与 ArgpUserSettingsSchema 唯一键 =
     Config: { '~standard': { validate: (x: unknown) => { value?: Record<string, unknown> } } }
   }).Config
   const staticDefaults = staticSchema['~standard'].validate({})
-  assert.deepEqual(Object.keys(staticDefaults.value ?? {}).sort(), ['compactionThreshold'], 'static Config 唯一活键（回加第二枚=红）')
+  assert.deepEqual(Object.keys(staticDefaults.value ?? {}).sort(), expectedKeys, 'static Config 活键名册')
   // dict 层白名单（非 strict validate 会吞 optional 无 default 的幽灵键——键集以
   // schema 属性字典为准，对抗审查 P2-1）。
   const dictKeys = Object.keys((ArgpEngine as unknown as { Config: { dict?: Record<string, unknown> } }).Config.dict ?? {})
-  assert.deepEqual(dictKeys.sort(), ['compactionThreshold'], 'schema 属性字典 = 唯一活键（幽灵键从 validate 缝隙溜过也红）')
+  assert.deepEqual(dictKeys.sort(), expectedKeys, 'schema 属性字典 = 活键名册（幽灵键从 validate 缝隙溜过也红）')
   // volatile 键缺省在静态 validate 中物化为占位对象（settings 源驱动实时值）；
-  // 其 .get() 必须解析为 0 = 关（改动缺省比例 = 此断言红）。
+  // 其 .get() 必须解析为各自缺省值（0 与 {}）。
   const staticValue = (staticDefaults.value ?? {}).compactionThreshold as { get?: () => unknown } | undefined
   const staticResolved = typeof staticValue?.get === 'function' ? staticValue.get() : staticValue
   assert.ok(staticResolved === undefined || staticResolved === 0, 'volatile 静态占位 .get() = 0（关）')
+  const staticMap = (staticDefaults.value ?? {}).compactionThresholdByModel as { get?: () => unknown } | undefined
+  const staticMapResolved = typeof staticMap?.get === 'function' ? staticMap.get() : staticMap
+  assert.ok(staticMapResolved === undefined || (typeof staticMapResolved === 'object' && Object.keys(staticMapResolved as object).length === 0), 'volatile 映射静态占位 .get() = {}')
 })
 
 test('ZK2 退役六键：出现即告警，文案逐键可见', async () => {

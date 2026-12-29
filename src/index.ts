@@ -27,4 +27,14 @@ export {
   registerArgpCommand,
   renderArgpStatus,
 } from './argp-command.js'
-export type { ArgpStatusHost } from './argp-command.js'
+export type { ArgpStatusHost, EgressThresholdSummary } from './argp-command.js'
+export {
+  formatModelKey,
+  formatThresholdRule,
+  matchGlob,
+  parseModelKey,
+  resolveModelThreshold,
+  sanitizeThresholdByModel,
+  sanitizeThresholdValue,
+} from './model-threshold.js'
+export type { ModelRef, ModelThresholdResolution, ThresholdMatchKind } from './model-threshold.js'

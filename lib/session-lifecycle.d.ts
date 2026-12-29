@@ -28,16 +28,17 @@ import type { ArgpConfig } from './argp-engine.js';
 /** 设置页 namespace key（同时是 Host 服务端与客户端卡片的 key，须一致才进渲染交集）。 */
 export declare const ARG_SETTINGS_KEY = "dsh-argp";
 /**
- * 引擎设置 schema（schemastery）：**2.0.0 起零旋钮**——原六枚设置项
+ * 引擎设置 schema（schemastery）：原六枚旧旋钮
  * （windowRatio/retainRatio/charsPerToken + focalTurns/vocabTopN/recallLimit）
- * 全部退役，缺省值固化在 constants.ts；2.0.1 起名册唯一活键 = `compactionThreshold`
- * （压缩阈值：出口闸触发线 = 声明窗 × 比例；0=关闭，撞墙 400 兜底）。
+ * 全部退役，缺省值固化在 constants.ts；当前活键 =
+ *  - `compactionThreshold`：全局默认压缩阈值（出口闸触发线 = 有效窗 × 比例；0=走默认出口线）；
+ *  - `compactionThresholdByModel`：按模型分类覆盖映射（Issue #10；精确/通配规则优先，0=显式走默认出口线）。
  *
  * 真实校验面是 `ArgpEngine.Config`（宿主 0.1.7+ 扫描 static Config 生成
  * volatile form；settings.register 已随 #4587 移除，本 schema 经 hub re-export
  * 维持公共 API 与文档口径）。两面键集必须一致。
  *
- * 1.x graph 臂旋钮与 2.0 五枚退役旋钮在 cordis 非 strict 解析下一律宽容透传
+ * 1.x graph 臂旋钮与 2.0 六枚退役旋钮在 cordis 非 strict 解析下一律宽容透传
  * （宿主实测未声明键原样透传）；normalizeConfig 对非缺省旧值告警忽略。
  */
 export declare const ArgpUserSettingsSchema: z<ArgpUserSettings>;

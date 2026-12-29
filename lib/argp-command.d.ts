@@ -31,6 +31,8 @@ import type { SessionRuntimeState } from './session-state.js';
 import type { BudgetHost } from './budget.js';
 import { type UiLocale } from './ui-locale.js';
 import type { WorldFingerprint } from './env-world.js';
+import type { EgressLineMode } from './factor/engine.ts';
+import { type ThresholdMatchKind } from './model-threshold.js';
 /**
  * 状态行首展示的版本号。**必须与 `package.json` 的 `version` 一致**——
  * `scripts/prerelease-check.mjs` 有断言守着（发版时忘改会直接卡住发布）。
@@ -40,6 +42,25 @@ export declare const ARGP_STATUS_VERSION = "2.8.0";
 export declare const ARGP_COMMAND_NAME = "argp";
 /** 命令描述（发现 UI 的一行说明）。 */
 export declare const ARGP_COMMAND_DESCRIPTION = "Show ARGP context-compression status for this session (read-only)";
+/** `/argp` 出口闸按模型阈值解析摘要（只读诊断，Issue #10）。 */
+export interface EgressThresholdSummary {
+    /** 本次解析所用的规范模型键（`provider/model` 或裸 `model`）；未知为 undefined。 */
+    modelKey: string | undefined;
+    /** 命中的规则类型。 */
+    matchKind: ThresholdMatchKind;
+    /** 命中的配置键原文（回退全局默认时为 null）。 */
+    matchedPattern: string | null;
+    /** 出口闸是否开启（`ARGP_FACTOR_EGRESS=0` 时为 false）。 */
+    enabled: boolean;
+    /** 生效的比例（非 null = 比例线；null = 默认线）。 */
+    lineRatio: number | null;
+    /** 出口闸线形（ratio / deliverable / occupancy）。 */
+    lineMode: EgressLineMode;
+    /** 当前有效上下文窗（token；0 = 未知）。 */
+    windowTokens: number;
+    /** 计算出的触发线（token；null = 未知或关闸）。 */
+    lineTokens: number | null;
+}
 /**
  * 状态渲染所需的引擎切片（窄接口）。
  *
@@ -81,6 +102,16 @@ export interface ArgpStatusHost extends BudgetHost {
      * 不实现（缺省 = 卡面不显示世界行）。
      */
     worldFingerprint?: () => WorldFingerprint;
+    /**
+     * Issue #10：当前会话出口闸的按模型阈值命中摘要（只读；缺省 = 卡面不显示该行）。
+     */
+    egressThresholdSummary?: (session: Session, agent?: {
+        options?: {
+            provider?: string;
+            model?: string;
+            maxTokens?: number;
+        };
+    }) => EgressThresholdSummary | null;
 }
 /**
  * 注册 `/argp`（幂等、可降级）。

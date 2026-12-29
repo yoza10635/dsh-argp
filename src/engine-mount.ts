@@ -31,6 +31,7 @@ import { maxTokensArmVerdict, maxTokensPlateauMatch } from './max-tokens-arm.js'
 import { type EgressLineMode, type FactorEngine, type SlimMode } from './factor/engine.ts'
 import { installPreStepTrigger } from './engine-trigger.js'
 import { isThinkingObligation400 } from './thinking-hide.js'
+import { formatModelKey, type ModelThresholdResolution } from './model-threshold.js'
 import type { SessionRuntimeState } from './session-state.js'
 
 /**
@@ -69,8 +70,12 @@ export interface EngineHooksHost {
   log: { info: (msg: string) => void; warn: (msg: string) => void; error: (msg: string) => void }
   /** 声明窗口缓存（request/context 事件写入；bindSession 冷扫回填）。 */
   declaredContextWindows: WeakMap<Session, number>
+  /** 与 declaredContextWindows 同源的最近 `request/context` 模型键（`provider/model`）。 */
+  declaredWindowModels: WeakMap<Session, string>
   /** §A observedCap（数字型 400 报文学习，更小者胜）。 */
   observedContextWindows: WeakMap<Session, number>
+  /** 学习到 observedCap 时的模型键（会话内切模型时避免串用旧模型上限）。 */
+  observedWindowModels: WeakMap<Session, string>
   /** 本次请求声明的输出预算（agent/request 捕获，可兑现线档② + 钳制护栏判据 L2 半）。 */
   requestMaxTokens: WeakMap<Session, number>
   /** 2.8.0：宿主 fitOutputCap 实际降额（finish.maxTokens）；钳制受害者实锤 + ε 校准。 */
@@ -111,7 +116,9 @@ export interface EngineHooksHost {
   factorPressure(agent: CompactionAgentContext & { steer(message: unknown): unknown }, incomingTokens?: number): Promise<void>
   /** 压缩阈值实时值（volatile thunk / 裸值两态兼容；0 或缺省 = 关）。 */
   readonly compactionThreshold: number
-  egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null, lineMode?: EgressLineMode): Promise<boolean | 'blocked'>
+  /** 按本次请求实际模型解析生效压缩阈值（Issue #10；含命中规则来源）。 */
+  resolveEgressThreshold(agent: CompactionAgentContext): ModelThresholdResolution
+  egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null, lineMode?: EgressLineMode, thresholdRule?: ModelThresholdResolution): Promise<boolean | 'blocked'>
   consumeThinkingHide(session: Session): void
   emitThinkingHide(session: Session, st: SessionRuntimeState, force?: boolean): void
 }
@@ -124,7 +131,10 @@ export function installEngineHooks(ctx: Context, host: EngineHooksHost): void {
     // request/context 事件落账（新会话 turn-1），此缓存使后续检查/重启会话立即拿到
     // 声明值，不再退化为物理窗口探测（llama.cpp 场景 262144 vs 声明 32000，7.7× 口径差）。
     if (event.type === 'request/context') {
-      const declared = (event.data as { contextWindow?: number } | undefined)?.contextWindow
+      const data = event.data as { contextWindow?: number; provider?: string; model?: string } | undefined
+      const modelKey = formatModelKey(data?.provider, data?.model)
+      if (modelKey !== undefined) host.declaredWindowModels.set(session, modelKey)
+      const declared = data?.contextWindow
       if (typeof declared === 'number' && declared > 0) {
         const previous = host.declaredContextWindows.get(session)
         if (previous !== undefined && previous !== declared) {
@@ -306,9 +316,13 @@ export function installEngineHooks(ctx: Context, host: EngineHooksHost): void {
     // pi-ai 通用文案无数 ⇒ parse 返回 undefined ⇒ 不记（行为不变）。取更小者为准。
     const cap = parseObservedContextCap(failure.message)
     if (cap !== undefined) {
-      const prev = host.observedContextWindows.get(agent.session)
+      const capModelKey = formatModelKey(agent.options?.provider, agent.options?.model) ?? host.declaredWindowModels.get(agent.session)
+      const prevModelKey = host.observedWindowModels.get(agent.session)
+      const sameModel = prevModelKey === undefined || capModelKey === undefined || prevModelKey === capModelKey
+      const prev = sameModel ? host.observedContextWindows.get(agent.session) : undefined
       if (prev === undefined || cap < prev) {
         host.observedContextWindows.set(agent.session, cap)
+        if (capModelKey !== undefined) host.observedWindowModels.set(agent.session, capModelKey)
         const declaredNow = host.declaredContextWindows.get(agent.session) ?? 0
         host.log.info(`[argp-engine] observedCap learned: ${cap} tokens`
           + (declaredNow > 0 ? ` (declared=${declaredNow}, effective=${Math.min(cap, declaredNow)})` : '')

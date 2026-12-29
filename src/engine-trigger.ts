@@ -20,6 +20,7 @@ import type { Session } from '@deepseek-ai/dsh-session'
 import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { runPreStepGates } from './engine-gates.ts'
 import { type EgressLineMode, type FactorEngine, type SlimMode } from './factor/engine.ts'
+import type { ModelThresholdResolution } from './model-threshold.js'
 import type { SessionRuntimeState } from './session-state.js'
 
 /**
@@ -45,7 +46,9 @@ export interface PreStepTriggerHost {
   factorPressure(agent: CompactionAgentContext & { steer(message: unknown): unknown }, incomingTokens?: number): Promise<void>
   /** 压缩阈值实时值（volatile thunk / 裸值两态兼容；0 或缺省 = 关）。 */
   readonly compactionThreshold: number
-  egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null, lineMode?: EgressLineMode): Promise<boolean | 'blocked'>
+  /** 按本次请求实际模型解析生效压缩阈值（Issue #10；含命中规则来源）。 */
+  resolveEgressThreshold(agent: CompactionAgentContext): ModelThresholdResolution
+  egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null, lineMode?: EgressLineMode, thresholdRule?: ModelThresholdResolution): Promise<boolean | 'blocked'>
   consumeThinkingHide(session: Session): void
 }
 

@@ -24,6 +24,7 @@ import type { CompactionAgentContext, CompactionResult, CompactionTrigger } from
 import type { Session } from '@deepseek-ai/dsh-session';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { type EgressLineMode, type FactorEngine, type SlimMode } from './factor/engine.ts';
+import { type ModelThresholdResolution } from './model-threshold.js';
 import type { SessionRuntimeState } from './session-state.js';
 /**
  * §A：从 400 溢出报文里解析**真实上下文上限**（observedCap）。只在报文带了明确
@@ -46,8 +47,12 @@ export interface EngineHooksHost {
     };
     /** 声明窗口缓存（request/context 事件写入；bindSession 冷扫回填）。 */
     declaredContextWindows: WeakMap<Session, number>;
+    /** 与 declaredContextWindows 同源的最近 `request/context` 模型键（`provider/model`）。 */
+    declaredWindowModels: WeakMap<Session, string>;
     /** §A observedCap（数字型 400 报文学习，更小者胜）。 */
     observedContextWindows: WeakMap<Session, number>;
+    /** 学习到 observedCap 时的模型键（会话内切模型时避免串用旧模型上限）。 */
+    observedWindowModels: WeakMap<Session, string>;
     /** 本次请求声明的输出预算（agent/request 捕获，可兑现线档② + 钳制护栏判据 L2 半）。 */
     requestMaxTokens: WeakMap<Session, number>;
     /** 2.8.0：宿主 fitOutputCap 实际降额（finish.maxTokens）；钳制受害者实锤 + ε 校准。 */
@@ -85,7 +90,9 @@ export interface EngineHooksHost {
     }, incomingTokens?: number): Promise<void>;
     /** 压缩阈值实时值（volatile thunk / 裸值两态兼容；0 或缺省 = 关）。 */
     readonly compactionThreshold: number;
-    egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null, lineMode?: EgressLineMode): Promise<boolean | 'blocked'>;
+    /** 按本次请求实际模型解析生效压缩阈值（Issue #10；含命中规则来源）。 */
+    resolveEgressThreshold(agent: CompactionAgentContext): ModelThresholdResolution;
+    egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null, lineMode?: EgressLineMode, thresholdRule?: ModelThresholdResolution): Promise<boolean | 'blocked'>;
     consumeThinkingHide(session: Session): void;
     emitThinkingHide(session: Session, st: SessionRuntimeState, force?: boolean): void;
 }

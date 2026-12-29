@@ -55,7 +55,7 @@ export { looksAskText, classifyUserMessage } from './atomize.js'
 import { resolveScaledBudgets, measureTokens, liveBlendCharsPerToken, type BudgetHost, type TokenMeter } from './budget.js'
 import { countCjkChars, estTokensFromStats } from './cjk.js'
 export { scaleBudgets } from './budget.js'
-import { arrivedGuideText, deliverabilityLine, FactorEngine, resolvePressureTriggerEnabled, resolveSlimMode, type EgressLineMode, type FactorEngineHost, type SlimMode } from './factor/engine.ts'
+import { arrivedGuideText, deliverabilityLine, FactorEngine, resolveEgress, resolvePressureTriggerEnabled, resolveSlimMode, type EgressLineMode, type FactorEngineHost, type SlimMode } from './factor/engine.ts'
 import { isSlimArrivedArmed } from './factor/slim-arrived-arm.ts'
 import { registerRecallLabels, type RecallLabelsHost } from './factor/recall-labels.ts'
 import { registerSearchHistory } from './factor/search-history.ts'
@@ -67,7 +67,12 @@ import type { SeqSet } from './seq-bitset.js'
 import type { GraphPruneRecord, PruneTxHost } from './prune-tx.js'
 export type { GraphPruneRecord } from './prune-tx.js'
 // /argp 只读状态命令：经嵌套 ctx.inject(['commands']) 注册，宿主无命令服务时静默不注册。
-import { registerArgpCommand, type ArgpStatusHost } from './argp-command.js'
+import { registerArgpCommand, type ArgpStatusHost, type EgressThresholdSummary } from './argp-command.js'
+import type { CompactionThresholdByModel } from './argp-types.js'
+import {
+  formatModelKey, formatThresholdRule, parseModelKey, resolveModelThreshold, sanitizeThresholdByModel,
+  type ModelRef, type ModelThresholdResolution,
+} from './model-threshold.js'
 import {
   parseCoveredPresetIds, isUncoveredPreset, isForeignCompactionId,
   foreignCompactionWarning, uncoveredPresetAdvisory,
@@ -134,12 +139,18 @@ export interface ArgpConfig {
   /** 2.0 判别式仅剩 'factor'：旧的 'graph' 值宽容读但在构造期告警并按 factor 运行。 */
   engine?: 'factor'
   /**
-   * 压缩阈值（2.0.1 唯一活旋钮，volatile）：出口闸触发线 = 声明窗 × 本比例。
-   * 0/缺省 = 关闭（模型撞墙 400 → 自动压缩兜底）。宿主 settings 源驱动时到达
+   * 压缩阈值（全局默认，volatile）：出口闸触发线 = 有效窗 × 本比例。
+   * 0/缺省 = 走默认出口线（可兑现线/占用率线）。宿主 settings 源驱动时到达
    * Volatile thunk，经 getter `.get()` 读实时值（设置页改动免重挂生效）；profile
    * 直给裸数字也认（getter 两态兼容）。
    */
   compactionThreshold?: Volatile<number> | number
+  /**
+   * 按模型分类覆盖的压缩阈值映射（Issue #10，volatile）：支持 `provider/model`
+   * 精确匹配与通配符（如 `provider/*`、`model-family-*`）。命中时优先于全局
+   * `compactionThreshold`；项值为 0 表示该模型显式走默认出口线、不回退全局值。
+   */
+  compactionThresholdByModel?: Volatile<CompactionThresholdByModel> | CompactionThresholdByModel
 }
 
 
@@ -202,12 +213,13 @@ export class Engine extends CompactionEngine
     CompactPlanHost, PruneTxHost, FactorEngineHost, RecallHost, GraphBuildHost, RecallLabelsHost {
   /**
    * UI 设置页旋钮（dsh 0.1.7+）。Settings 通过扫描插件的 `static Config` 生成
-   * 表单；2.0.1 起名册唯一活键 = `compactionThreshold`（压缩阈值）：出口闸触发线
-   * = 声明窗 × 本比例，0=关闭（模型撞墙 400 → 自动压缩兜底）。volatile = 设置页
-   * 改动免重挂即生效。其余五枚旧旋钮保持退役（constants 固化 + 老键宽容告警）。
+   * 表单；活键 = `compactionThreshold`（全局默认压缩阈值）+
+   * `compactionThresholdByModel`（Issue #10 按模型分类覆盖映射）。volatile =
+   * 设置页改动免重挂即生效。其余六枚旧旋钮保持退役（constants 固化 + 老键宽容告警）。
    */
   static Config = z.object({
     compactionThreshold: z.number().min(0).max(1).default(0).volatile(),
+    compactionThresholdByModel: z.dict(z.number().min(0).max(1)).default({}).volatile(),
   })
 
   static inject = ['tools']
@@ -312,11 +324,15 @@ export class Engine extends CompactionEngine
    *  真环境联调实证：物理窗口探测（llama.cpp n_ctx=262144）与声明窗口（32000）
    *  在 pre-step 时刻可能错位，声明值缺失时宁可跳过检查也不用物理口径。 */
   readonly declaredContextWindows = new WeakMap<Session, number>()
+  /** 与 declaredContextWindows 同源的最近 `request/context` 模型键（`provider/model`）。 */
+  readonly declaredWindowModels = new WeakMap<Session, string>()
   /** §A observedCap（session → 从数字型 400 报文学到的**真实**上下文上限）。
    *  仅当 provider 在 400 里报了真实 max（如 OpenAI "maximum context length is N tokens"）
    *  才落账；未知 ⇒ 有效窗退回声明（行为不变）。用于 `W_eff = min(声明, observedCap)`，
    *  修「声明窗 > 真实上限 ⇒ 压力/散文闸永不触发」的死锁。 */
   readonly observedContextWindows = new WeakMap<Session, number>()
+  /** 学习到 observedCap 时的模型键（会话内切模型时避免串用旧模型上限）。 */
+  readonly observedWindowModels = new WeakMap<Session, string>()
   /** 锚点：lastRealPromptTokens 已覆盖的 surface 最大 seq（其后新增内容需增量估算）。 */
   get lastRealAnchorSeq(): number { return this.rt.lastRealAnchorSeq }
   set lastRealAnchorSeq(v: number) { this.rt.lastRealAnchorSeq = v }
@@ -342,8 +358,10 @@ export class Engine extends CompactionEngine
   /** 一次性告警去重（预算三源全缺 / 可兑现线 ≤0）。 */
   readonly egressBudgetUnknownWarned = new WeakSet<Session>()
   readonly egressLineZeroWarned = new WeakSet<Session>()
-  /** §9.37 可兑现线·输出预算档③：模型注册面的缺省输出预算（每会话探一次，0=已探无）。 */
-  private readonly modelDefaultMaxTokensCache = new WeakMap<Session, number>()
+  /** §9.37 可兑现线·输出预算档③：模型注册面的缺省输出预算（按会话+模型探一次，0=已探无）。 */
+  private readonly modelDefaultMaxTokensCache = new WeakMap<Session, { modelKey: string; value: number }>()
+  /** 会话内切换模型后在首个新 `request/context` 落账前探测的新模型声明窗缓存（每会话+模型一次）。 */
+  private readonly switchedModelWindowCache = new WeakMap<Session, { modelKey: string; value: number }>()
   /** TRG-21：上一枚 max-tokens 占用样本（face+out，仅钳制形∪失真形采样；
    *  引擎级 WeakMap 不入会话态桶——同 observedContextWindows 先例，plateau
    *  只在坐实那一句经 §A 通道落 observedCap，跨轮样本本身无需持久语义）。 */
@@ -562,7 +580,13 @@ export class Engine extends CompactionEngine
       for (let i = events.length - 1; i >= 0; i -= 1) {
         const event = events[i]
         if (event?.type !== 'request/context') continue
-        const declared = (event.data as { contextWindow?: unknown } | undefined)?.contextWindow
+        const data = event.data as { contextWindow?: unknown; provider?: unknown; model?: unknown } | undefined
+        const modelKey = formatModelKey(
+          typeof data?.provider === 'string' ? data.provider : undefined,
+          typeof data?.model === 'string' ? data.model : undefined,
+        )
+        if (modelKey !== undefined) this.declaredWindowModels.set(session, modelKey)
+        const declared = data?.contextWindow
         if (typeof declared === 'number' && declared > 0) {
           this.declaredContextWindows.set(session, declared)
           this.seedBucketFromDeclared(session, declared)
@@ -894,6 +918,101 @@ export class Engine extends CompactionEngine
     return typeof get === 'function' ? get.call(raw) : 0
   }
 
+  /** 按模型分类的压缩阈值实时映射（volatile thunk / 裸对象两态兼容；缺省 = {}）。 */
+  get compactionThresholdByModel(): CompactionThresholdByModel {
+    const raw = this.rawConfig.compactionThresholdByModel as unknown
+    const unwrapped = raw !== null && typeof raw === 'object' && 'get' in (raw as object)
+      && typeof (raw as Volatile<CompactionThresholdByModel>).get === 'function'
+      ? (raw as Volatile<CompactionThresholdByModel>).get()
+      : raw
+    return sanitizeThresholdByModel(unwrapped)
+  }
+
+  /** 解析本次请求或会话的目标模型标识（优先 agent.options，缺席回退 requestContext / 日志缓存）。 */
+  private resolveModelRefFor(
+    session: Session,
+    options?: { provider?: string; model?: string },
+  ): ModelRef {
+    const optModel = typeof options?.model === 'string' ? options.model.trim() : ''
+    if (optModel !== '') {
+      const optProvider = typeof options?.provider === 'string' ? options.provider.trim() : ''
+      return optProvider !== '' ? { provider: optProvider, model: optModel } : { model: optModel }
+    }
+    const reqCtx = (session as unknown as { requestContext?: () => { provider?: string; model?: string } | undefined }).requestContext?.()
+    const reqModel = typeof reqCtx?.model === 'string' ? reqCtx.model.trim() : ''
+    if (reqModel !== '') {
+      const reqProvider = typeof reqCtx?.provider === 'string' ? reqCtx.provider.trim() : ''
+      return reqProvider !== '' ? { provider: reqProvider, model: reqModel } : { model: reqModel }
+    }
+    return parseModelKey(this.declaredWindowModels.get(session))
+  }
+
+  /** 按本次请求实际模型解析生效压缩阈值（供 pre-step 出口闸使用，支持会话内切模型即时生效）。 */
+  resolveEgressThreshold(agent: CompactionAgentContext): ModelThresholdResolution {
+    const ref = this.resolveModelRefFor(agent.session, agent.options)
+    return resolveModelThreshold(ref, this.compactionThreshold, this.compactionThresholdByModel)
+  }
+
+  /** `/argp` 状态卡出口闸按模型阈值命中摘要（纯只读，零状态写入）。 */
+  egressThresholdSummary(
+    session: Session,
+    agent?: { options?: { provider?: string; model?: string; maxTokens?: number } },
+  ): EgressThresholdSummary | null {
+    const ref = this.resolveModelRefFor(session, agent?.options)
+    const byModel = this.compactionThresholdByModel
+    const globalThreshold = this.compactionThreshold
+    const resolved = resolveModelThreshold(ref, globalThreshold, byModel)
+    const reqCtx = (session as unknown as { requestContext?: () => { contextWindow?: number; provider?: string; model?: string } | undefined }).requestContext?.()
+    let windowTokens = this.effectiveWindowFor(session)
+    if (windowTokens <= 0 && typeof reqCtx?.contextWindow === 'number' && reqCtx.contextWindow > 0) {
+      windowTokens = reqCtx.contextWindow
+    }
+    // 切换模型但新 request/context 尚未落账时，若缓存里已有该模型的探测窗则优先显示。
+    const cachedModelKey = this.declaredWindowModels.get(session) ?? formatModelKey(reqCtx?.provider, reqCtx?.model)
+    if (resolved.modelKey !== undefined && cachedModelKey !== undefined && resolved.modelKey !== cachedModelKey) {
+      const switched = this.switchedModelWindowCache.get(session)
+      if (switched !== undefined && switched.modelKey === resolved.modelKey && switched.value > 0) {
+        windowTokens = switched.value
+      }
+    }
+    // 空会话（无模型、无规则、无全局阈值且无声明窗）省略该行，保持卡面零噪声。
+    if (resolved.modelKey === undefined && Object.keys(byModel).length === 0 && globalThreshold <= 0 && windowTokens <= 0) {
+      return null
+    }
+    const egress = resolveEgress(process.env, resolved.threshold)
+    let lineTokens: number | null = null
+    if (egress.enabled && windowTokens > 0) {
+      if (egress.lineRatio !== null) {
+        lineTokens = Math.round(windowTokens * egress.lineRatio)
+      } else if (egress.lineMode === 'occupancy') {
+        lineTokens = windowTokens
+      } else {
+        const budgets = [
+          agent?.options?.maxTokens,
+          this.requestMaxTokens.get(session),
+          (() => {
+            const c = this.modelDefaultMaxTokensCache.get(session)
+            return c !== undefined && (resolved.modelKey === undefined || c.modelKey === resolved.modelKey) && c.value > 0
+              ? c.value : undefined
+          })(),
+        ].filter((n): n is number => typeof n === 'number' && n > 0)
+        lineTokens = budgets.length > 0
+          ? deliverabilityLine(windowTokens, Math.max(...budgets), this.egressMarginBoost.get(session) ?? 1)
+          : windowTokens
+      }
+    }
+    return {
+      modelKey: resolved.modelKey,
+      matchKind: resolved.matchKind,
+      matchedPattern: resolved.matchedPattern,
+      enabled: egress.enabled,
+      lineRatio: egress.lineRatio,
+      lineMode: egress.lineMode,
+      windowTokens,
+      lineTokens,
+    }
+  }
+
   /**
    * §A 有效上下文窗：`min(声明窗, observedCap)`；任一未知则取已知的那个。
    * 只有当 400 报文报出真实上限（observedCap）时才会 < 声明窗，进而修死锁；
@@ -951,24 +1070,48 @@ export class Engine extends CompactionEngine
     return liveBlendCharsPerToken(session, this.charsPerToken)
   }
 
-  async egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio: number | null = null, lineMode: EgressLineMode = 'deliverable'): Promise<boolean | 'blocked'> {
+  async egressGate(
+    agent: CompactionAgentContext,
+    signal: AbortSignal,
+    incomingTokens: number,
+    lineRatio: number | null = null,
+    lineMode: EgressLineMode = 'deliverable',
+    thresholdRule?: ModelThresholdResolution,
+  ): Promise<boolean | 'blocked'> {
     const session = agent.session
     if (signal.aborted) return false
     this.bindSession(session) // D2：同钩子内 factorPressure（逃生口开时）的 await 窗口可能已换桶——回绑再测量
+    const upcomingKey = formatModelKey(agent.options?.provider, agent.options?.model)
+    const reqCtx = (session as unknown as { requestContext?: () => { contextWindow?: number; provider?: string; model?: string } | undefined }).requestContext?.()
+    const reqCtxKey = formatModelKey(reqCtx?.provider, reqCtx?.model)
+    const cachedModelKey = this.declaredWindowModels.get(session) ?? reqCtxKey
     let declaredWindow = this.declaredContextWindows.get(session) ?? 0
+    // 会话内切换模型：pre-step 早于新 request/context 落账，若本次请求的模型与上次
+    // 声明窗模型不同，优先向模型注册面探测新模型的 contextWindow，确保新模型规则按
+    // 新模型有效窗计算；探测不到时才回退上次缓存窗。
+    if (upcomingKey !== undefined && cachedModelKey !== undefined && upcomingKey !== cachedModelKey) {
+      if (reqCtxKey === upcomingKey && typeof reqCtx?.contextWindow === 'number' && reqCtx.contextWindow > 0) {
+        declaredWindow = reqCtx.contextWindow
+      } else {
+        const switchedWindow = await this.modelSwitchedContextWindow(agent, upcomingKey)
+        if (switchedWindow !== undefined && switchedWindow > 0) declaredWindow = switchedWindow
+      }
+    }
     if (declaredWindow <= 0) {
       // 冷 resume 第二道兜底（2026-11-13 R2 实锤）：历史日志缺失/裁剪时，宿主
       // requestContext() 仍持有权威声明值；拿到即回填，避免闸再次失明。
-      const reqCtx = (session as unknown as { requestContext?: () => { contextWindow?: number } | undefined }).requestContext?.()
       if (reqCtx?.contextWindow !== undefined && reqCtx.contextWindow > 0) {
         declaredWindow = reqCtx.contextWindow
         this.declaredContextWindows.set(session, declaredWindow)
+        if (reqCtxKey !== undefined) this.declaredWindowModels.set(session, reqCtxKey)
       }
     }
     if (declaredWindow <= 0) return false // 声明窗未知：宁缺勿错，交给 400 兜底网
     // §A：若学到真实上限，压力线按有效窗（min 声明/真实）计——否则声明>真实时
-    // 0.8×声明线永不可达、闸永不触发（死锁）。
-    const observedEgress = this.observedContextWindows.get(session) ?? 0
+    // 0.8×声明线永不可达、闸永不触发（死锁）。会话内切换模型后不串用旧模型的 observedCap。
+    const observedModelKey = this.observedWindowModels.get(session)
+    const observedApplies = observedModelKey === undefined || upcomingKey === undefined || observedModelKey === upcomingKey
+    const observedEgress = observedApplies ? (this.observedContextWindows.get(session) ?? 0) : 0
     if (observedEgress > 0) declaredWindow = Math.min(declaredWindow, observedEgress)
     const measurement = this.measureTokens(session, incomingTokens)
     if (measurement.source !== 'anchored') return false
@@ -1012,6 +1155,7 @@ export class Engine extends CompactionEngine
     if (measurement.contextTokens < line) return false
     this.log.info('[argp-factor-egress] 出口闸过线·先剪后发: projected=' + measurement.contextTokens
       + ' ≥ line=' + line + '（有效窗=' + declaredWindow
+      + (thresholdRule?.modelKey !== undefined ? '，model=' + thresholdRule.modelKey + '，rule=' + formatThresholdRule(thresholdRule) : '')
       + (lineRatio !== null ? '，压缩阈值=' + lineRatio
         : lineMode === 'occupancy' ? '，占用率线'
           : '，输出预算=' + outputBudget + '，可兑现线') + '）')
@@ -1039,19 +1183,50 @@ export class Engine extends CompactionEngine
     return result !== null
   }
 
-  /** §9.37 出口闸·输出预算档③：模型注册面的缺省输出预算（每会话探一次，0=已探无；2.8.0 回迁）。 */
+  /** 会话内切模型时探测新模型声明窗（每会话+模型缓存一次，5s 超时防挂起）。 */
+  private async modelSwitchedContextWindow(agent: CompactionAgentContext, modelKey: string): Promise<number | undefined> {
+    const session = agent.session
+    const cached = this.switchedModelWindowCache.get(session)
+    if (cached !== undefined && cached.modelKey === modelKey) return cached.value > 0 ? cached.value : undefined
+    const provider = agent.options.provider
+    const model = agent.options.model
+    if (provider === undefined || model === undefined) return undefined
+    const llm = this.ctx.get('llm') as
+      | { resolveModelInfo?: (p: string, m: string, s: AbortSignal) => Promise<{ context?: { contextWindow?: number } }> }
+      | undefined
+    if (llm?.resolveModelInfo === undefined) {
+      this.switchedModelWindowCache.set(session, { modelKey, value: 0 })
+      return undefined
+    }
+    const ac = new AbortController()
+    const timer = setTimeout(() => { ac.abort() }, 5000)
+    try {
+      const info = await llm.resolveModelInfo(provider, model, ac.signal)
+      const cw = info?.context?.contextWindow
+      this.switchedModelWindowCache.set(session, { modelKey, value: typeof cw === 'number' && cw > 0 ? cw : 0 })
+    } catch {
+      this.switchedModelWindowCache.set(session, { modelKey, value: 0 })
+    } finally {
+      clearTimeout(timer)
+    }
+    const v = this.switchedModelWindowCache.get(session)
+    return v !== undefined && v.modelKey === modelKey && v.value > 0 ? v.value : undefined
+  }
+
+  /** §9.37 出口闸·输出预算档③：模型注册面的缺省输出预算（每会话+模型探一次，0=已探无；2.8.0 回迁）。 */
   private async modelDefaultMaxTokens(agent: CompactionAgentContext): Promise<number | undefined> {
     const session = agent.session
-    const cached = this.modelDefaultMaxTokensCache.get(session)
-    if (cached !== undefined) return cached > 0 ? cached : undefined
     const provider = agent.options.provider
     const model = agent.options.model
     if (provider === undefined || model === undefined) return undefined // 无路由信息：不探也不缓存（拿到路由的会话再探）
+    const modelKey = provider + '/' + model
+    const cached = this.modelDefaultMaxTokensCache.get(session)
+    if (cached !== undefined && cached.modelKey === modelKey) return cached.value > 0 ? cached.value : undefined
     const llm = this.ctx.get('llm') as
       | { resolveModelInfo?: (p: string, m: string, s: AbortSignal) => Promise<{ defaultMaxTokens?: number }> }
       | undefined
     if (llm?.resolveModelInfo === undefined) {
-      this.modelDefaultMaxTokensCache.set(session, 0)
+      this.modelDefaultMaxTokensCache.set(session, { modelKey, value: 0 })
       return undefined
     }
     const ac = new AbortController()
@@ -1059,14 +1234,14 @@ export class Engine extends CompactionEngine
     try {
       const info = await llm.resolveModelInfo(provider, model, ac.signal)
       const declared = info?.defaultMaxTokens
-      this.modelDefaultMaxTokensCache.set(session, typeof declared === 'number' && declared > 0 ? declared : 0)
+      this.modelDefaultMaxTokensCache.set(session, { modelKey, value: typeof declared === 'number' && declared > 0 ? declared : 0 })
     } catch {
-      this.modelDefaultMaxTokensCache.set(session, 0)
+      this.modelDefaultMaxTokensCache.set(session, { modelKey, value: 0 })
     } finally {
       clearTimeout(timer)
     }
     const v = this.modelDefaultMaxTokensCache.get(session)
-    return v !== undefined && v > 0 ? v : undefined
+    return v !== undefined && v.modelKey === modelKey && v.value > 0 ? v.value : undefined
   }
 
   /**

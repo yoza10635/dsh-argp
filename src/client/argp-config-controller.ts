@@ -17,16 +17,20 @@
  */
 
 /**
- * The 2.0.1 settings roster: ONE knob — `compactionThreshold`（压缩阈值）, the
- * egress gate's trigger ratio. 0/blank = off (a wall hit — the provider
- * rejecting an oversized request — triggers compaction as the fallback).
- * The five retired knobs (windowRatio/retainRatio/charsPerToken/focalTurns/
+ * Settings roster:
+ *  - `compactionThreshold`: global default compaction threshold (0–1; 0/blank = default egress line);
+ *  - `compactionThresholdByModel`: per-model threshold overrides (Issue #10; exact `provider/model`
+ *    or wildcard patterns such as `provider/*` / `model-family-*`; 0 = default egress line without
+ *    falling back to the global threshold).
+ * The six retired knobs (windowRatio/retainRatio/charsPerToken/focalTurns/
  * vocabTopN/recallLimit) stay retired; old profiles are tolerated with a
  * warning (server normalizeConfig).
  */
 export interface ArgpUserSettings {
-  /** Egress gate trigger line = declared window × this ratio; 0 = off. */
+  /** Global default egress gate trigger ratio (0–1; 0 = default egress line). */
   compactionThreshold: number
+  /** Per-model threshold overrides (pattern → 0–1 ratio). */
+  compactionThresholdByModel: Record<string, number>
 }
 
 /** Settings namespace this card owns (must equal the server-registered one). */
@@ -34,10 +38,13 @@ export const ARG_SETTINGS_KEY = 'dsh-argp'
 
 // ── Locale ──────────────────────────────────────────────────────────────────
 
-/** Locale keys the ARGP card renders (2.0.1 roster: one row). */
+/** Locale keys the ARGP card renders. */
 export type ArgpLocaleKey =
   | 'argpTitle' | 'argpDescription'
   | 'compactionThreshold' | 'compactionThresholdHint'
+  | 'compactionThresholdByModel' | 'compactionThresholdByModelHint'
+  | 'modelRulePattern' | 'modelRulePatternPlaceholder' | 'modelRuleThreshold'
+  | 'addModelRule' | 'removeModelRule' | 'invalidModelRules'
   | 'overridden' | 'reset' | 'readOnly' | 'expand' | 'collapse'
   | 'save' | 'saving' | 'discard' | 'unsaved' | 'saveFailed' | 'invalidNumber'
 
@@ -45,8 +52,16 @@ export type ArgpLocaleKey =
 export const en: Record<ArgpLocaleKey, string> = {
   argpTitle: 'ARGP context compaction',
   argpDescription: 'Automatically trims a long conversation to free up room. Changes apply live, no restart.',
-  compactionThreshold: 'Compaction threshold',
-  compactionThresholdHint: 'Fraction of the declared window (0–1) at which context is compacted before sending. 0 or blank = off; when off, a wall hit (the provider rejecting an oversized request) triggers compaction as the fallback',
+  compactionThreshold: 'Compaction threshold (default)',
+  compactionThresholdHint: 'Default fraction of the effective window (0–1) at which context is compacted before sending when no per-model rule matches. 0 or blank = default egress line',
+  compactionThresholdByModel: 'Per-model thresholds',
+  compactionThresholdByModelHint: 'Override the threshold per model (priority: exact provider/model > specific wildcard like provider/family-* or family-* > provider/* > default above). 0 uses the default egress line without falling back to the global threshold',
+  modelRulePattern: 'Model pattern',
+  modelRulePatternPlaceholder: 'provider/model, provider/*, or model-*',
+  modelRuleThreshold: 'Threshold',
+  addModelRule: '+ Add rule',
+  removeModelRule: 'Remove',
+  invalidModelRules: 'Each rule needs a unique non-empty pattern and a threshold between 0 and 1.',
   overridden: 'Changed',
   reset: 'Reset to default',
   readOnly: 'This deployment stores settings read-only.',
@@ -64,8 +79,16 @@ export const en: Record<ArgpLocaleKey, string> = {
 export const zh: Record<ArgpLocaleKey, string> = {
   argpTitle: 'ARGP 上下文压缩',
   argpDescription: '对话太长时自动精简，腾出空间继续聊。改动立即生效，无需重启。',
-  compactionThreshold: '压缩阈值',
-  compactionThresholdHint: '占声明窗的比例（0–1）：上下文达到该比例先压缩再发送。0 或留空 = 关闭；关闭后由模型撞墙（provider 拒收超窗请求）自动压缩兜底',
+  compactionThreshold: '压缩阈值（默认）',
+  compactionThresholdHint: '未命中按模型规则时使用的全局默认比例（0–1）：上下文达到该比例先压缩再发送。0 或留空 = 走默认出口线',
+  compactionThresholdByModel: '按模型压缩阈值',
+  compactionThresholdByModelHint: '按模型覆盖压缩比例（优先级：精确 provider/model > 更具体的通配如 provider/family-* 或 family-* > provider/* > 上方全局默认）。填 0 表示该模型走默认出口线、不回退全局值',
+  modelRulePattern: '模型匹配',
+  modelRulePatternPlaceholder: 'provider/model、provider/* 或 model-*',
+  modelRuleThreshold: '阈值',
+  addModelRule: '+ 添加规则',
+  removeModelRule: '删除',
+  invalidModelRules: '每条规则需填写不重复的非空匹配模式，以及 0–1 之间的阈值。',
   overridden: '已修改',
   reset: '恢复默认',
   readOnly: '本部署的设置为只读。',
@@ -252,6 +275,132 @@ export function textField(field: string, spec?: TextFieldSpec): CardFieldSpec {
   }
 }
 
+/** Editable draft row for one per-model compaction threshold rule. */
+export interface ModelThresholdRowDraft {
+  pattern: string
+  threshold: string
+}
+
+/** Rendered state of one per-model compaction threshold row. */
+export interface ModelThresholdRowState extends ModelThresholdRowDraft {
+  patternInvalid: boolean
+  thresholdInvalid: boolean
+}
+
+/** Rendered state of the per-model threshold rule list. */
+export interface ModelThresholdListState {
+  rows: ModelThresholdRowState[]
+  overridden: boolean
+  invalid: boolean
+}
+
+/** Convert a stored `Record<string, number>` into editable draft rows. */
+export function rowsFromThresholdMap(value: unknown): ModelThresholdRowDraft[] {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return []
+  const rows: ModelThresholdRowDraft[] = []
+  for (const [pattern, threshold] of Object.entries(value as Record<string, unknown>)) {
+    rows.push({
+      pattern,
+      threshold: typeof threshold === 'number' && Number.isFinite(threshold) ? String(threshold) : '',
+    })
+  }
+  return rows
+}
+
+/** Serialize draft rows into a canonical string stored in `CardForm`. */
+export function serializeModelRows(rows: readonly ModelThresholdRowDraft[]): string {
+  return JSON.stringify(rows.map(r => [r.pattern, r.threshold]))
+}
+
+/** Deserialize draft rows from `CardForm` text; returns undefined on malformed input. */
+export function deserializeModelRows(text: string): ModelThresholdRowDraft[] | undefined {
+  if (text.trim() === '') return []
+  try {
+    const parsed = JSON.parse(text) as unknown
+    if (!Array.isArray(parsed)) return undefined
+    const rows: ModelThresholdRowDraft[] = []
+    for (const item of parsed) {
+      if (!Array.isArray(item) || item.length !== 2 || typeof item[0] !== 'string' || typeof item[1] !== 'string') {
+        return undefined
+      }
+      rows.push({ pattern: item[0], threshold: item[1] })
+    }
+    return rows
+  } catch {
+    return undefined
+  }
+}
+
+/** Validate per-model rule rows (non-empty unique pattern + finite threshold in [0, 1]). */
+export function validateModelRows(rows: readonly ModelThresholdRowDraft[]): {
+  rows: ModelThresholdRowState[]
+  valid: boolean
+  value: Record<string, number>
+} {
+  const counts = new Map<string, number>()
+  for (const row of rows) {
+    const norm = row.pattern.trim().toLowerCase()
+    if (norm !== '') counts.set(norm, (counts.get(norm) ?? 0) + 1)
+  }
+  let valid = true
+  const value: Record<string, number> = {}
+  const validated: ModelThresholdRowState[] = []
+  for (const row of rows) {
+    const trimmedPattern = row.pattern.trim()
+    const norm = trimmedPattern.toLowerCase()
+    const patternInvalid = trimmedPattern === '' || (counts.get(norm) ?? 0) > 1
+    const trimmedThreshold = row.threshold.trim()
+    const num = trimmedThreshold === '' ? Number.NaN : Number(trimmedThreshold)
+    const thresholdInvalid = !Number.isFinite(num) || num < 0 || num > 1
+    if (patternInvalid || thresholdInvalid) {
+      valid = false
+    } else {
+      value[trimmedPattern] = num
+    }
+    validated.push({
+      pattern: row.pattern,
+      threshold: row.threshold,
+      patternInvalid,
+      thresholdInvalid,
+    })
+  }
+  return { rows: validated, valid, value }
+}
+
+/**
+ * A per-model threshold map field (`Record<string, number>`, each value in [0, 1]).
+ * Invalid rows (empty/duplicate pattern or out-of-range threshold) block saving.
+ */
+export function thresholdMapField(field: string): CardFieldSpec {
+  return {
+    field,
+    format: value => serializeModelRows(rowsFromThresholdMap(value)),
+    parse: (text) => {
+      const rows = deserializeModelRows(text)
+      if (rows === undefined) return undefined
+      const checked = validateModelRows(rows)
+      if (!checked.valid) return undefined
+      return { kind: 'set', value: checked.value }
+    },
+  }
+}
+
+/** Structural equality for primitive and shallow plain-object settings values. */
+function valuesEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false
+  if (Array.isArray(a) || Array.isArray(b)) return false
+  const aRec = a as Record<string, unknown>
+  const bRec = b as Record<string, unknown>
+  const aKeys = Object.keys(aRec)
+  const bKeys = Object.keys(bRec)
+  if (aKeys.length !== bKeys.length) return false
+  for (const k of aKeys) {
+    if (!Object.hasOwn(bRec, k) || !Object.is(aRec[k], bRec[k])) return false
+  }
+  return true
+}
+
 interface StagedEdit {
   text: string
   /** True when this edit clears the field whatever text it shows. */
@@ -391,7 +540,7 @@ export class CardForm<T> {
 
   private async store(field: string, value: unknown): Promise<boolean> {
     await this.scope.set(field, value)
-    return this.settle(() => this.userLayer()?.[field] === value)
+    return this.settle(() => valuesEqual(this.userLayer()?.[field], value))
   }
 
   /**
@@ -449,42 +598,92 @@ export class CardForm<T> {
 
 // ── ARGP card controller ─────────────────────────────────────────────────────
 
-/** The card's full render state (2.0.1 roster: one field, one rendered row). */
+/** The card's full render state (global default + per-model overrides). */
 export interface ArgpConfigState extends CardShell {
   compactionThreshold: CardFieldState
+  compactionThresholdByModel: ModelThresholdListState
 }
 
 /** The registration-side face the slot entry injects. */
 export interface ArgpConfigFace extends CardActions {
   hooks: { argpConfig: SnapshotStore<ArgpConfigState> }
+  addModelRule: () => void
+  editModelRule: (index: number, patch: { pattern?: string; threshold?: string }) => void
+  removeModelRule: (index: number) => void
 }
 
 /** Bridges the `dsh-argp` scope onto the ARGP card's staged form. */
 export class ArgpConfigController {
+  private readonly scope: SettingsScopeLike<ArgpUserSettings>
   private readonly form: CardForm<ArgpUserSettings>
   private readonly store: SnapshotStore<ArgpConfigState>
 
   /** @param scope - the bound settings scope for the `dsh-argp` namespace. */
   constructor(scope: SettingsScopeLike<ArgpUserSettings>) {
+    this.scope = scope
     // Bounds mirror `ArgpEngine.Config` (the host-validated source; the client
     // must reject out-of-spec drafts before they are staged, since a rejected host
-    // write would surface as an opaque save failure). The single field stays 1:1
-    // with the card's rendered row (knob parity, 2.0.1 roster).
+    // write would surface as an opaque save failure).
     this.form = new CardForm(scope, [
       numberField('compactionThreshold', { min: 0, max: 1 }),
+      thresholdMapField('compactionThresholdByModel'),
     ])
     this.store = this.form.bind(() => this.projection())
   }
 
+  private currentModelRows(): ModelThresholdRowDraft[] {
+    const field = this.form.field('compactionThresholdByModel')
+    return deserializeModelRows(field.text) ?? []
+  }
+
+  private commitModelRows(nextRows: ModelThresholdRowDraft[]): void {
+    const actions = this.form.actions()
+    if (nextRows.length === 0) {
+      const baseVal = (this.scope.getSnapshot().base as Record<string, unknown> | undefined)?.['compactionThresholdByModel']
+      if (rowsFromThresholdMap(baseVal).length === 0) {
+        actions.resetField('compactionThresholdByModel')
+        return
+      }
+    }
+    actions.edit('compactionThresholdByModel', serializeModelRows(nextRows))
+  }
+
   private projection(): ArgpConfigState {
+    const mapField = this.form.field('compactionThresholdByModel')
+    const rawRows = deserializeModelRows(mapField.text) ?? []
+    const checked = validateModelRows(rawRows)
     return {
       ...this.form.shell(),
       compactionThreshold: this.form.field('compactionThreshold'),
+      compactionThresholdByModel: {
+        rows: checked.rows,
+        overridden: mapField.overridden,
+        invalid: mapField.invalid || !checked.valid,
+      },
     }
   }
 
   /** Build the face the card's slot registration injects. */
   inject(): ArgpConfigFace {
-    return { hooks: { argpConfig: this.store }, ...this.form.actions() }
+    return {
+      hooks: { argpConfig: this.store },
+      ...this.form.actions(),
+      addModelRule: () => {
+        const rows = this.currentModelRows()
+        this.commitModelRows([...rows, { pattern: '', threshold: '' }])
+      },
+      editModelRule: (index, patch) => {
+        const rows = this.currentModelRows()
+        if (index < 0 || index >= rows.length) return
+        const next = rows.map((row, i) => (i === index ? { ...row, ...patch } : row))
+        this.commitModelRows(next)
+      },
+      removeModelRule: (index) => {
+        const rows = this.currentModelRows()
+        if (index < 0 || index >= rows.length) return
+        const next = rows.filter((_, i) => i !== index)
+        this.commitModelRows(next)
+      },
+    }
   }
 }

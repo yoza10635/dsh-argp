@@ -15,6 +15,7 @@ import type {
   ArgpConfigState,
   ArgpLocaleKey,
   CardFieldState,
+  ModelThresholdListState,
 } from './argp-config-controller.js'
 
 /** Locale reader handed to the card by the slot system. */
@@ -29,6 +30,9 @@ export interface ArgpCardProps {
   discard: () => void
   edit: (field: string, text: string) => void
   resetField: (field: string) => void
+  addModelRule: () => void
+  editModelRule: (index: number, patch: { pattern?: string; threshold?: string }) => void
+  removeModelRule: (index: number) => void
 }
 
 const h = React.createElement
@@ -173,6 +177,40 @@ const chevronStyle = (open: boolean): Record<string, string | number> => ({
   opacity: 0.7,
   fontSize: 12,
 })
+const ruleRowStyle: Record<string, string | number> = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 6,
+  marginBottom: 6,
+}
+const rulePatternInputStyle: Record<string, string | number> = {
+  ...inputStyle,
+  flex: 1,
+  minWidth: 0,
+}
+const rulePatternInvalidStyle: Record<string, string | number> = {
+  ...rulePatternInputStyle,
+  borderColor: 'var(--dsw-alias-label-error, #d64550)',
+}
+const ruleThresholdInputStyle: Record<string, string | number> = {
+  ...inputStyle,
+  width: 84,
+  flexShrink: 0,
+}
+const ruleThresholdInvalidStyle: Record<string, string | number> = {
+  ...ruleThresholdInputStyle,
+  borderColor: 'var(--dsw-alias-label-error, #d64550)',
+}
+const rowBtnStyle: Record<string, string | number> = {
+  padding: '5px 9px',
+  borderRadius: 6,
+  border: '1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.1))',
+  background: 'transparent',
+  color: 'var(--dsw-alias-label-secondary, #4c5057)',
+  cursor: 'pointer',
+  fontSize: 12,
+  whiteSpace: 'nowrap',
+}
 
 /** A staged text/number field control. */
 function TextField(props: {
@@ -211,6 +249,72 @@ function TextField(props: {
       onChange: (e: any) => { onEdit(e.target.value) },
     }),
     h('p', { style: hintStyle }, state.invalid ? t('invalidNumber') : hint),
+  )
+}
+
+/** An editable list of `model pattern → threshold` override rows. */
+function ModelThresholdList(props: {
+  label: string
+  hint: string
+  state: ModelThresholdListState
+  writable: boolean
+  t: T
+  onAdd: () => void
+  onEdit: (index: number, patch: { pattern?: string; threshold?: string }) => void
+  onRemove: (index: number) => void
+  onReset: () => void
+}): React.ReactElement {
+  const { label, hint, state, writable, t, onAdd, onEdit, onRemove, onReset } = props
+  return h('div', { style: fieldStyle },
+    h('div', { style: fieldHeadStyle },
+      h('span', { style: labelStyle }, label),
+      state.overridden
+        ? h('span', { style: badgeStyle }, t('overridden'),
+            ' ',
+            h('button', {
+              type: 'button',
+              style: resetStyle,
+              disabled: !writable,
+              onClick: onReset,
+            }, t('reset')))
+        : null,
+    ),
+    state.rows.map((row, index) => h('div', { key: index, style: ruleRowStyle },
+      h('input', {
+        type: 'text',
+        style: row.patternInvalid ? rulePatternInvalidStyle : rulePatternInputStyle,
+        'aria-label': t('modelRulePattern'),
+        'aria-invalid': row.patternInvalid || undefined,
+        disabled: !writable,
+        value: row.pattern,
+        placeholder: t('modelRulePatternPlaceholder'),
+        onChange: (e: any) => { onEdit(index, { pattern: e.target.value }) },
+      }),
+      h('input', {
+        type: 'text',
+        style: row.thresholdInvalid ? ruleThresholdInvalidStyle : ruleThresholdInputStyle,
+        inputMode: 'decimal',
+        'aria-label': t('modelRuleThreshold'),
+        'aria-invalid': row.thresholdInvalid || undefined,
+        disabled: !writable,
+        value: row.threshold,
+        placeholder: '0–1',
+        onChange: (e: any) => { onEdit(index, { threshold: e.target.value }) },
+      }),
+      h('button', {
+        type: 'button',
+        style: rowBtnStyle,
+        disabled: !writable,
+        onClick: () => { onRemove(index) },
+      }, t('removeModelRule')),
+    )),
+    h('button', {
+      type: 'button',
+      style: rowBtnStyle,
+      disabled: !writable,
+      onClick: onAdd,
+    }, t('addModelRule')),
+    h('p', { style: hintStyle }, state.invalid ? t('invalidModelRules') : hint),
   )
 }
 
@@ -267,6 +371,17 @@ export function ArgpConfigCard(props: ArgpCardProps): React.ReactElement | null 
             t,
             onEdit: (text: string) => { props.edit('compactionThreshold', text) },
             onReset: () => { props.resetField('compactionThreshold') },
+          }),
+          h(ModelThresholdList, {
+            label: t('compactionThresholdByModel'),
+            hint: t('compactionThresholdByModelHint'),
+            state: state.compactionThresholdByModel,
+            writable: state.writable,
+            t,
+            onAdd: props.addModelRule,
+            onEdit: props.editModelRule,
+            onRemove: props.removeModelRule,
+            onReset: () => { props.resetField('compactionThresholdByModel') },
           }),
           h('div', { style: footerStyle },
             state.failed

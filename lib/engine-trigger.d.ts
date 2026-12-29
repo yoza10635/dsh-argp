@@ -18,6 +18,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { CompactionAgentContext, CompactionResult, CompactionTrigger } from '@deepseek-ai/dsh-compaction';
 import type { Session } from '@deepseek-ai/dsh-session';
 import { type EgressLineMode, type FactorEngine, type SlimMode } from './factor/engine.ts';
+import type { ModelThresholdResolution } from './model-threshold.js';
 import type { SessionRuntimeState } from './session-state.js';
 /**
  * 触发面的窄 host 契约：pre-step 五步序用到的引擎成员——恒为
@@ -43,7 +44,9 @@ export interface PreStepTriggerHost {
     }, incomingTokens?: number): Promise<void>;
     /** 压缩阈值实时值（volatile thunk / 裸值两态兼容；0 或缺省 = 关）。 */
     readonly compactionThreshold: number;
-    egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null, lineMode?: EgressLineMode): Promise<boolean | 'blocked'>;
+    /** 按本次请求实际模型解析生效压缩阈值（Issue #10；含命中规则来源）。 */
+    resolveEgressThreshold(agent: CompactionAgentContext): ModelThresholdResolution;
+    egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null, lineMode?: EgressLineMode, thresholdRule?: ModelThresholdResolution): Promise<boolean | 'blocked'>;
     consumeThinkingHide(session: Session): void;
 }
 /** 把 pre-step 触发面监听器挂到 ctx 上（挂载层 installEngineHooks 末尾委托；原注册位序不变）。 */

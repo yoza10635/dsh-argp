@@ -27,9 +27,16 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import {
   ARG_SETTINGS_KEY as clientKey,
+  ArgpConfigController,
   CardForm,
+  deserializeModelRows,
   numberField,
+  rowsFromThresholdMap,
+  serializeModelRows,
   textField,
+  thresholdMapField,
+  validateModelRows,
+  type ArgpUserSettings,
   type SettingsScopeLike,
   type SettingsScopeSnapshot,
 } from '../src/client/argp-config-controller.ts'
@@ -404,4 +411,125 @@ test('批次 3-2: set/unset 落盘后快照迟刷新（20ms）——保存/恢�
   await new Promise(r => setTimeout(r, 120))
   assert.equal(form.shell().failed, false, 'restore-default 不得被迟刷新误判恒失败')
   assert.equal(state.user?.windowRatio, undefined, '恢复默认后 user 层清除')
+})
+
+// ── Issue #10：Settings → Plugins 按模型压缩阈值列表（controller + 校验 + 异步落盘）──
+
+test('Issue #10 thresholdMapField & validateModelRows：解析/校验/重名/越界阻断', () => {
+  const field = thresholdMapField('compactionThresholdByModel')
+  assert.deepEqual(rowsFromThresholdMap({ 'a/b': 0.6, 'c/*': 0 }), [
+    { pattern: 'a/b', threshold: '0.6' },
+    { pattern: 'c/*', threshold: '0' },
+  ])
+  assert.deepEqual(rowsFromThresholdMap(null), [])
+  assert.deepEqual(deserializeModelRows(''), [])
+  assert.equal(deserializeModelRows('not-json'), undefined)
+  assert.equal(deserializeModelRows('{"a":1}'), undefined)
+  assert.equal(deserializeModelRows('[["only-one"]]'), undefined)
+
+  const formatted = field.format({ 'provider-a/model-x': 0.6, 'provider-b/*': 0.7 })
+  assert.deepEqual(field.parse(formatted), {
+    kind: 'set',
+    value: { 'provider-a/model-x': 0.6, 'provider-b/*': 0.7 },
+  })
+  // 0 合法（显式走默认出口线）
+  assert.deepEqual(field.parse(serializeModelRows([{ pattern: 'provider-a/m', threshold: '0' }])), {
+    kind: 'set',
+    value: { 'provider-a/m': 0 },
+  })
+  // 越界 / 空模式 / 大小写重名 ⇒ invalid 阻断保存
+  assert.equal(field.parse(serializeModelRows([{ pattern: '', threshold: '0.5' }])), undefined)
+  assert.equal(field.parse(serializeModelRows([{ pattern: 'a/b', threshold: '1.5' }])), undefined)
+  assert.equal(field.parse(serializeModelRows([{ pattern: 'a/b', threshold: '-0.1' }])), undefined)
+  const dup = validateModelRows([
+    { pattern: 'Provider-A/Model-X', threshold: '0.6' },
+    { pattern: 'provider-a/model-x', threshold: '0.5' },
+  ])
+  assert.equal(dup.valid, false, '大小写重复模式必须标红')
+  assert.equal(dup.rows[0]?.patternInvalid, true)
+  assert.equal(dup.rows[1]?.patternInvalid, true)
+})
+
+test('Issue #10 ArgpConfigController：按模型规则增删改 + 迟刷新深等校验落盘', async () => {
+  // 模拟真实宿主：每次 republish 生成全新对象副本，验证 CardForm.store 使用结构相等而非引用 ===
+  const state: SettingsScopeSnapshot = {
+    status: 'ready', writable: true,
+    value: { compactionThreshold: 0, compactionThresholdByModel: {} },
+    base: { compactionThreshold: 0, compactionThresholdByModel: {} },
+    user: undefined,
+  }
+  let published: SettingsScopeSnapshot = {
+    ...state,
+    value: structuredClone(state.value),
+    base: structuredClone(state.base),
+    user: undefined,
+  }
+  const listeners = new Set<() => void>()
+  const republish = (): void => {
+    published = {
+      status: state.status, writable: state.writable,
+      value: structuredClone(state.value),
+      base: structuredClone(state.base),
+      user: state.user === undefined ? undefined : structuredClone(state.user),
+    }
+    for (const l of listeners) l()
+  }
+  const scope: SettingsScopeLike<ArgpUserSettings> = {
+    subscribe: (l) => { listeners.add(l) },
+    getSnapshot: () => published,
+    set: async (field, val) => {
+      state.value[field] = structuredClone(val)
+      state.user = { ...(state.user ?? {}), [field]: structuredClone(val) }
+      setTimeout(republish, 15)
+    },
+    unset: async (field) => {
+      state.value[field] = structuredClone(state.base[field])
+      if (state.user !== undefined) delete state.user[field]
+      setTimeout(republish, 15)
+    },
+  }
+
+  const controller = new ArgpConfigController(scope)
+  const face = controller.inject()
+  const snap = () => face.hooks.argpConfig.getSnapshot()
+
+  assert.equal(snap().compactionThresholdByModel.rows.length, 0)
+  assert.equal(snap().dirty, false)
+
+  // 新增一条空行 ⇒ invalid 阻断保存
+  face.addModelRule()
+  assert.equal(snap().compactionThresholdByModel.rows.length, 1)
+  assert.equal(snap().compactionThresholdByModel.invalid, true)
+  assert.equal(snap().invalid, true)
+
+  // 填写合法规则 + 新增第二条
+  face.editModelRule(0, { pattern: 'provider-a/model-x', threshold: '0.6' })
+  face.addModelRule()
+  face.editModelRule(1, { pattern: 'provider-b/*', threshold: '0.7' })
+  assert.equal(snap().invalid, false)
+  assert.equal(snap().dirty, true)
+
+  // 保存并等待异步克隆快照收敛（引用不等但结构相等 ⇒ 必须判成功）
+  face.save()
+  await new Promise(r => setTimeout(r, 120))
+  assert.equal(snap().failed, false, '克隆快照结构相等，保存不得误判失败')
+  assert.equal(snap().dirty, false)
+  assert.deepEqual(state.user?.compactionThresholdByModel, {
+    'provider-a/model-x': 0.6,
+    'provider-b/*': 0.7,
+  })
+
+  // 删除第一条并保存
+  face.removeModelRule(0)
+  face.save()
+  await new Promise(r => setTimeout(r, 120))
+  assert.equal(snap().failed, false)
+  assert.deepEqual(state.user?.compactionThresholdByModel, { 'provider-b/*': 0.7 })
+
+  // 删除最后一条且 base 为空 ⇒ unset 清理 user 层
+  face.removeModelRule(0)
+  face.save()
+  await new Promise(r => setTimeout(r, 120))
+  assert.equal(snap().failed, false)
+  assert.equal(state.user?.compactionThresholdByModel, undefined, 'base 为空时删光规则应清除 user 覆盖')
 })

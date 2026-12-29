@@ -16,21 +16,25 @@
  * change underneath; every projection is rebuilt from the two together.
  */
 /**
- * The 2.0.1 settings roster: ONE knob — `compactionThreshold`（压缩阈值）, the
- * egress gate's trigger ratio. 0/blank = off (a wall hit — the provider
- * rejecting an oversized request — triggers compaction as the fallback).
- * The five retired knobs (windowRatio/retainRatio/charsPerToken/focalTurns/
+ * Settings roster:
+ *  - `compactionThreshold`: global default compaction threshold (0–1; 0/blank = default egress line);
+ *  - `compactionThresholdByModel`: per-model threshold overrides (Issue #10; exact `provider/model`
+ *    or wildcard patterns such as `provider/*` / `model-family-*`; 0 = default egress line without
+ *    falling back to the global threshold).
+ * The six retired knobs (windowRatio/retainRatio/charsPerToken/focalTurns/
  * vocabTopN/recallLimit) stay retired; old profiles are tolerated with a
  * warning (server normalizeConfig).
  */
 export interface ArgpUserSettings {
-    /** Egress gate trigger line = declared window × this ratio; 0 = off. */
+    /** Global default egress gate trigger ratio (0–1; 0 = default egress line). */
     compactionThreshold: number;
+    /** Per-model threshold overrides (pattern → 0–1 ratio). */
+    compactionThresholdByModel: Record<string, number>;
 }
 /** Settings namespace this card owns (must equal the server-registered one). */
 export declare const ARG_SETTINGS_KEY = "dsh-argp";
-/** Locale keys the ARGP card renders (2.0.1 roster: one row). */
-export type ArgpLocaleKey = 'argpTitle' | 'argpDescription' | 'compactionThreshold' | 'compactionThresholdHint' | 'overridden' | 'reset' | 'readOnly' | 'expand' | 'collapse' | 'save' | 'saving' | 'discard' | 'unsaved' | 'saveFailed' | 'invalidNumber';
+/** Locale keys the ARGP card renders. */
+export type ArgpLocaleKey = 'argpTitle' | 'argpDescription' | 'compactionThreshold' | 'compactionThresholdHint' | 'compactionThresholdByModel' | 'compactionThresholdByModelHint' | 'modelRulePattern' | 'modelRulePatternPlaceholder' | 'modelRuleThreshold' | 'addModelRule' | 'removeModelRule' | 'invalidModelRules' | 'overridden' | 'reset' | 'readOnly' | 'expand' | 'collapse' | 'save' | 'saving' | 'discard' | 'unsaved' | 'saveFailed' | 'invalidNumber';
 /** English copy. */
 export declare const en: Record<ArgpLocaleKey, string>;
 /** Simplified Chinese copy. */
@@ -152,6 +156,39 @@ export interface TextFieldSpec {
  * Empty clears; a value outside the enum is invalid (never silently stored).
  */
 export declare function textField(field: string, spec?: TextFieldSpec): CardFieldSpec;
+/** Editable draft row for one per-model compaction threshold rule. */
+export interface ModelThresholdRowDraft {
+    pattern: string;
+    threshold: string;
+}
+/** Rendered state of one per-model compaction threshold row. */
+export interface ModelThresholdRowState extends ModelThresholdRowDraft {
+    patternInvalid: boolean;
+    thresholdInvalid: boolean;
+}
+/** Rendered state of the per-model threshold rule list. */
+export interface ModelThresholdListState {
+    rows: ModelThresholdRowState[];
+    overridden: boolean;
+    invalid: boolean;
+}
+/** Convert a stored `Record<string, number>` into editable draft rows. */
+export declare function rowsFromThresholdMap(value: unknown): ModelThresholdRowDraft[];
+/** Serialize draft rows into a canonical string stored in `CardForm`. */
+export declare function serializeModelRows(rows: readonly ModelThresholdRowDraft[]): string;
+/** Deserialize draft rows from `CardForm` text; returns undefined on malformed input. */
+export declare function deserializeModelRows(text: string): ModelThresholdRowDraft[] | undefined;
+/** Validate per-model rule rows (non-empty unique pattern + finite threshold in [0, 1]). */
+export declare function validateModelRows(rows: readonly ModelThresholdRowDraft[]): {
+    rows: ModelThresholdRowState[];
+    valid: boolean;
+    value: Record<string, number>;
+};
+/**
+ * A per-model threshold map field (`Record<string, number>`, each value in [0, 1]).
+ * Invalid rows (empty/duplicate pattern or out-of-range threshold) block saving.
+ */
+export declare function thresholdMapField(field: string): CardFieldSpec;
 /** Stages one card's edits over one settings namespace and writes them on save. */
 export declare class CardForm<T> {
     private readonly scope;
@@ -191,22 +228,32 @@ export declare class CardForm<T> {
     private stored;
     private publish;
 }
-/** The card's full render state (2.0.1 roster: one field, one rendered row). */
+/** The card's full render state (global default + per-model overrides). */
 export interface ArgpConfigState extends CardShell {
     compactionThreshold: CardFieldState;
+    compactionThresholdByModel: ModelThresholdListState;
 }
 /** The registration-side face the slot entry injects. */
 export interface ArgpConfigFace extends CardActions {
     hooks: {
         argpConfig: SnapshotStore<ArgpConfigState>;
     };
+    addModelRule: () => void;
+    editModelRule: (index: number, patch: {
+        pattern?: string;
+        threshold?: string;
+    }) => void;
+    removeModelRule: (index: number) => void;
 }
 /** Bridges the `dsh-argp` scope onto the ARGP card's staged form. */
 export declare class ArgpConfigController {
+    private readonly scope;
     private readonly form;
     private readonly store;
     /** @param scope - the bound settings scope for the `dsh-argp` namespace. */
     constructor(scope: SettingsScopeLike<ArgpUserSettings>);
+    private currentModelRows;
+    private commitModelRows;
     private projection;
     /** Build the face the card's slot registration injects. */
     inject(): ArgpConfigFace;

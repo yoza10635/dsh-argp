@@ -27,15 +27,20 @@ export interface Atom {
      */
     proseText?: string;
 }
+/** 按模型分类覆盖的压缩阈值映射（key = `provider/model`、裸模型名或通配模式；value = 0–1）。 */
+export type CompactionThresholdByModel = Record<string, number>;
 /**
- * UI 设置页名册（2.0.1 起**单旋钮**）：唯一活键 `compactionThreshold`（压缩阈值）
- * ——出口闸的触发比例；0/缺省=关闭（模型撞墙后自动压缩兜底）。其余五枚旧旋钮
+ * UI 设置页名册：全局 `compactionThreshold`（默认压缩阈值；0/缺省=走默认出口线）+
+ * 按模型分类覆盖 `compactionThresholdByModel`（Issue #10；命中时覆盖全局阈值，
+ * 填 0 表示该模型显式走默认出口线不回退全局值）。其余六枚旧旋钮
  * （windowRatio/retainRatio/charsPerToken/focalTurns/vocabTopN/recallLimit）保持
  * 退役，缺省值固化在 constants.ts。本类型与 `ArgpUserSettingsSchema` 保持同键集。
  *
  * 老 profile 的同名键宽容读+告警忽略，见 normalizeConfig（RETIRED_KNOB_KEYS）。
  */
 export interface ArgpUserSettings {
-    /** 出口闸触发线 = 声明窗 × 本比例；0=关闭（撞墙 400 兜底）。 */
+    /** 全局默认出口闸触发比例（线 = 有效窗 × 本比例；0=走默认出口线）。 */
     compactionThreshold: number;
+    /** 按模型分类覆盖的压缩阈值映射（未命中时回退 `compactionThreshold`）。 */
+    compactionThresholdByModel: CompactionThresholdByModel;
 }
