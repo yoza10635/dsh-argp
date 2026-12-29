@@ -13,7 +13,7 @@
  */
 import type { CompactionAgentContext } from '@deepseek-ai/dsh-compaction'
 import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
-import { resolveEgress } from './factor/engine.ts'
+import { resolveEgress, type EgressLineMode } from './factor/engine.ts'
 
 /**
  * 两闸的窄 host 契约：pressure hatch 与出口闸用到的引擎成员——恒为
@@ -27,7 +27,7 @@ export interface PreStepGatesHost {
   factorPressure(agent: CompactionAgentContext & { steer(message: unknown): unknown }, incomingTokens?: number): Promise<void>
   /** 压缩阈值实时值（volatile thunk / 裸值两态兼容；0 或缺省 = 关）。 */
   readonly compactionThreshold: number
-  egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null): Promise<boolean | 'blocked'>
+  egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null, lineMode?: EgressLineMode): Promise<boolean | 'blocked'>
 }
 
 /**
@@ -56,10 +56,12 @@ export async function runPreStepGates(
       host.log.warn('[argp-factor] pre-step 压力剪失败（不阻断本步）: ' + (e instanceof Error ? e.message : String(e)))
     }
   }
-  // §9.37 出口闸（缺省开；2.3.3 起线形=占用率线 line=W_eff；
-  // ARGP_FACTOR_EGRESS=1 或设置「压缩阈值」>0 恒开）：必然超窗的请求根本不发——
+  // §9.37 出口闸（缺省开；2.8.0 起缺省线=可兑现线 line=W_eff−maxTokens−ε，
+  // 镜像宿主服务端钳位谓词；ARGP_FACTOR_EGRESS=occupancy 退回 2.3.3 占用率线，
+  // 设置「压缩阈值」>0 恒开比例线）：必然超窗或兑现不了预算承诺的请求根本不发——
   // 先剪后发，根除撞墙 400/钳位→重试→全量重灌链，并封死「宿主 max_tokens 钳制线
-  // 低于 pressure 线」的贴线饿死带（大固定面会话，g7f58/g7e58 对照实锤）。
+  // 低于 pressure 线」的贴线饿死带（大固定面会话，g7f58/g7e58 对照实锤）与
+  // 「截断即死宿主」的钳制处决带（2026-12-29 36 分钟实跑）。
   // env=0 为对照硬覆盖（设置也不开）。
   // 返回真值=本步已发剪事务；'blocked'=剪后仍超窗（下方按有无用户输入分岔）。
   const egress = resolveEgress(process.env, host.compactionThreshold)
@@ -67,7 +69,7 @@ export async function runPreStepGates(
   // 对照世界——要"旧世界+出口闸"的第三组合请显式改码，别靠 env 叠乘出第四态。
   if (!signal.aborted && egress.enabled && !host.pressureTriggerEnabled) {
     try {
-      const gate = await host.egressGate(agent, signal, incoming, egress.lineRatio)
+      const gate = await host.egressGate(agent, signal, incoming, egress.lineRatio, egress.lineMode)
       if (gate === 'blocked') {
         // 剪后仍 ≥ 声明窗：不进入本步请求（宿主 PreStepDecision 硬拒）。但若本步已
         // claim 了用户消息，reject 会让这条 prompt 永久丢失（宿主 claim 已从 inbox

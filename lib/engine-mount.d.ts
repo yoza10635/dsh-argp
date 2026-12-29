@@ -23,7 +23,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { CompactionAgentContext, CompactionResult, CompactionTrigger } from '@deepseek-ai/dsh-compaction';
 import type { Session } from '@deepseek-ai/dsh-session';
 import type { Agent } from '@deepseek-ai/dsh-agent';
-import { type FactorEngine, type SlimMode } from './factor/engine.ts';
+import { type EgressLineMode, type FactorEngine, type SlimMode } from './factor/engine.ts';
 import type { SessionRuntimeState } from './session-state.js';
 /**
  * §A：从 400 溢出报文里解析**真实上下文上限**（observedCap）。只在报文带了明确
@@ -48,8 +48,12 @@ export interface EngineHooksHost {
     declaredContextWindows: WeakMap<Session, number>;
     /** §A observedCap（数字型 400 报文学习，更小者胜）。 */
     observedContextWindows: WeakMap<Session, number>;
-    /** 本次请求声明的输出预算（agent/request 捕获，钳制护栏判据 L2 半）。 */
+    /** 本次请求声明的输出预算（agent/request 捕获，可兑现线档② + 钳制护栏判据 L2 半）。 */
     requestMaxTokens: WeakMap<Session, number>;
+    /** 2.8.0：宿主 fitOutputCap 实际降额（finish.maxTokens）；钳制受害者实锤 + ε 校准。 */
+    loweredRequestMaxTokens: WeakMap<Session, number>;
+    /** 2.8.0：可兑现线欠估校准倍率（每 lowering +1，上限 4）。 */
+    egressMarginBoost: WeakMap<Session, number>;
     /** TRG-21：上一枚 max-tokens 占用样本（plateau 坐实用，max-tokens-arm.ts）。 */
     maxTokensPlateau: WeakMap<Session, number>;
     /** session → 最近一次溢出恢复的 agent（成功后复位计数用）。 */
@@ -81,7 +85,7 @@ export interface EngineHooksHost {
     }, incomingTokens?: number): Promise<void>;
     /** 压缩阈值实时值（volatile thunk / 裸值两态兼容；0 或缺省 = 关）。 */
     readonly compactionThreshold: number;
-    egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null): Promise<boolean | 'blocked'>;
+    egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null, lineMode?: EgressLineMode): Promise<boolean | 'blocked'>;
     consumeThinkingHide(session: Session): void;
     emitThinkingHide(session: Session, st: SessionRuntimeState, force?: boolean): void;
 }

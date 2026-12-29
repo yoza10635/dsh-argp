@@ -166,6 +166,13 @@ export declare const SLIM_WALL_FRESH_TURNS = 5;
 export declare const SLIM_ARRIVED_THRESHOLD_CHARS = 8192;
 export declare const SLIM_ARRIVED_HEAD_CHARS = 4096;
 export declare const SLIM_ARRIVED_TAIL_CHARS = 1024;
+/** 可兑现线欠估余量比例（ARGP 投影 = usage 锚点 + 增量估算，残差约 0.4%）；宿主自身
+ *  fitOutputCap 的 32K/¼ margin 不继承（那是替宿主 chars/4 估算买的保险，不重复买）。 */
+export declare const DEFAULT_EGRESS_MARGIN_RATIO = 0.01;
+/** 欠估余量下限（小窗上 1% 小于单枚工具调用时兜底）。 */
+export declare const DEFAULT_EGRESS_MARGIN_MIN_TOKENS = 512;
+/** 预算三源全缺时的兜底档（不兑现一个自己不知道的许诺：退回占用率线并 warn）。 */
+export declare const DEFAULT_EGRESS_OUTPUT_RATIO = 0.25;
 /**
  * search_history 输出协议档位（design-prose-keyword-recall §1.2/D5/D9/D11 单点；
  * SH7 机器锁数）：缺省铺满 N≤FLAT_N→FLAT_TOK/原子、N≤FACET_N→MID_TOK、

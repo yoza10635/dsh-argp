@@ -28,7 +28,7 @@ import { turnOf } from './log-access.js'
 import { isForeignCompactionId } from './preset-guard.js'
 import { clampGateVerdict, clampStopReasonOf } from './clamp-gate.js'
 import { maxTokensArmVerdict, maxTokensPlateauMatch } from './max-tokens-arm.js'
-import { type FactorEngine, type SlimMode } from './factor/engine.ts'
+import { type EgressLineMode, type FactorEngine, type SlimMode } from './factor/engine.ts'
 import { installPreStepTrigger } from './engine-trigger.js'
 import { isThinkingObligation400 } from './thinking-hide.js'
 import type { SessionRuntimeState } from './session-state.js'
@@ -71,8 +71,12 @@ export interface EngineHooksHost {
   declaredContextWindows: WeakMap<Session, number>
   /** §A observedCap（数字型 400 报文学习，更小者胜）。 */
   observedContextWindows: WeakMap<Session, number>
-  /** 本次请求声明的输出预算（agent/request 捕获，钳制护栏判据 L2 半）。 */
+  /** 本次请求声明的输出预算（agent/request 捕获，可兑现线档② + 钳制护栏判据 L2 半）。 */
   requestMaxTokens: WeakMap<Session, number>
+  /** 2.8.0：宿主 fitOutputCap 实际降额（finish.maxTokens）；钳制受害者实锤 + ε 校准。 */
+  loweredRequestMaxTokens: WeakMap<Session, number>
+  /** 2.8.0：可兑现线欠估校准倍率（每 lowering +1，上限 4）。 */
+  egressMarginBoost: WeakMap<Session, number>
   /** TRG-21：上一枚 max-tokens 占用样本（plateau 坐实用，max-tokens-arm.ts）。 */
   maxTokensPlateau: WeakMap<Session, number>
   /** session → 最近一次溢出恢复的 agent（成功后复位计数用）。 */
@@ -107,7 +111,7 @@ export interface EngineHooksHost {
   factorPressure(agent: CompactionAgentContext & { steer(message: unknown): unknown }, incomingTokens?: number): Promise<void>
   /** 压缩阈值实时值（volatile thunk / 裸值两态兼容；0 或缺省 = 关）。 */
   readonly compactionThreshold: number
-  egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null): Promise<boolean | 'blocked'>
+  egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null, lineMode?: EgressLineMode): Promise<boolean | 'blocked'>
   consumeThinkingHide(session: Session): void
   emitThinkingHide(session: Session, st: SessionRuntimeState, force?: boolean): void
 }
@@ -177,6 +181,7 @@ export function installEngineHooks(ctx: Context, host: EngineHooksHost): void {
           outTokens: clampOut,
           windowEff: host.effectiveWindowFor(session),
           budgetTokens: host.requestMaxTokens.get(session),
+          loweredBudgetTokens: host.loweredRequestMaxTokens.get(session),
         })
         if (clampVerdict === 'bite') {
           usageSt.clampLatch = true
@@ -186,7 +191,8 @@ export function installEngineHooks(ctx: Context, host: EngineHooksHost): void {
             + ' (occupancy=' + (usageSt.lastRealPromptTokens + clampOut) + ')'
             + ' winEff=' + host.effectiveWindowFor(session)
             + ' budget=' + String(host.requestMaxTokens.get(session))
-            + ' → clamp recovery latched（下一 pre-step 处置）')
+            + ' → clamp recovery latched（下一 pre-step 处置；截断即死宿主上本闩为事后诊断，'
+            + '防护由 2.8.0 可兑现出口闸在发送前完成）')
         } else if (clampVerdict === 'guard-advisory' && !usageSt.clampGuardWarned) {
           usageSt.clampGuardWarned = true
           host.log.warn('[argp-clamp-gate] 贴墙 length 观察但护栏不等式不成立'
@@ -380,11 +386,21 @@ export function installEngineHooks(ctx: Context, host: EngineHooksHost): void {
   onLoose('agent/request-finish', (
     { agent, reason, signal }: {
       agent: Agent
-      reason: { kind: string; failure?: { code?: string; message: string } }
+      reason: { kind: string; failure?: { code?: string; message: string }; maxTokens?: number }
       signal: AbortSignal
     },
     next: () => Promise<{ kind: 'retry' } | undefined>,
   ) => {
+    // 2.8.0：宿主 fitOutputCap 降额经 finish.maxTokens 露出（dsh-llm index.ts:1162）。
+    // 记录实际发出的预算，供 ε 校准与 clamp 护栏改判；不影响本监听器的 retry 语义。
+    if (typeof reason.maxTokens === 'number' && reason.maxTokens > 0) {
+      const declared = host.requestMaxTokens.get(agent.session)
+      if (declared === undefined || reason.maxTokens < declared) {
+        host.loweredRequestMaxTokens.set(agent.session, reason.maxTokens)
+        const boost = host.egressMarginBoost.get(agent.session) ?? 1
+        if (boost < 4) host.egressMarginBoost.set(agent.session, boost + 1)
+      }
+    }
     if (reason.kind !== 'error' && reason.kind !== 'aborted') return next()
     return recoverFromRequestFailure(agent, reason.failure ?? { message: '' }, signal, next)
   })

@@ -43,13 +43,15 @@ import type { Session } from '@deepseek-ai/dsh-session'
 import { mkSession } from './helpers/mk-session.ts'
 import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
 import { ArgpEngine } from '../src/argp-engine.ts'
-import { resolveEgress, type FactorEngine } from '../src/factor/engine.ts'
+import { deliverabilityLine, resolveEgress, type EgressLineMode, type FactorEngine } from '../src/factor/engine.ts'
 
 interface EgressInternals {
   factor: FactorEngine | null
   bindSession(session: Session): void
-  egressGate(agent: unknown, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null): Promise<boolean | 'blocked'>
+  egressGate(agent: unknown, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null, lineMode?: EgressLineMode): Promise<boolean | 'blocked'>
   requestMaxTokens: WeakMap<Session, number>
+  loweredRequestMaxTokens: WeakMap<Session, number>
+  egressMarginBoost: WeakMap<Session, number>
 }
 
 async function bootFactor(): Promise<{ ctx: Context; internals: EgressInternals; factor: FactorEngine }> {
@@ -139,11 +141,12 @@ function emitPreStep(ctx: Context, agent: unknown, messages: unknown[] = []): Pr
 const sig = (): AbortSignal => new AbortController().signal
 
 // 出口闸显式开档：env 是构造期快照，钩子在引擎 mount 前置位、测后还原。
-// （原「钉 off 世界」的 ARGP_FACTOR_DISPATCH 分派臂已随 C1 退役批退场——接管唯一世界。）
+// 2.8.0 起缺省线=可兑现线，本套历史 EG 锁钉 `ARGP_FACTOR_EGRESS=occupancy`
+// 显式占用率线对照档（2.3.3 语义原样保留）；新缺省线由 EG-21 系专锁。
 let savedEgress: string | undefined
 beforeEach(() => {
   savedEgress = process.env['ARGP_FACTOR_EGRESS']
-  process.env['ARGP_FACTOR_EGRESS'] = '1'
+  process.env['ARGP_FACTOR_EGRESS'] = 'occupancy'
 })
 afterEach(() => {
   if (savedEgress === undefined) delete process.env['ARGP_FACTOR_EGRESS']
@@ -192,18 +195,18 @@ test('EG-3 断锚（chars 估）永不驱动——确定性纪律（M1 锁）', 
   assert.deepEqual(spy.targets, [], '断锚即使 chars 估算远超线也不进')
 })
 
-test('EG-4 占用率线不受输出预算影响：三源观测档全在场线也不下移（2.3.3 退役替锁，替旧 EG-4/8/9/10）', async () => {
+test('EG-4 occupancy 显式对照档不受输出预算影响：三源观测档全在场线也不下移（2.3.3 语义锁）', async () => {
   const { ctx, internals, factor } = await bootFactor()
-  // 旧三源线 = 1000−300−20 = 680 ⇒ face 700 必过线；占用率线 = 1000 ⇒ 三档全喂也不动。
+  // 占用率线 = 1000 ⇒ 三档全喂也不动；可兑现线（EG-22）则在 188 处先剪。
   ;(ctx.get('llm') as unknown as { resolveModelInfo?: (p: string, m: string, s: AbortSignal) => Promise<{ defaultMaxTokens: number }> }).resolveModelInfo =
     async () => ({ defaultMaxTokens: 300 })
   const session = await heavyAnchoredSession('eg-budget-retired', 700) // 700+1 < 1000
   internals.bindSession(session)
   bridgeDeclaredWindow(ctx, session, 1000)
-  internals.requestMaxTokens.set(session, 300) // 原档②（现双闸门护栏专用）
+  internals.requestMaxTokens.set(session, 300)
   const spy = spyCompact(factor)
-  const fired = await internals.egressGate(makeAgent(session, { maxTokens: 300, provider: 'test', model: 'test' }), sig(), 0)
-  assert.equal(fired, false, '输出预算三源（options/观测/注册面探测）一律不得移动占用率线')
+  const fired = await internals.egressGate(makeAgent(session, { maxTokens: 300, provider: 'test', model: 'test' }), sig(), 0, null, 'occupancy')
+  assert.equal(fired, false, 'occupancy 对照档：输出预算三源一律不得移动占用率线')
   assert.deepEqual(spy.targets, [])
 })
 
@@ -285,17 +288,21 @@ test('EG-6b 缺省（无 env）⇒ egress 挂（接管缺省开；M4 重挂：�
   assert.deepEqual(calls, ['egress'], '缺省=接管开（2026-11-25 翻转后的唯一缺省世界）')
 })
 
-test('EG-7 resolveEgress：env=0 硬关 > 设置比例线 > env=1 开 > 全无=开（占用率线）', () => {
-  assert.deepEqual(resolveEgress({}), { enabled: true, lineRatio: null }, '全无 = 开（2026-11-25 翻转：贴线饿死带唯一防线；接管为唯一世界）')
-  assert.deepEqual(resolveEgress({ ARGP_FACTOR_EGRESS: '0' }), { enabled: false, lineRatio: null }, 'env=0 = 关（对照逃生口）')
-  assert.deepEqual(resolveEgress({ ARGP_FACTOR_EGRESS: 'false' }), { enabled: true, lineRatio: null }, '非法值=未设 ⇒ 缺省开')
-  assert.deepEqual(resolveEgress({ ARGP_FACTOR_EGRESS: '1' }), { enabled: true, lineRatio: null }, 'env=1 = 开（显式开档，缺省已开）')
-  assert.deepEqual(resolveEgress({ ARGP_FACTOR_EGRESS: '0' }, 0.5), { enabled: false, lineRatio: null }, 'env=0 硬覆盖：设置阈值也不开（对照臂优先）')
-  assert.deepEqual(resolveEgress({}, 0.5), { enabled: true, lineRatio: 0.5 }, '设置压缩阈值 >0 → 比例线（线 = 窗 × 0.5）')
-  assert.deepEqual(resolveEgress({ ARGP_FACTOR_EGRESS: '1' }, 0.5), { enabled: true, lineRatio: 0.5 }, '设置优先于 env=1（用户显式选择）')
+test('EG-7 resolveEgress：env=0 硬关 > 设置比例线 > occupancy 对照档 > 全无/env=1 可兑现线', () => {
+  const deliverable = { enabled: true, lineRatio: null, lineMode: 'deliverable' }
+  const occupancy = { enabled: true, lineRatio: null, lineMode: 'occupancy' }
+  assert.deepEqual(resolveEgress({}), deliverable, '全无 = 开（2.8.0 缺省可兑现线）')
+  assert.deepEqual(resolveEgress({ ARGP_FACTOR_EGRESS: '0' }), { enabled: false, lineRatio: null, lineMode: 'deliverable' }, 'env=0 = 关（对照逃生口）')
+  assert.deepEqual(resolveEgress({ ARGP_FACTOR_EGRESS: 'false' }), deliverable, '非法值=未设 ⇒ 缺省开')
+  assert.deepEqual(resolveEgress({ ARGP_FACTOR_EGRESS: '1' }), deliverable, 'env=1 = 开（显式开档，缺省已开）')
+  assert.deepEqual(resolveEgress({ ARGP_FACTOR_EGRESS: 'occupancy' }), occupancy, 'occupancy = 2.3.3 占用率线显式对照档')
+  assert.deepEqual(resolveEgress({ ARGP_FACTOR_EGRESS: '0' }, 0.5), { enabled: false, lineRatio: null, lineMode: 'deliverable' }, 'env=0 硬覆盖：设置阈值也不开（对照臂优先）')
+  assert.deepEqual(resolveEgress({}, 0.5), { enabled: true, lineRatio: 0.5, lineMode: 'ratio' }, '设置压缩阈值 >0 → 比例线（线 = 窗 × 0.5）')
+  assert.deepEqual(resolveEgress({ ARGP_FACTOR_EGRESS: '1' }, 0.5), { enabled: true, lineRatio: 0.5, lineMode: 'ratio' }, '设置优先于 env=1（用户显式选择）')
+  assert.deepEqual(resolveEgress({ ARGP_FACTOR_EGRESS: 'occupancy' }, 0.5), { enabled: true, lineRatio: 0.5, lineMode: 'ratio' }, '设置优先于 occupancy')
   // 残留 ARGP_FACTOR_DISPATCH=0/1 直接无视（裁定形制 B）：行为与不设一致——缺省开。
-  assert.deepEqual(resolveEgress({ ARGP_FACTOR_DISPATCH: '0' }), { enabled: true, lineRatio: null }, '残留 dispatch=0 无视 ⇒ 缺省开（C1 退役批）')
-  assert.deepEqual(resolveEgress({ ARGP_FACTOR_DISPATCH: '1' }, 0), { enabled: true, lineRatio: null }, '残留 dispatch=1 无视 ⇒ 缺省开')
+  assert.deepEqual(resolveEgress({ ARGP_FACTOR_DISPATCH: '0' }), deliverable, '残留 dispatch=0 无视 ⇒ 缺省开（C1 退役批）')
+  assert.deepEqual(resolveEgress({ ARGP_FACTOR_DISPATCH: '1' }, 0), deliverable, '残留 dispatch=1 无视 ⇒ 缺省开')
 })
 
 // EG-13/13b：冷 resume（2026-11-13 R2 实锤）——headless 每轮新进程 resume 时，历史
@@ -468,4 +475,112 @@ test('EG-20 live session/event 写入 out 真值：不经冷回填，face 900+ou
   const spy = spyCompact(factor)
   assert.equal(await internals.egressGate(makeAgent(s), sig(), 0), true, 'live 写入 out=150 ⇒ 投影 900+150=1050 ≥ 1000（摘除 live 写入点则无锚/或 901 不过线 ⇒ 红）')
   assert.ok(spy.targets.length >= 1)
+})
+
+// ── 2.8.0 可兑现线（EG-21..EG-26）：镜像宿主服务端钳位谓词 prompt + maxTokens > W ──
+// 12-29 实跑证伪 2.3.3「截断可恢复」前提：投影 260,529 < W=262,144 放行，实发
+// 261,531 ⇒ 服务端钳 max_tokens→613，turn/end max-tokens 令 headless 同秒 rc=1；
+// clamp 闩与 400 网都押后一帧，等不到下一 pre-step。唯一不留赌局的杠杆是发送前
+// 保证本发预算承诺物理可兑现。
+
+test('EG-21 deliverabilityLine 纯函数：ε=max(1%·W,512) 且 20%·W 封顶，预算吃满窗⇒≤0', () => {
+  assert.equal(deliverabilityLine(262_144, 65_536), 262_144 - 65_536 - 2_621, '262K 窗 / 64K 预算：ε=1%·W=2621（窗利用率天花板≈75%）')
+  assert.equal(deliverabilityLine(1000, 300), 1000 - 300 - 512, '小窗 ε 取 512 下限')
+  assert.equal(deliverabilityLine(1000, 300, 2), 1000 - 300 - 512, '2× boost 仍受 20%·W=200 封顶？——取 min(200,max(512,20))=200')
+  assert.ok(deliverabilityLine(1000, 1000) <= 0, '预算吃满窗 ⇒ 线≤0 ⇒ 关闸交 400 网')
+})
+
+test('EG-22 缺省可兑现线：三源 max 取预算，钳制带内必剪（12-29 现场复算）', async () => {
+  delete process.env['ARGP_FACTOR_EGRESS'] // 真缺省面
+  const { ctx, internals, factor } = await bootFactor()
+  // 现场复算比例缩小：窗 1000、声明预算 300 ⇒ 线 = 1000−300−512=188。
+  // 投影 200（在线上但远低于占用率线 1000）⇒ 必须剪。
+  const session = await heavyAnchoredSession('eg-deliverable-bite', 199) // 199+1=200 ≥ 188
+  internals.bindSession(session)
+  bridgeDeclaredWindow(ctx, session, 1000)
+  internals.requestMaxTokens.set(session, 300)
+  const spy = spyCompact(factor)
+  const fired = await internals.egressGate(makeAgent(session, { maxTokens: 300, provider: 'test', model: 'test' }), sig(), 0)
+  assert.equal(fired, true, '投影 200 虽远低于 W_eff=1000，但兑现不了 300 预算承诺 ⇒ 先剪后发')
+  assert.ok(spy.targets.length >= 1)
+})
+
+test('EG-22b 三源取 max：options / 观测 / 注册面探测谁高按谁扣', async () => {
+  delete process.env['ARGP_FACTOR_EGRESS']
+  const { ctx, internals, factor } = await bootFactor()
+  ;(ctx.get('llm') as unknown as { resolveModelInfo?: (p: string, m: string, s: AbortSignal) => Promise<{ defaultMaxTokens: number }> }).resolveModelInfo =
+    async () => ({ defaultMaxTokens: 300 })
+  const session = await heavyAnchoredSession('eg-three-source', 199) // 200 ≥ 1000−300−512=188
+  internals.bindSession(session)
+  bridgeDeclaredWindow(ctx, session, 1000)
+  internals.requestMaxTokens.set(session, 100)
+  const spy = spyCompact(factor)
+  const fired = await internals.egressGate(makeAgent(session, { maxTokens: 50, provider: 'test', model: 'test' }), sig(), 0)
+  assert.equal(fired, true, '注册面 300 为三源最大 ⇒ 线 188，200 过线（若只取 options 50 则线 438 不过）')
+  assert.ok(spy.targets.length >= 1)
+})
+
+test('EG-23 三源全缺 ⇒ 退占用率线 + warn（不兑现自己不知道的许诺）', async () => {
+  delete process.env['ARGP_FACTOR_EGRESS']
+  const { ctx, internals, factor } = await bootFactor()
+  const warns: string[] = []
+  ;(ctx.logger as unknown as { warn: (m: string) => void }).warn = (m: string): void => { warns.push(m) }
+  const session = await heavyAnchoredSession('eg-budget-unknown', 500)
+  internals.bindSession(session)
+  bridgeDeclaredWindow(ctx, session, 1000)
+  const spy = spyCompact(factor)
+  // 无 maxTokens / 无 requestMaxTokens / 无 resolveModelInfo ⇒ 退占用率线 1000
+  assert.equal(await internals.egressGate(makeAgent(session), sig(), 0), false)
+  assert.deepEqual(spy.targets, [])
+  assert.ok(warns.some(w => w.includes('输出预算三源全缺')), '一次性 warn 必须说明退化')
+})
+
+test('EG-24 预算吃满窗 ⇒ 线≤0 关闸 + warn（F7 纪律，不每步恒发）', async () => {
+  delete process.env['ARGP_FACTOR_EGRESS']
+  const { ctx, internals, factor } = await bootFactor()
+  const warns: string[] = []
+  ;(ctx.logger as unknown as { warn: (m: string) => void }).warn = (m: string): void => { warns.push(m) }
+  const session = await heavyAnchoredSession('eg-line-zero', 999)
+  internals.bindSession(session)
+  bridgeDeclaredWindow(ctx, session, 1000)
+  internals.requestMaxTokens.set(session, 1000)
+  const spy = spyCompact(factor)
+  assert.equal(await internals.egressGate(makeAgent(session), sig(), 0), false, '线≤0 不得每步恒发')
+  assert.deepEqual(spy.targets, [])
+  assert.ok(warns.some(w => w.includes('可兑现线 ≤0')))
+})
+
+test('EG-25 lowering 校准环：finish.maxTokens 降额 ⇒ ε 收紧一档（上限 4）', async () => {
+  delete process.env['ARGP_FACTOR_EGRESS']
+  const { ctx, internals } = await bootFactor()
+  const session = await mkSession('eg-lowering')
+  internals.requestMaxTokens.set(session, 300)
+  ;(ctx as unknown as { emit: (n: string, ...a: unknown[]) => void }).emit(
+    'agent/request-finish',
+    { agent: { session }, reason: { kind: 'stop', maxTokens: 200 }, signal: sig() },
+    () => Promise.resolve(undefined),
+  )
+  assert.equal(internals.loweredRequestMaxTokens.get(session), 200, '实际降额落账')
+  assert.equal(internals.egressMarginBoost.get(session), 2, 'ε 收紧一档')
+  // 再降额两次 ⇒ 上限 4
+  for (const v of [180, 160]) {
+    ;(ctx as unknown as { emit: (n: string, ...a: unknown[]) => void }).emit(
+      'agent/request-finish',
+      { agent: { session }, reason: { kind: 'stop', maxTokens: v }, signal: sig() },
+      () => Promise.resolve(undefined),
+    )
+  }
+  assert.equal(internals.egressMarginBoost.get(session), 4, 'boost 上限 4')
+})
+
+test('EG-26 occupancy 显式对照档：预算在场仍用占用率线（2.3.3 行为原样保留）', async () => {
+  process.env['ARGP_FACTOR_EGRESS'] = 'occupancy'
+  const { ctx, internals, factor } = await bootFactor()
+  const session = await heavyAnchoredSession('eg-occ-compat', 199)
+  internals.bindSession(session)
+  bridgeDeclaredWindow(ctx, session, 1000)
+  internals.requestMaxTokens.set(session, 300)
+  const spy = spyCompact(factor)
+  assert.equal(await internals.egressGate(makeAgent(session, { maxTokens: 300 }), sig(), 0, null, 'occupancy'), false, '对照档：200 < 1000 放行')
+  assert.deepEqual(spy.targets, [])
 })

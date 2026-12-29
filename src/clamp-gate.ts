@@ -53,19 +53,30 @@ export interface ClampGateInput {
   windowEff: number
   /** agent/request 瀑布观测到的本次请求输出预算（未知=undefined）。 */
   budgetTokens: number | undefined
+  /** 2.8.0：宿主 fitOutputCap 实际降额发给适配器的预算；在场且低于声明值时
+   *  = 宿主自己承认「这发请求预算没兑现」的实锤，跳过 5%·W 护栏直接 bite。 */
+  loweredBudgetTokens?: number | undefined
 }
 
 /**
  * 双闸门纯判定。任何一项不满足即不触发；无副作用、无 env 读取，可全表测试。
  * 线判据 = 判定时点的窗内真实占用 `face + out`（钳制 ⇒ ≡ W；见头注口径裁定）。
+ * 护栏改判（2.8.0）：低预算保留契约只在「宿主未降额」时适用——宿主已把预算
+ * 下调（loweredBudgetTokens < budgetTokens）仍 length 截断，是钳制受害者的直接
+ * 实锤，此时 5%·W ≥ budget 的降级会把真 bite 漏掉，故跳过护栏。
  */
 export function clampGateVerdict(input: ClampGateInput): ClampGateVerdict {
-  const { stopReason, faceTokens, outTokens, windowEff, budgetTokens } = input
+  const { stopReason, faceTokens, outTokens, windowEff, budgetTokens, loweredBudgetTokens } = input
   if (stopReason !== 'length') return 'no-bite'
   // windowEff ≤ 0（窗未知）时 0.95×W=0 会让任何占用过闸——先挡未知窗。
   if (!(windowEff > 0)) return 'no-bite'
   const occupancy = faceTokens + (typeof outTokens === 'number' && outTokens > 0 ? outTokens : 0)
   if (!(occupancy > CLAMP_ARMS_RATIO * windowEff)) return 'no-bite'
+  const loweredProof = typeof loweredBudgetTokens === 'number'
+    && loweredBudgetTokens > 0
+    && typeof budgetTokens === 'number'
+    && loweredBudgetTokens < budgetTokens
+  if (loweredProof) return 'bite'
   if (typeof budgetTokens !== 'number' || !(budgetTokens > 0)) return 'guard-advisory'
   if ((1 - CLAMP_ARMS_RATIO) * windowEff >= budgetTokens) return 'guard-advisory'
   return 'bite'

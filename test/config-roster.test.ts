@@ -192,10 +192,11 @@ test('ZK4 旧 graph 键与 engine 判别式：仍告警忽略（宽容读不炸�
 // A2：世界指纹（env 派生档 + 生效时机，/argp 一行打印）
 // ---------------------------------------------------------------------------
 
-test('A2 describeWorld：缺省世界 = egress 开（占用率线）/ 各臂关，且时机标注正确', () => {
+test('A2 describeWorld：缺省世界 = egress 开（可兑现线）/ 各臂关，且时机标注正确', () => {
   const w = describeWorld({}, 0)
   const fact = (name: string): { value: string; timing: string } | undefined => w.facts.find(f => f.name === name)
-  assert.equal(fact('egress')?.value, 'on(occupancy)', '接管世界缺省开，缺省线 = 占用率线 line=W_eff（2.3.3 线形塌缩）')
+  assert.equal(fact('egress')?.value, 'on(deliverable)', '接管世界缺省开，缺省线 = 可兑现线 W_eff−maxTokens−ε（2.8.0 改判）')
+  assert.equal(describeWorld({ ARGP_FACTOR_EGRESS: 'occupancy' }, 0).facts.find(f => f.name === 'egress')?.value, 'on(occupancy)', 'occupancy 显式对照档仍可读')
   assert.equal(fact('slim')?.value, 'arrived', 'slim 缺省开（2026-11-30 翻转批，D 两面批定谳）')
   assert.equal(fact('slim')?.timing, 'boot', 'slim 是构造期快照')
   // FAC-50 行位：本进程无行组件挂载 ⇒ 旗标 off（B 态=进程缺省态）；行挂载=C 态的
@@ -256,7 +257,7 @@ test('A2 /argp：世界行随指纹打印（含 @boot/@live 与显式 env）', a
     const res = renderArgpStatus(engine as unknown as ArgpStatusHost, { agent: { session } } as never, 'zh')
     const text = res.text ?? ''
     assert.ok(text.includes('世界：'), '世界行在场')
-    assert.ok(text.includes('egress=on(occupancy)@live'), '派生档 + 活读时机（dispatch 行已随 C1 退役批退场）')
+    assert.ok(text.includes('egress=on(deliverable)@live'), '派生档 + 活读时机（2.8.0 缺省可兑现线；dispatch 行已随 C1 退役批退场）')
     assert.ok(text.includes('slim=off@boot'), '构造快照时机（tiered=…@boot 行已随 T-3 臂退役）')
     assert.ok(text.includes('ARGP_FACTOR_SLIM=off'), '显式 env 回显')
   } finally {

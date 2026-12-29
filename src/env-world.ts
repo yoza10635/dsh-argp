@@ -48,9 +48,11 @@ export function describeWorld(
     // dispatch 指纹行已随 C1 退役批（2.5.0）退场：接管是唯一世界，无档可显。
     {
       name: 'egress',
-      value: egress.enabled
-        ? (egress.lineRatio === null ? 'on(occupancy)' : 'on(' + egress.lineRatio + ')')
-        : 'off',
+      value: !egress.enabled
+        ? 'off'
+        : egress.lineRatio !== null
+          ? 'on(' + egress.lineRatio + ')'
+          : (egress.lineMode === 'occupancy' ? 'on(occupancy)' : 'on(deliverable)'),
       timing: 'live',
     },
     // tiered 指纹行已随 T-3 焦点分级臂退役 2026-11-30（决策回放零分歧，排序恒 flat）。

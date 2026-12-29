@@ -13,6 +13,7 @@
  */
 import type { CompactionAgentContext } from '@deepseek-ai/dsh-compaction';
 import type { PreStepDecision } from '@deepseek-ai/dsh-agent';
+import { type EgressLineMode } from './factor/engine.ts';
 /**
  * 两闸的窄 host 契约：pressure hatch 与出口闸用到的引擎成员——恒为
  * `PreStepTriggerHost`（engine-trigger.ts）的子集，触发面以结构类型直接传入，
@@ -31,7 +32,7 @@ export interface PreStepGatesHost {
     }, incomingTokens?: number): Promise<void>;
     /** 压缩阈值实时值（volatile thunk / 裸值两态兼容；0 或缺省 = 关）。 */
     readonly compactionThreshold: number;
-    egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null): Promise<boolean | 'blocked'>;
+    egressGate(agent: CompactionAgentContext, signal: AbortSignal, incomingTokens: number, lineRatio?: number | null, lineMode?: EgressLineMode): Promise<boolean | 'blocked'>;
 }
 /**
  * 跑压力逃生口 → 出口闸（顺序即语义，互斥门控在闸内）。

@@ -102,6 +102,14 @@ test('CG-U8 占用恰等于 W（钳满）仍判 bite；双零不过线', () => {
   assert.equal(clampGateVerdict({ stopReason: 'length', faceTokens: 157_286, outTokens: 94_372, windowEff: 262_144, budgetTokens: 100_000 }), 'bite')
 })
 
+test('CG-U9 2.8.0 lowered 护栏改判：宿主降额仍截断 = 钳制受害者实锤，跳过 5%·W 护栏', () => {
+  const base = { stopReason: 'length', faceTokens: 249_037, outTokens: 0, windowEff: 262_144, budgetTokens: 13_107 }
+  assert.equal(clampGateVerdict(base), 'guard-advisory', '无降额时护栏仍生效（低预算保留契约不破）')
+  assert.equal(clampGateVerdict({ ...base, loweredBudgetTokens: 13_107 }), 'guard-advisory', '未低于声明值不算降额')
+  assert.equal(clampGateVerdict({ ...base, loweredBudgetTokens: 1024 }), 'bite', '宿主降额至 1024 仍 length ⇒ 跳过护栏直接 bite')
+  assert.equal(clampGateVerdict({ ...base, loweredBudgetTokens: undefined }), 'guard-advisory', '降额未知不改判')
+})
+
 // ------------------------------------------------------------ ② 停止原因提取
 
 test('CG-E1 replayState.response.stopReason 为权威位，优先于顶层', () => {

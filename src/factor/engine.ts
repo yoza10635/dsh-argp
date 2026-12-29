@@ -24,7 +24,7 @@ import { isCompactCheckpointSource, type CompactionResult } from '@deepseek-ai/d
 import { detectOpenTurn, eventText, resolveRootSeqs, sessionEvents } from '../log-access.ts'
 import { shadowedSeqsOf } from '../recall.ts'
 import type { SeqSet } from '../seq-bitset.ts'
-import { DEFAULT_CHARS_PER_TOKEN, DEFAULT_FOCAL_TURNS, DEFAULT_VOCAB_TOP_N, FACTOR_COMPACTED_MARKER, FACTOR_PROSE_KEEP_MIN_CHARS, FACTOR_PROSE_KEEP_QUOTE_MAX, FACTOR_STUB_RUN_MIN, FOCUS_GROUP_CAP, FOCUS_QUOTA_BUDGET_RATIO, FOCUS_QUOTA_GROUPS, FOCUS_TURN_SHARE_THRESHOLD, VOCAB_NOTE_MARKER,  } from '../constants.ts'
+import { DEFAULT_CHARS_PER_TOKEN, DEFAULT_EGRESS_MARGIN_MIN_TOKENS, DEFAULT_EGRESS_MARGIN_RATIO, DEFAULT_FOCAL_TURNS, DEFAULT_VOCAB_TOP_N, FACTOR_COMPACTED_MARKER, FACTOR_PROSE_KEEP_MIN_CHARS, FACTOR_PROSE_KEEP_QUOTE_MAX, FACTOR_STUB_RUN_MIN, FOCUS_GROUP_CAP, FOCUS_QUOTA_BUDGET_RATIO, FOCUS_QUOTA_GROUPS, FOCUS_TURN_SHARE_THRESHOLD, VOCAB_NOTE_MARKER,  } from '../constants.ts'
 import { proseTextOf } from './prose-scan.ts'
 import { pruneIntervals, type PruneTxHost } from '../prune-tx.ts'
 import type { Atom } from '../argp-types.ts'
@@ -154,30 +154,56 @@ export function resolveShadowLogPath(env: NodeJS.ProcessEnv = process.env): stri
  *  - env ARGP_FACTOR_EGRESS=0 = 硬关（对照臂覆盖一切，压缩阈值设置也不开）；
  *  - 设置 compactionThreshold > 0 = 开，线 = 声明窗 × 比例（「压缩阈值」语义，
  *    2026-11-15 用户裁定：可开启并自行设置比例）；
- *  - env ARGP_FACTOR_EGRESS=1（无设置）= 开，线 = 占用率线（line = W_eff；
- *    2.3.3 占用率线裁定——旧公式线「窗 − 输出预算 − 2%」退役，评测/对照口径同步）；
- *  - 都没设：**开（占用率线）**——C1 退役批（2.5.0）后接管为唯一世界，原
- *    off/shadow 世界的关臂（撞墙 400 兜底、旧世界发射字节不变）随旧发射通路退场。
- *    2026-11-25 翻转依据：宿主把 max_tokens 钳至 窗−估算prompt，钳制线（≈W−输出预算）
- *    低于 pressure 线（0.8W）——大固定面会话落入两线间死亡带时，缺省世界无任何压缩
- *    触发点，轮次被钳到 out=1 空转（台架 6 轮死复现；README 亦记录过真实端点同款
- *    「门关轮次空转」）。接管判据表三域+64K 实机与门关 6/44 vs 门开 44/44 对照背书后，
- *    旧保守裁定的前提不再成立。逃生口：ARGP_FACTOR_EGRESS=0 显式关。
- *    2.3.3 线形塌缩后：钳死区的 length 变体由钳制双闸门咬合接走，投影过 W_eff
- *    由本闸先剪——死亡带防线从单闸改为或门（账见 argp-engine egressGate docblock）。
+ *  - env ARGP_FACTOR_EGRESS=occupancy（无设置）= 占用率线（line = W_eff；
+ *    2.3.3 裁定，现降级为显式对照档——仅用于已知截断可恢复的宿主）；
+ *  - env ARGP_FACTOR_EGRESS=1（无设置）与都没设：**开（可兑现线）**——
+ *    line = W_eff − maxTokens − ε，镜像宿主服务端钳位谓词 `prompt + maxTokens > W`
+ *    （2.8.0 改判：12-29 36 分钟实跑证伪 2.3.3「截断可恢复」前提——
+ *    服务端静默钳 max_tokens→W−prompt，turn/end max-tokens 令 headless 同秒 rc=1，
+ *    clamp 闩与 400 网都等不到下一帧；唯一不留赌局的杠杆是别发出兑现不了的预算承诺）。
+ *
+ * 历史：2026-11-25 翻转「缺省关→开」的依据（钳制线低于 pressure 线的贴线饿死带、
+ * 台架 6 轮死复现与 64K 实机对照）依旧成立；2.3.3 把输出预算项从线里整个扔掉
+ * 则被 2.8.0 实锤推翻——「占用率线」只回答"提示词装不装得下"，不回答
+ * "装下之后还剩不剩得下一条应答"。逃生口：ARGP_FACTOR_EGRESS=0，
+ * 对照占用率线：ARGP_FACTOR_EGRESS=occupancy。
  */
+export type EgressLineMode = 'deliverable' | 'occupancy' | 'ratio'
+
 export interface EgressResolution {
   enabled: boolean
-  /** 非 null = 设置比例线（线 = 声明窗 × ratio）；null = 占用率线（线 = W_eff，2.3.3）。 */
+  /** 非 null = 设置比例线（线 = 声明窗 × ratio）；null = 可兑现线或占用率线。 */
   lineRatio: number | null
+  /** lineRatio===null 时的线形判别（deliverable 缺省 / occupancy 显式对照档）。 */
+  lineMode: EgressLineMode
 }
 
 export function resolveEgress(env: NodeJS.ProcessEnv = process.env, compactionThreshold = 0): EgressResolution {
-  if (env['ARGP_FACTOR_EGRESS'] === '0') return { enabled: false, lineRatio: null }
-  if (compactionThreshold > 0) return { enabled: true, lineRatio: compactionThreshold }
-  if (env['ARGP_FACTOR_EGRESS'] === '1') return { enabled: true, lineRatio: null }
-  // 缺省面：开（死亡带唯一防线；off/shadow 世界关臂已随 C1 退役批退场）。
-  return { enabled: true, lineRatio: null }
+  if (env['ARGP_FACTOR_EGRESS'] === '0') return { enabled: false, lineRatio: null, lineMode: 'deliverable' }
+  if (compactionThreshold > 0) return { enabled: true, lineRatio: compactionThreshold, lineMode: 'ratio' }
+  if (env['ARGP_FACTOR_EGRESS'] === 'occupancy') return { enabled: true, lineRatio: null, lineMode: 'occupancy' }
+  return { enabled: true, lineRatio: null, lineMode: 'deliverable' }
+}
+
+/**
+ * 可兑现线纯函数：镜像宿主钳位谓词 `prompt_actual + maxTokens > W`，
+ * 线 = W_eff − maxTokens − ε。ε = min(max(20%·W_eff, 512), max(512, 1%·W_eff × boost))
+ * ——下限 512（小窗至少容一枚工具调用），上限取 20%·W_eff 与 512 的较大者，
+ * 避免在 1K 级小窗上把下限反削掉。2.8.0 缺省线，不读宿主私有
+ * fitOutputCap 的 32K/¼ 常数——那是替宿主 chars/4 烂估算买的保险，
+ * ARGP 的 usage 锚定投影不需要重复买。
+ * @returns ≤0 = 输出预算吃满窗，任何压缩都无法兑现承诺 ⇒ 关闸交 400 网并 warn。
+ */
+export function deliverabilityLine(
+  windowEff: number,
+  maxTokens: number,
+  marginBoost = 1,
+): number {
+  const margin = Math.min(
+    Math.max(Math.floor(windowEff * 0.2), DEFAULT_EGRESS_MARGIN_MIN_TOKENS),
+    Math.max(DEFAULT_EGRESS_MARGIN_MIN_TOKENS, Math.round(windowEff * DEFAULT_EGRESS_MARGIN_RATIO) * marginBoost),
+  )
+  return Math.floor(windowEff - maxTokens - margin)
 }
 
 /** 复用 prune-tx 的窄宿主 + 文件快照探针（可再生性证明原料；缺 ⇒ 永不放行）。 */
