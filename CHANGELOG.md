@@ -6,9 +6,12 @@
 
 > **2.0.0 说明**：1.x 图引擎已退役，老方案冻结在 npm `1.11.2`（tag `v1.11.2`）。2.x 只维护 factor 引擎；老 profile 的 graph 旋钮宽容读 + 告警忽略。
 
-## [2.8.0] - 2026-12-29（minor：出口闸缺省线改判为可兑现线——镜像宿主服务端钳位谓词，封死「截断即死」宿主钳制处决带；2.3.3 占用率线降为显式对照档）
+## [2.8.0] - 2026-12-29（minor：出口闸缺省线改判为可兑现线——镜像宿主服务端钳位谓词，封死「截断即死」宿主钳制处决带；2.3.3 占用率线降为显式对照档；新增按模型压缩阈值 `compactionThresholdByModel`）
 
-> **版本号记账注**：2.7.1 已发布（tag `v2.7.1`、npm `latest`）⇒ 下一可用号 **2.8.0**。口径裁定：本版按 **minor**——出口闸缺省线形与 send 前承诺语义发生行为变更（工作带天花板随声明输出预算自适应下移），新增 `ARGP_FACTOR_EGRESS=occupancy` 显式对照档与 `finish.maxTokens` 降额校准环；无新插件配置旋钮、无 schema 变更。
+> **版本号记账注**：2.7.1 已发布（tag `v2.7.1`、npm `latest`）⇒ 下一可用号 **2.8.0**。口径裁定：本版按 **minor**——出口闸缺省线形与 send 前承诺语义发生行为变更（工作带天花板随声明输出预算自适应下移），新增 `ARGP_FACTOR_EGRESS=occupancy` 显式对照档与 `finish.maxTokens` 降额校准环。合入 PR #12（Issue #10）后修正口径：**新增一枚插件配置旋钮 `compactionThresholdByModel`（config schema +1 键，roster ZK1 双键，volatile）**；该旋钮缺省空表 ⇒ 未配置用户零行为变更。
+
+### Added
+- **按模型压缩阈值 `compactionThresholdByModel`**（Issue #10，PR #12，外部贡献）：Settings → Plugins 第二枚旋钮，「匹配模式 → 0–1 比例」规则表。键形 `provider/model`、裸 `model`，可带 `*`/`?` 通配——线性两指针 `matchGlob`，**不走 regex**（与召回标签通道的字面匹配纪律同源：无 ReDoS、确定性天然成立）。确定性优先级 6→0：精确 `provider/model` > provider+模型通配 > 精确裸 `model` > 模型族通配 > provider 通配 > 全局通配；同级 tie-break 五级（前缀长度 > 字面长度 > 少 `*` > 少 `?` > 字典序），不依赖键插入序。**命中值 0 = 该模型显式钉回默认出口线、不回退全局**；空表或未命中逐请求回退全局 `compactionThreshold`（`matchKind='default'`），行为与加键前逐字节一致（开箱 no-op）。`ARGP_FACTOR_EGRESS=0/occupancy` 仍优先于全部规则。切模型 5s 探测新声明窗、输出预算缓存按 model-key 隔离防跨模型串用；生效规则与命中形在 `/argp` 状态卡 `egress` 行露出（`rule=exact/wildcard(…)/default`）。
 
 ### Changed
 - **出口闸缺省线 = 可兑现线 `line = W_eff − maxTokens − ε`**：镜像宿主服务端钳位谓词 `prompt_actual + maxTokens > W`，直接保证本发请求许下的 `maxTokens` 承诺物理可兑现——线以下服务端没有钳位余地，不必赌应答有没有在剩余头寸内写完。ε = `max(512, 1%·W_eff × boost)`（boost 初始 1、每次宿主降额 +1、上限 4，上限 `max(20%·W_eff, 512)`），只覆盖 ARGP 自己 usage 锚点+增量估算的残差（现场实测 0.38%），**不**继承宿主 `fitOutputCap` 的 32K/¼ 私有 margin（那是替宿主 chars/4 烂估算买的保险，ARGP 的 usage 锚定投影无需重复买）。三源预算探测（options / `agent/request` 观测 / 模型注册面 `defaultMaxTokens`）回迁承重、取 max；三源全缺退占用率线并一次性 warn（不兑现一个自己不知道的许诺）；预算吃满窗⇒线≤0 关闸交 400 网并 warn（F7 纪律）。**剪后二次校验随线形改判**：可兑现线支路下「剪后仍 ≥ line 但未超窗」旧「放行下轮再剪」带改为 **blocked 拒发**——线即承诺边界，带内照发等于放行服务端钳位（pre-step 按有无用户输入分岔，与超窗带同纪律）；占用率线/比例线支路行为不动（锁 EG-27）。设置「压缩阈值」>0 的比例线优先不变；`ARGP_FACTOR_EGRESS=0` 硬关不变；**2.3.3 占用率线降为 `ARGP_FACTOR_EGRESS=occupancy` 显式对照档**（已知截断可恢复的部署可显式回退）。世界指纹缺省由 `on(occupancy)` 改报 `on(deliverable)`。
