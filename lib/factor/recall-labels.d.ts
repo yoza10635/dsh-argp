@@ -56,6 +56,25 @@ export declare function resolveQueryLabels(ledger: FactorLedger, raw: unknown): 
     remapped: string[];
     ambiguous: string[];
 };
+/**
+ * 空想标签 miss 自带词表（2026-12-30 run6 实锤后的裁定）：miss 报文里直接带真实键，
+ * 一步纠错——旧形只指路 `list_labels`，模型多半凭记忆再猜一轮。口径与
+ * {@link resolveQueryLabels} 同源：子串重合度 = 键与空想查询（小写化）最长公共子串
+ * 长度，字面口径、不 regex 不模糊，确定性由构造成立。
+ *  - 被剪条目 ≤ VOCAB_HINT_FULL_MAX_ITEMS ⇒ 全量出键（小账本没有排序余地）；
+ *  - 否则按重合度降序取 top VOCAB_HINT_TOP_N，tie 按时近（lastSeenTurn 新先）再按
+ *    键字典序（显式断键）；无一重合度 >0 ⇒ 不出词表（不编造相关性，
+ *    维持既有 list_labels 指路原样）。
+ * 词表段单行 `[...]` 形（与 echo 系同族），VOCAB_HINT_MAX_CHARS 内**整键**截断
+ * （截不下就少放一键，不截键名）。预算归属由调用侧决定：miss 全报文不经预算的
+ * 支路单独过 budgetRecallText（发现类同付费），随 echo 进大报文的支路搭整段
+ * 预算的便车——**不得双记账**。
+ */
+export declare const VOCAB_HINT_MAX_CHARS = 400;
+export declare const VOCAB_HINT_TOP_N = 8;
+export declare const VOCAB_HINT_FULL_MAX_ITEMS = 8;
+/** miss 自带词表段；无可出内容（空账本/零重合/一行都装不下）⇒ null（报文保持原样）。 */
+export declare function vocabularyHintForMiss(ledger: FactorLedger, missed: readonly string[]): string | null;
 /** keyword 通道文法闸（现由 search_history 消费；2.1.0 D8′ 迁出后 recall_history 不再用）。
  *  字面子串口径：不 regex（ReDoS）、不模糊、不嵌入——0-LLM 与确定性由 indexOf 语义天然成立。 */
 export declare const KEYWORD_MIN_CHARS = 2;

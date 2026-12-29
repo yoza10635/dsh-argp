@@ -32,7 +32,7 @@ import {
   RECALL_SEARCH_PAGE_TOK, RECALL_SEARCH_TF_CAP, RECALL_SEARCH_LIVE_MERGE_K,
 } from '../constants.ts'
 import { collectHits, defaultProseCapChars, proseTextOf, scanProseHits } from './prose-scan.ts'
-import { KEYWORD_MAX_CHARS, KEYWORD_MIN_CHARS, recallCallBlocked, resolveQueryLabels, sessionOfToolCall, type RecallLabelsHost } from './recall-labels.ts'
+import { KEYWORD_MAX_CHARS, KEYWORD_MIN_CHARS, recallCallBlocked, resolveQueryLabels, sessionOfToolCall, vocabularyHintForMiss, type RecallLabelsHost } from './recall-labels.ts'
 import { isRecallTool, namesRecallFamilyKey } from './recall-tools.ts'
 import { VOCAB_FACETS } from './factor-ledger.ts'
 import { isImagePruneArmed } from './image-prune-arm.ts'
@@ -330,7 +330,13 @@ export function registerSearchHistory(ctx: Context, factor: FactorEngine, host: 
       const echo: string[] = []
       if (labels.remapped.length > 0) echo.push('[label suffix-resolved: ' + labels.remapped.join('; ') + ' — use the full form next time]')
       if (labels.ambiguous.length > 0) echo.push('[ambiguous path suffix, not resolved: ' + labels.ambiguous.join('; ') + ']')
-      if (labels.unknown.length > 0) echo.push('[labels not in the pruned ledger, ignored: ' + labels.unknown.join(', ') + ']')
+      if (labels.unknown.length > 0) {
+        echo.push('[labels not in the pruned ledger, ignored: ' + labels.unknown.join(', ') + ']')
+        // 空想标签 miss 自带词表（VH 锁，与 recall_history 同helper）；echo 随整段
+        // 报文过一次 budgetRecallText，词表搭便车不双记账。
+        const hint = vocabularyHintForMiss(ledger, labels.unknown)
+        if (hint !== null) echo.push(hint)
+      }
       const header = 'search_history "' + kwRaw.slice(0, 40) + (kwRaw.length > 40 ? '…' : '') + '": '
         + rows.length + ' hit(s) — tool×' + nR + ' + prose×' + nP
         + (proseMode ? ' (prose band scanned ' + proseScanned + ' chars)' : ' (labels filter on: tool band only)')

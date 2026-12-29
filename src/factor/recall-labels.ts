@@ -150,6 +150,95 @@ export function resolveQueryLabels(ledger: FactorLedger, raw: unknown): {
   return { wanted, keys, unknown, remapped, ambiguous }
 }
 
+/**
+ * 空想标签 miss 自带词表（2026-12-30 run6 实锤后的裁定）：miss 报文里直接带真实键，
+ * 一步纠错——旧形只指路 `list_labels`，模型多半凭记忆再猜一轮。口径与
+ * {@link resolveQueryLabels} 同源：子串重合度 = 键与空想查询（小写化）最长公共子串
+ * 长度，字面口径、不 regex 不模糊，确定性由构造成立。
+ *  - 被剪条目 ≤ VOCAB_HINT_FULL_MAX_ITEMS ⇒ 全量出键（小账本没有排序余地）；
+ *  - 否则按重合度降序取 top VOCAB_HINT_TOP_N，tie 按时近（lastSeenTurn 新先）再按
+ *    键字典序（显式断键）；无一重合度 >0 ⇒ 不出词表（不编造相关性，
+ *    维持既有 list_labels 指路原样）。
+ * 词表段单行 `[...]` 形（与 echo 系同族），VOCAB_HINT_MAX_CHARS 内**整键**截断
+ * （截不下就少放一键，不截键名）。预算归属由调用侧决定：miss 全报文不经预算的
+ * 支路单独过 budgetRecallText（发现类同付费），随 echo 进大报文的支路搭整段
+ * 预算的便车——**不得双记账**。
+ */
+export const VOCAB_HINT_MAX_CHARS = 400
+export const VOCAB_HINT_TOP_N = 8
+export const VOCAB_HINT_FULL_MAX_ITEMS = 8
+
+/** 最长公共子串长度（字面口径；滚动行 DP，键/查询双侧短文本，成本有界）。 */
+function lcsLen(a: string, b: string): number {
+  if (a === '' || b === '') return 0
+  let prev = new Array<number>(b.length + 1).fill(0)
+  let best = 0
+  for (let i = 1; i <= a.length; i += 1) {
+    const cur = new Array<number>(b.length + 1).fill(0)
+    for (let j = 1; j <= b.length; j += 1) {
+      if (a[i - 1] === b[j - 1]) {
+        cur[j] = prev[j - 1]! + 1
+        if (cur[j] > best) best = cur[j]
+      }
+    }
+    prev = cur
+  }
+  return best
+}
+
+/** miss 自带词表段；无可出内容（空账本/零重合/一行都装不下）⇒ null（报文保持原样）。 */
+export function vocabularyHintForMiss(
+  ledger: FactorLedger, missed: readonly string[],
+): string | null {
+  const rows: Array<{ key: string; count: number; turn: number }> = []
+  const seen = new Set<string>()
+  for (const f of VOCAB_FACETS) for (const r of ledger.vocabularyRows(f, 200).rows) {
+    if (seen.has(r.key)) continue
+    seen.add(r.key)
+    rows.push({ key: r.key, count: r.count, turn: r.lastSeenTurn })
+  }
+  if (rows.length === 0) return null
+  const full = ledger.prunedCount <= VOCAB_HINT_FULL_MAX_ITEMS
+  let picked: Array<{ key: string; count: number }>
+  let total = rows.length
+  if (full) picked = rows
+  else {
+    // needle 面同样有界：wanted 已去重，再钳 8 枚防参数面病态膨胀。
+    const needles = [...new Set(missed.map(w => w.toLowerCase()).filter(w => w !== ''))].slice(0, 8)
+    const scored = rows
+      .map(r => ({ key: r.key, count: r.count, turn: r.turn,
+        score: Math.max(...needles.map(n => lcsLen(r.key.toLowerCase(), n))) }))
+      .filter(r => r.score > 0)
+      .sort((x, y) => y.score - x.score || y.turn - x.turn || (x.key < y.key ? -1 : x.key > y.key ? 1 : 0))
+    if (scored.length === 0) return null
+    total = scored.length
+    picked = scored.slice(0, VOCAB_HINT_TOP_N)
+  }
+  const head = '[pruned-ledger labels that exist — copy verbatim'
+  const tailOpen = ' by overlap with your query; list_labels for all)'
+  const fullOpen = ' (full vocabulary)'
+  // 装钳位长度账按**最宽 note** 预支（top 形 S 位数 ≤ total 位数；full 形截断注
+  // 'first S of N labels, char cap' 比全量注长）——预算按悲观上界走，出段必 ≤400。
+  const noteWorst = full
+    ? ' (first ' + total + ' of ' + total + ' labels, char cap)'
+    : ' (top ' + total + ' of ' + total + tailOpen
+  const room = VOCAB_HINT_MAX_CHARS - head.length - noteWorst.length - 2
+  let body = ''
+  let shown = 0
+  for (const r of picked) {
+    const part = r.key + ' ×' + r.count
+    const candidate = body === '' ? part : body + ' · ' + part
+    if (candidate.length > room) break
+    body = candidate
+    shown += 1
+  }
+  if (shown === 0) return null
+  const note = full
+    ? (shown < total ? ' (first ' + shown + ' of ' + total + ' labels, char cap)' : fullOpen)
+    : ' (top ' + shown + ' of ' + total + tailOpen
+  return head + note + ': ' + body + ']'
+}
+
 // 召回面工具名单单一事实源已抽至 recall-tools.ts（叶子模块）——P6-③ 裁定 2 的剪枝
 // 识别与 2026-11-23 召回副本可见性裁决（factor-ledger 查询层）共用该名单，
 // 从 factor-ledger 反向 import 本文件会成环。
@@ -276,13 +365,22 @@ export function registerRecallLabels(ctx: Context, factor: FactorEngine, host: R
         // 全部标签都解析成功仍空 ⇒ 是"无交集"而非"标签空想"——必须区分（审查 F.10），
         // 否则模型会反复重查同一对标签。
         const allResolved = unknown.length === 0 && ambiguous.length === 0 && wanted.length >= 2
-        return 'recall_history: no pruned item matches ('
+        const msg = 'recall_history: no pruned item matches ('
           + [...wanted].join(', ') + ')'
           + (unknown.length > 0 ? ' — labels not in the pruned ledger, ignored: ' + unknown.join(', ') : '')
           + (ambiguous.length > 0 ? ' — ambiguous path suffix, not resolved: ' + ambiguous.join('; ') : '')
           + (allResolved ? ' — labels exist but no pruned item carries all of them together; drop a label or check list_labels coverage' : '')
           + '. The ledger holds ' + ledger.prunedCount + ' pruned item(s) total; '
           + 'if the label came from memory rather than a stub/vocabulary line, call list_labels to see the real one.'
+        // 空想 miss ⇒ miss 报文自带词表（一步纠错，VH 锁）；本支路全报文不经预算，
+        // 词表段单独过 budgetRecallText（发现类同付费）；预算耗尽保持原报文。
+        if (unknown.length > 0) {
+          const hint = vocabularyHintForMiss(ledger, unknown)
+          if (hint !== null && recallBudgetState({ stateOf: s => host.stateOf(s), charsPerToken: host.charsPerToken }, session).remaining > 0) {
+            return msg + '\n' + host.budgetRecallText(session, hint)
+          }
+        }
+        return msg
       }
       const lines: string[] = []
       lines.push((view === 'outline' ? 'recall_history outline: ' : 'recall_history: ') + q.rows.length + ' item(s) by '
@@ -290,7 +388,13 @@ export function registerRecallLabels(ctx: Context, factor: FactorEngine, host: R
         + ' (ledger holds ' + ledger.prunedCount + ')'
         + (view === 'outline' ? '; fetch text with item=<id>; discover by content with search_history' : ''))
       // 未命中的查询标签如实回显（不静默）：模型必须知道自己查询里哪半是空想。
-      if (unknown.length > 0) lines.push('[labels not in the pruned ledger, ignored: ' + unknown.join(', ') + ']')
+      // 空想半配自带词表（VH 锁）——本支路尾段整体过一次 budgetRecallText，词表搭
+      // 便车进 lines，**不得**再单独记账。
+      if (unknown.length > 0) {
+        lines.push('[labels not in the pruned ledger, ignored: ' + unknown.join(', ') + ']')
+        const hint = vocabularyHintForMiss(ledger, unknown)
+        if (hint !== null) lines.push(hint)
+      }
       // 后缀归一改写必须可见（模型学会下次用全形）；歧义候选如实列出。
       if (remapped.length > 0) lines.push('[label suffix-resolved: ' + remapped.join('; ') + ' — use the full form next time]')
       if (ambiguous.length > 0) lines.push('[ambiguous path suffix, not resolved: ' + ambiguous.join('; ') + ']')

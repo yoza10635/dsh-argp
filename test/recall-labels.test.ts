@@ -30,6 +30,9 @@
  *  ML13 摘空标签错误文案的 scope 项 → T-scope-guidance 红；
  *  ML14 摘账本 indexKeys 的 scope 索引 → T-scope-e2e 红（stubKey 只管桩文本标签，
  *    摘它不红——L3 真正依赖的是 indexKeys 的 scope 键，变异实测钉死）。
+ *  VH1 摘 miss 支路的 vocabularyHintForMiss 调用（recall/search 两臂）→ VH1/VH3 红；
+ *  VH2 摘 top 排序（重合度/时近/字典三级退成账本原序）→ VH2 红；
+ *  VH3 摘 allResolved 面的词表段缺席条件（unknown=0 也出段）→ VH4 红。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -41,6 +44,7 @@ import { mkSession } from './helpers/mk-session.ts'
 import { ArgpEngine } from '../src/argp-engine.ts'
 import type { FactorEngine } from '../src/factor/engine.ts'
 import { execTool, toolText } from './tool-execute-shape.ts'
+import { vocabularyHintForMiss, VOCAB_HINT_MAX_CHARS } from '../src/factor/recall-labels.ts'
 import { liveBlendCharsPerToken } from '../src/budget.ts'
 import { DEFAULT_CHARS_PER_TOKEN } from '../src/constants.ts'
 
@@ -557,4 +561,115 @@ test('AR1 allResolved 零行文句锁：全解析仍无交集 ⇒ 明示 carries
   }))
   assert.ok(half.includes('labels not in the pruned ledger, ignored'), '空想标签如实回显')
   assert.ok(!half.includes('carries all of them together'), '有未解析标签 ⇒ allResolved 从句必须缺席')
+})
+
+// ================= VH 系：空想标签 miss 自带词表（2026-12-30 裁定，run6 实锤） =================
+
+const VH_STEM = '[pruned-ledger labels that exist — copy verbatim'
+const VH_TAIL = 'by overlap with your query; list_labels for all'
+
+/** 大窗 boot：预算面（per-call 5% 窗）撑得下 ≤400 字符词表段；100 窗的 5% ≈ 20 字符会先咬词表头。 */
+async function bootBig(): Promise<{ ctx: Context; internals: EngineInternals }> {
+  const ctx = new Context()
+  await mountAgentLoopTestDependencies(ctx, { systemPrompt: { personaPrefix: 'vocab hint persona' } })
+  await ctx.plugin(ArgpEngine, { engine: 'factor', windowTokens: 4000, retainTokens: 50, recencyGuard: 0 })
+  return { ctx, internals: ctx.compaction as unknown as EngineInternals }
+}
+
+test('VH1 小账本空想 miss：miss 报文自带全量词表（full vocabulary 形；文案锁① + 单行整键 ≤400）', async () => {
+  const { ctx, internals } = await bootBig()
+  const factor = internals.factor as FactorEngine
+  const session = await makeSession('vh1')
+  internals.bindSession(session)
+  appendUser(session, '开始任务')
+  appendGroup(session, 1, 'c1', 'read', '{"file_path":"C:/Proj/a.ts"}', 'OLD CONTENT'.repeat(50))
+  appendGroup(session, 2, 'c2', 'read', '{"file_path":"C:/Proj/b.ts"}', 'NEW CONTENT'.repeat(50))
+  assert.ok(factor.compactIfNeeded(session, 999999) !== null, '前置剪枝必须发射（a.ts 被剪，b.ts 焦点）')
+  const text = toolText(await execTool(ctx, {
+    name: 'recall_history', callId: 'q1', agentSession: session,
+    args: { labels: ['document:c:/ghost_ghost.ts'] },
+  }))
+  assert.ok(text.includes('labels not in the pruned ledger, ignored'), '空想回显原样（ML1 面零漂移）')
+  assert.ok(text.includes(VH_STEM), '文案锁①：词表段头在场（miss 自带词表，一步纠错）')
+  assert.ok(text.includes('(full vocabulary)'), '被剪 ≤8 ⇒ 全量形无排序注')
+  assert.ok(text.includes('document:c:/proj/a.ts ×'), '真实被剪键逐字进词表（键 ×count 形）')
+  assert.ok(!text.includes('document:c:/proj/b.ts'), '焦点未剪键不进词表')
+  const hintLine = text.split('\n').find(l => l.startsWith('[pruned-ledger')) ?? ''
+  assert.ok(hintLine.endsWith(']') && hintLine.length <= 400, '词表段单行、≤400 字符')
+})
+
+test('VH2 大账本 top 形：重合度降序 → 时近 → 键字典三级确定性，top-8 封顶（文案锁②）', async () => {
+  const { internals } = await bootBig()
+  const factor = internals.factor as FactorEngine
+  const session = await makeSession('vh2')
+  internals.bindSession(session)
+  appendUser(session, '开始任务')
+  const files = ['aa_alpha.ts', 'bb_beta.log', 'cc_gamma.json', 'dd_delta.csv', 'ee_epsilon.txt',
+    'ff_zeta.md', 'gg_eta.xml', 'hh_theta.yaml', 'ii_iota.toml', 'jj_kappa.ini', 'kk_lambda.sql']
+  files.forEach((f, i) => appendGroup(session, i + 1, 'cv' + i, 'read',
+    '{"file_path":"C:/Proj/' + f + '"}', 'BODY ' + f + ' ' + f.toUpperCase().repeat(8)))
+  assert.ok(factor.compactIfNeeded(session, 999999) !== null)
+  const ledger = factor.ledgerForRecall(session)
+  assert.ok(ledger.prunedCount > 8, '前置：被剪 >8 ⇒ top 模式（实际 ' + ledger.prunedCount + '）')
+  // 纯前缀 needle ⇒ document 键同分（LCS 恰为 needle 全长）⇒ tie 全按时近：
+  // 最新被剪 jj(turn10) 先于最旧 cc(turn3)；aa/bb（turn1/2）被 top-8 挤出。
+  const hint = vocabularyHintForMiss(ledger, ['document:c:/'])
+  assert.ok(hint !== null, 'top 形出段')
+  const seg = hint as string
+  assert.ok(seg.startsWith(VH_STEM) && seg.includes(VH_TAIL), '文案锁②：top 形排序注 + list_labels 指路')
+  assert.ok(/top 8 of 1[0-9]/.test(seg), 'top S of M 计数注（S=8，M≥10 全重合键）')
+  assert.ok(seg.length <= VOCAB_HINT_MAX_CHARS, '≤400')
+  const ijj = seg.indexOf('jj_kappa'); const icc = seg.indexOf('cc_gamma'); const iaa = seg.indexOf('aa_alpha')
+  assert.ok(ijj > 0 && icc > ijj, '同分 tie ⇒ 时近先（jj turn10 先于 cc turn3）')
+  assert.ok(iaa === -1, 'top-8 封顶 ⇒ 最旧 aa 被挤出一字不留')
+  // 排序面：更长公共子串的键压过纯前缀键（即便后者时近）——score 主键成立。
+  const h2 = vocabularyHintForMiss(ledger, ['document:c:/proj/ee_eps'])
+  const seg2 = h2 as string
+  assert.ok(seg2 !== null && seg2.includes('ee_epsilon'), '强重合键在场')
+  assert.ok(seg2.indexOf('ee_epsilon') < seg2.indexOf('jj_kappa'), '重合度主键 ⇒ ee(score24) 压过时近的 jj(score17)')
+})
+
+test('VH3 search_history 空想标签臂：零命中报文 echo 同款词表段（搭整段预算便车）', async () => {
+  const { ctx, internals } = await bootBig()
+  const factor = internals.factor as FactorEngine
+  const session = await makeSession('vh3')
+  internals.bindSession(session)
+  appendUser(session, '开始任务')
+  appendGroup(session, 1, 'c1', 'read', '{"file_path":"C:/Proj/a.ts"}', 'OLD CONTENT'.repeat(50))
+  appendGroup(session, 2, 'c2', 'read', '{"file_path":"C:/Proj/b.ts"}', 'NEW CONTENT'.repeat(50))
+  assert.ok(factor.compactIfNeeded(session, 999999) !== null)
+  const search = toolText(await execTool(ctx, {
+    name: 'search_history', callId: 'q1', agentSession: session,
+    args: { keyword: 'ZZQQNOTANYWHERE9', labels: ['document:c:/ghost_ghost.ts'] },
+  }))
+  assert.ok(search.includes('no matches in pruned tool results'), '零命中主体原样')
+  assert.ok(search.includes('labels not in the pruned ledger, ignored'), '空想 echo 原样')
+  assert.ok(search.includes(VH_STEM), 'search 臂接线：miss 自带词表同 helper')
+  assert.ok(search.includes('document:c:/proj/a.ts'), '真实键透出（search 臂也一步纠错）')
+})
+
+test('VH4 边界两面：全解析 miss ⇒ 零词表段；预算耗尽 ⇒ miss 报文原样（不拖耗尽噪声）', async () => {
+  const { ctx, internals } = await bootBig()
+  const factor = internals.factor as FactorEngine
+  const session = await makeSession('vh4')
+  internals.bindSession(session)
+  appendUser(session, '开始任务')
+  appendGroup(session, 1, 'ca', 'read', '{"file_path":"C:/Proj/alpha.ts"}', 'ALPHA CONTENT'.repeat(50))
+  appendGroup(session, 2, 'cb', 'read', '{"file_path":"C:/Proj/beta.ts"}', 'BETA CONTENT'.repeat(50))
+  appendGroup(session, 3, 'cc', 'read', '{"file_path":"C:/Proj/gamma.ts"}', 'GAMMA CONTENT'.repeat(50))
+  assert.ok(factor.compactIfNeeded(session, 999999) !== null)
+  const both = toolText(await execTool(ctx, {
+    name: 'recall_history', callId: 'q1', agentSession: session,
+    args: { labels: ['document:c:/proj/alpha.ts', 'document:c:/proj/beta.ts'] },
+  }))
+  assert.ok(both.includes('no pruned item matches') && both.includes('carries all of them together'), 'AR1 形原样')
+  assert.ok(!both.includes(VH_STEM), '全解析 ⇒ 无空想半 ⇒ 词表段必须缺席（不帮倒忙）')
+  const st = internals.stateOf(session)
+  st.resolvedWindowTokens = 8 // 预算归零形（循 ML8 先例）：remaining=0 ⇒ 词表整体跳过
+  const tight = toolText(await execTool(ctx, {
+    name: 'recall_history', callId: 'q2', agentSession: session,
+    args: { labels: ['document:c:/ghost_ghost.ts'] },
+  }))
+  assert.ok(tight.includes('no pruned item matches'), 'miss 报文本体原样')
+  assert.ok(!tight.includes(VH_STEM) && !tight.includes('budget exhausted'), '预算耗尽 ⇒ 不挂词表也不拖噪声（报文保持原形）')
 })
